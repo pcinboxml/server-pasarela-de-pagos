@@ -1,0 +1,43 @@
+{
+  "name": "server-pasarela-de-pagos",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "npx kill-port 8009 && dotenv -e .env.local nodemon src/server.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@types/dotenv": "^6.1.1",
+    "@types/luxon": "^3.7.1",
+    "@types/mercadopago": "^1.5.11",
+    "@types/node": "^24.3.2",
+    "@types/nodemon": "^1.19.6",
+    "@types/stripe": "^8.0.416",
+    "dotenv": "^17.2.2",
+    "dotenv-cli": "^10.0.0",
+    "dotenv-flow": "^4.1.0",
+    "nodemon": "^3.1.10",
+    "prisma": "^6.16.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.2"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.16.1",
+    "@types/body-parser": "^1.19.6",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.3",
+    "@types/jsonwebtoken": "^9.0.10",
+    "axios": "^1.12.2",
+    "body-parser": "^2.2.0",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "luxon": "^3.7.2",
+    "mercadopago": "^2.9.0",
+    "mysql2": "^3.14.5",
+    "stripe": "^18.5.0"
+  }
+}
