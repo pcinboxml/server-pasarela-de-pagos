@@ -198,15 +198,31 @@ model users {
 }
 
 model order {
-  idOrder               BigInt        @id @default(autoincrement())
+  idOrder               BigInt                 @id @default(autoincrement())
   userId                BigInt
-  totalAmount           Decimal       @db.Decimal(10, 2)
-  stripePaymentIntentId String?       @db.VarChar(255)
+  totalAmount           Decimal                @db.Decimal(10, 2)
+  stripePaymentIntentId String?                @db.VarChar(255)
   status                order_status?
-  createdAt             DateTime?     @db.DateTime(0)
-  users                 users         @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "fk_userId_order")
+  shipping_method       order_shipping_method?
+  pay_method            order_pay_method?
+  oxxo_reference        String?                @db.VarChar(255)
+  createdAt             DateTime?              @db.DateTime(0)
+  users                 users                  @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "fk_userId_order")
+  shipments             shipments[]
 
   @@index([userId], map: "fk_userId_order_idx")
+}
+
+model shipments {
+  idShipment     BigInt    @id @default(autoincrement())
+  orderId        BigInt?
+  trackingNumber String?   @db.VarChar(255)
+  lastStatus     String?   @db.VarChar(255)
+  lastLocation   String?   @db.VarChar(255)
+  lastUpdated    DateTime? @db.DateTime(0)
+  order          order?    @relation(fields: [orderId], references: [idOrder], onDelete: NoAction, onUpdate: NoAction, map: "fk_order_id_shipments")
+
+  @@index([orderId], map: "fk_order_id_shipments_idx")
 }
 
 enum carts_status {
@@ -236,4 +252,18 @@ enum order_status {
   payment_pending
   paid
   cancelled
+}
+
+enum order_shipping_method {
+  sucursal
+  paqueteexpress
+  dhl
+  estafeta
+}
+
+enum order_pay_method {
+  efectivo
+  tarjeta
+  oxxo
+  transferencia
 }

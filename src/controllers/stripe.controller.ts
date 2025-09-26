@@ -8,12 +8,12 @@ dotenvFlow.config();
 
 const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
-export const createOrder = async (req: Request, res: Response) => {
+export const createOrderCash = async (req: Request, res: Response) => {
   try {
-    const { totalAmount, userId } = req.body;
+    const { totalAmount, userId, shipping_method } = req.body;
 
     // 1. Validar datos obligatorios
-    if (!totalAmount || !userId) {
+    if (!totalAmount || !userId || !shipping_method) {
       return res.status(400).json({
         ok: false,
         message: "Faltan campos por enviar en el body",
@@ -69,9 +69,13 @@ export const createOrder = async (req: Request, res: Response) => {
       data: {
         createdAt: fechaLocal.toISO(),
         status: "payment_pending",
+        pay_method: "oxxo",
+        shipping_method: shipping_method,
         totalAmount,
         userId,
         stripePaymentIntentId: paymentIntent.id,
+        oxxo_reference:
+          paymentIntent.next_action?.oxxo_display_details?.number?.toString()!,
       },
     });
 
@@ -93,6 +97,56 @@ export const createOrder = async (req: Request, res: Response) => {
       ok: false,
       message: "Error interno del servidor",
       error: error.message || "Ocurrió un error inesperado",
+    });
+  }
+};
+
+export const getOrderCash = async (req: Request, res: Response) => {
+  try {
+    const { idOrder, idUser } = req.body;
+
+    if (!idOrder || !idUser) {
+      return res.status(400).json({
+        ok: false,
+        message: "Faltan campos por agregar",
+      });
+    }
+
+    const slcOrder = await prisma.order.findFirst({
+      where: {
+        userId: Number(idUser),
+        idOrder: idOrder,
+      },
+    });
+
+    if (!slcOrder) {
+      return res.status(400).json({
+        ok: false,
+        message: "Orden no encontrada",
+      });
+    }
+
+    const paymentIntent = await stripe.paymentIntents.retrieve(
+      slcOrder.stripePaymentIntentId || ""
+    );
+
+    if (paymentIntent) {
+      return res.status(200).json({
+        ok: true,
+        message: "ok!",
+        data: {
+          data: {
+            number: slcOrder.oxxo_reference,
+            ...paymentIntent,
+          },
+        },
+      });
+    }
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
     });
   }
 };

@@ -3,7 +3,7 @@ import { prisma } from "./../db/prismaClient";
 import apiMP from "./../config/mercadopago";
 
 export const getAllCardUser = async (req: Request, res: Response) => {
-  const { idUser } = req.query;
+  const { idUser } = req.params;
   try {
     const dataCardUser = await prisma.cards.findMany({
       where: {

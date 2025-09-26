@@ -1,9 +1,14 @@
 import { Router } from "express";
-import { createOrder, weebHook } from "./../controllers/stripe.controller";
+import {
+  createOrderCash,
+  weebHook,
+  getOrderCash,
+} from "./../controllers/stripe.controller";
 
 const router = Router();
 
-router.post("/createOrder", createOrder);
+router.post("/getOrderCash", getOrderCash);
+router.post("/createOrderCash", createOrderCash);
 router.post("/webhookOxxo", weebHook);
 
 export default router;
