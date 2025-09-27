@@ -1,27 +1,42 @@
 import express from "express";
+import http from "http";
 import cors from "cors";
 import dotenv from "dotenv";
 import routesCard from "./routes/card.route";
 import routesStripe from "./routes/stripe.route";
+import routesCodeOxxo from "./routes/codeOxxo.route";
+import { Server } from "socket.io";
+import { setupSocket } from "./socket/socket.handler";
 
 dotenv.config();
 
-const server = express();
+const app = express();
+const server = http.createServer(app);
 
-server.use(
+const io = new Server(server, {
+  cors: {
+    origin: ["https://pcinbox-client.vercel.app", "http://localhost:3000"],
+  },
+});
+app.set("socketio", io);
+
+setupSocket(io);
+
+app.use(
   cors({
     origin: "http://localhost:3000",
   })
 );
-server.use(
+app.use(
   "/api/v1/stripe/webhookOxxo",
   express.raw({ type: "application/json" })
 );
 
-server.use(express.json());
-server.use(express.urlencoded({ extended: false }));
-server.use("/api/v1/card", routesCard);
-server.use("/api/v1/stripe", routesStripe);
+app.use(express.json());
+app.use(express.urlencoded({ extended: false }));
+app.use("/api/v1/card", routesCard);
+app.use("/api/v1/stripe", routesStripe);
+app.use("/api/v1/codeOxxo", routesCodeOxxo);
 
 server.listen(process.env.SERVER_PORT, () => {
   console.log(

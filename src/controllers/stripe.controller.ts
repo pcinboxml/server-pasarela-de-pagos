@@ -5,7 +5,6 @@ import { DateTime } from "luxon";
 import dotenvFlow from "dotenv-flow";
 
 dotenvFlow.config();
-
 const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
 export const createOrderCash = async (req: Request, res: Response) => {
@@ -136,6 +135,7 @@ export const getOrderCash = async (req: Request, res: Response) => {
         message: "ok!",
         data: {
           data: {
+            idOrder: idOrder,
             number: slcOrder.oxxo_reference,
             ...paymentIntent,
           },
