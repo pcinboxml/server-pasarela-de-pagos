@@ -206,8 +206,10 @@ model order {
   shipping_method       order_shipping_method?
   pay_method            order_pay_method?
   oxxo_reference        String?                @db.VarChar(255)
+  gatewayPaymentId      String?                @db.VarChar(255)
   createdAt             DateTime?              @db.DateTime(0)
   users                 users                  @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "fk_userId_order")
+  refunds               refunds[]
   shipments             shipments[]
 
   @@index([userId], map: "fk_userId_order_idx")
@@ -223,6 +225,30 @@ model shipments {
   order          order?    @relation(fields: [orderId], references: [idOrder], onDelete: NoAction, onUpdate: NoAction, map: "fk_order_id_shipments")
 
   @@index([orderId], map: "fk_order_id_shipments_idx")
+}
+
+model refunds {
+  idRefund        BigInt          @id @default(autoincrement())
+  orderId         BigInt?
+  amount          Int?
+  reason          String?         @db.VarChar(255)
+  status          refunds_status?
+  gatewayRefundId String?         @db.VarChar(255)
+  createdAt       DateTime?       @default(now()) @db.DateTime(0)
+  updatedAt       DateTime?       @db.DateTime(0)
+  order           order?          @relation(fields: [orderId], references: [idOrder], onDelete: NoAction, onUpdate: NoAction, map: "refunds_ibfk_1")
+
+  @@index([orderId], map: "orderId")
+}
+
+model transfers {
+  idTransfer        BigInt            @id @default(autoincrement())
+  amount            Int?
+  currency          String?           @db.VarChar(50)
+  status            transfers_status?
+  gatewayTransferId String?           @db.VarChar(255)
+  createdAt         DateTime?         @default(now()) @db.DateTime(0)
+  updatedAt         DateTime?         @db.DateTime(0)
 }
 
 enum carts_status {
@@ -247,13 +273,6 @@ enum billing_country {
   M_xico @map("México")
 }
 
-enum order_status {
-  pending
-  payment_pending
-  paid
-  cancelled
-}
-
 enum order_shipping_method {
   sucursal
   paqueteexpress
@@ -262,8 +281,32 @@ enum order_shipping_method {
 }
 
 enum order_pay_method {
-  efectivo
-  tarjeta
   oxxo
-  transferencia
+  efectivo_sucursal
+  tarjeta_de_credito
+  tarjeta_de_debito
+  transferencia_bancaria
+}
+
+enum transfers_status {
+  initiated
+  pending
+  succeeded
+  failed
+}
+
+enum refunds_status {
+  succeeded
+  pending
+  failed
+}
+
+enum order_status {
+  paid
+  pending
+  payment_pending
+  cancelled
+  rejected
+  refunded
+  charged_back
 }
