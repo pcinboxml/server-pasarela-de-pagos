@@ -1,8 +1,8 @@
 import mysql from "mysql2/promise";
-import dotenvFlow from "dotenv-flow";
+import dotenv from "dotenv";
 
 // const envFile = `.env.${process.env.NODE_ENV || "local"}`;
-dotenvFlow.config();
+dotenv.config({ path: ".env.local" });
 
 const connectionDb = async () => {
   try {

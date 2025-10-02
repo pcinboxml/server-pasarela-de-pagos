@@ -1,13 +1,16 @@
 import axios from "axios";
-import dotenvFlow from "dotenv-flow";
+import dotenv from "dotenv";
+import { MercadoPagoConfig, Payment } from "mercadopago";
 
-dotenvFlow.config();
+dotenv.config({ path: ".env.local" });
 
-const clientMp = axios.create({
+export const sdkMp = new MercadoPagoConfig({
+  accessToken: process.env.MERCADOPAGO_ACCESS_TOKEN || "",
+});
+
+export const clientMp = axios.create({
   baseURL: "https://api.mercadopago.com",
   headers: {
     Authorization: `Bearer ${process.env.MERCADOPAGO_ACCESS_TOKEN || ""}`,
   },
 });
-
-export default clientMp;

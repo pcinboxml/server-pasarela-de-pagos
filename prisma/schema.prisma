@@ -56,6 +56,7 @@ model cards {
   idRegisterCard  BigInt    @id @default(autoincrement())
   userId          BigInt?
   cardId          String?   @db.VarChar(255)
+  token           String?   @db.VarChar(255)
   lastFourDigits  String?   @db.VarChar(4)
   brand           String?   @db.VarChar(250)
   expirationMonth Int?
@@ -128,8 +129,9 @@ model products {
   description String?      @db.Text
   price       Decimal      @db.Decimal(10, 2)
   stock       Int
+  sku         String?      @db.VarChar(255)
   rating      Float?
-  image_url   String       @db.VarChar(255)
+  image_url   Json?
   categoryId  BigInt
   providerId  BigInt
   createdAt   DateTime?    @default(now()) @db.DateTime(0)
@@ -138,6 +140,7 @@ model products {
   categories  categories   @relation(fields: [categoryId], references: [idCategorie], onDelete: NoAction, onUpdate: NoAction, map: "fk_categorieId_products")
   providers   providers    @relation(fields: [providerId], references: [idProvider], onDelete: NoAction, onUpdate: NoAction, map: "fk_providerId_products")
   reviews     reviews[]
+  sales       sales[]
 
   @@index([categoryId], map: "fk_categorieId_products_idx")
   @@index([providerId], map: "fk_providerId_products_idx")
@@ -195,6 +198,7 @@ model users {
   favorites      favorites[]
   order          order[]
   resetpassword  resetpassword[]
+  sales          sales[]
 }
 
 model order {
@@ -210,6 +214,7 @@ model order {
   createdAt             DateTime?              @db.DateTime(0)
   users                 users                  @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "fk_userId_order")
   refunds               refunds[]
+  sales                 sales[]
   shipments             shipments[]
 
   @@index([userId], map: "fk_userId_order_idx")
@@ -249,6 +254,31 @@ model transfers {
   gatewayTransferId String?           @db.VarChar(255)
   createdAt         DateTime?         @default(now()) @db.DateTime(0)
   updatedAt         DateTime?         @db.DateTime(0)
+}
+
+model marca {
+  idMarca     BigInt  @id @default(autoincrement())
+  name        String? @db.VarChar(255)
+  description String? @db.VarChar(255)
+  marcacol    String? @db.VarChar(45)
+}
+
+model sales {
+  idSale    BigInt        @id @default(autoincrement())
+  orderId   BigInt
+  productId BigInt
+  userId    BigInt
+  quantity  Int?
+  total     Decimal?      @db.Decimal(10, 2)
+  status    sales_status?
+  createdAt DateTime?     @default(now()) @db.DateTime(0)
+  order     order         @relation(fields: [orderId], references: [idOrder], onDelete: NoAction, onUpdate: NoAction, map: "fk_orderId_sales")
+  products  products      @relation(fields: [productId], references: [idProduct], onDelete: NoAction, onUpdate: NoAction, map: "fk_productId_sales")
+  users     users         @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "fk_userId_sales")
+
+  @@index([orderId], map: "fk_orderId_sales_idx")
+  @@index([productId], map: "fk_productId_sales")
+  @@index([userId], map: "fk_userId_sales")
 }
 
 enum carts_status {
@@ -309,4 +339,11 @@ enum order_status {
   rejected
   refunded
   charged_back
+}
+
+enum sales_status {
+  paid
+  pending
+  failed
+  cancelled
 }

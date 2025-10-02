@@ -1,7 +1,7 @@
 import Stripe from "stripe";
-import dotenvFlow from "dotenv-flow";
+import dotenv from "dotenv";
 
-dotenvFlow.config();
+dotenv.config({ path: ".env.local" });
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "");
 

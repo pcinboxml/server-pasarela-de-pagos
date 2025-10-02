@@ -7,6 +7,7 @@ import routesCodeOxxo from "./routes/codeOxxo.route";
 import routesMp from "./routes/mercadopago.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
+import { weebHook } from "./controllers/stripe.controller";
 
 dotenv.config();
 
@@ -27,9 +28,10 @@ app.use(
     origin: "http://localhost:3000",
   })
 );
-app.use(
+app.post(
   "/api/v1/stripe/webhookOxxo",
-  express.raw({ type: "application/json" })
+  express.raw({ type: "application/json" }),
+  weebHook
 );
 
 app.use(express.json());

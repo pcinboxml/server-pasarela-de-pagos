@@ -2,17 +2,17 @@ import { Request, Response } from "express";
 import stripe from "./../config/stripe";
 import { prisma } from "./../db/prismaClient";
 import { DateTime } from "luxon";
-import dotenvFlow from "dotenv-flow";
+import dotenv from "dotenv";
 
-dotenvFlow.config();
+dotenv.config({ path: ".env.local" });
 const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
 export const createOrderCash = async (req: Request, res: Response) => {
   try {
-    const { totalAmount, userId, shipping_method } = req.body;
+    const { totalAmount, userId, shipping_method, dataProduct } = req.body;
 
     // 1. Validar datos obligatorios
-    if (!totalAmount || !userId || !shipping_method) {
+    if (!totalAmount || !userId || !shipping_method || !dataProduct) {
       return res.status(400).json({
         ok: false,
         message: "Faltan campos por enviar en el body",
@@ -37,7 +37,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
       billing_details: {
         name: `${slcUser.name} ${
           slcUser.lastname == null || slcUser.lastname == ""
-            ? ""
+            ? ` ${slcUser.email}`
             : slcUser.lastname
         }`,
         email: slcUser.email,
@@ -76,6 +76,17 @@ export const createOrderCash = async (req: Request, res: Response) => {
         oxxo_reference:
           paymentIntent.next_action?.oxxo_display_details?.number?.toString()!,
       },
+    });
+
+    await prisma.sales.createMany({
+      data: dataProduct.map((item: any) => ({
+        productId: Number(item.idProduct),
+        orderId: Number(order.idOrder),
+        userId: Number(order.userId),
+        quantity: Number(item.quantity),
+        total: Number(item.price) * Number(item.quantity) * 1.16,
+        status: "pending",
+      })),
     });
 
     // 6. Devolver respuesta exitosa
@@ -171,7 +182,6 @@ export const weebHook = async (req: Request, res: Response) => {
     if (event.type === "payment_intent.succeeded") {
       const paymentIntent = event.data.object;
       const stripePaymentIntentId = paymentIntent.id;
-      console.log(stripePaymentIntentId);
 
       if (stripePaymentIntentId) {
         let slcOrder = await prisma.order.findFirst({
@@ -185,7 +195,21 @@ export const weebHook = async (req: Request, res: Response) => {
             .status(400)
             .json({ ok: false, message: "orden no encontrada" });
         }
-        await prisma.order.update({
+
+        const slcSales = await prisma.sales.findMany({
+          where: {
+            orderId: slcOrder.idOrder,
+          },
+        });
+
+        if (!slcSales) {
+          return res.status(400).json({
+            ok: false,
+            message: `Ventas no encontradas mediante el idOrder ${slcOrder.idOrder}`,
+          });
+        }
+
+        const updateOrder = await prisma.order.update({
           data: {
             status: "paid",
           },
@@ -195,6 +219,41 @@ export const weebHook = async (req: Request, res: Response) => {
             stripePaymentIntentId: stripePaymentIntentId,
           },
         });
+
+        if (updateOrder.status == "paid") {
+          await prisma.sales.updateMany({
+            data: {
+              status: "paid",
+            },
+            where: {
+              userId: Number(slcOrder.userId),
+              orderId: { in: slcSales.map((sale) => Number(sale.orderId)) },
+              idSale: {
+                in: slcSales.map((sale) => Number(sale.idSale)),
+              },
+            },
+          });
+        } else {
+          await prisma.sales.updateMany({
+            data: {
+              status:
+                updateOrder.status == "cancelled"
+                  ? "cancelled"
+                  : updateOrder.status == "pending"
+                  ? "pending"
+                  : updateOrder.status == "rejected"
+                  ? "failed"
+                  : "failed",
+            },
+            where: {
+              userId: Number(slcOrder.userId),
+              orderId: { in: slcSales.map((sale) => Number(sale.orderId)) },
+              idSale: {
+                in: slcSales.map((sale) => Number(sale.idSale)),
+              },
+            },
+          });
+        }
       }
     } else if (event.type === "payment_intent.payment_failed") {
       console.log("❌ Payment failed.");
