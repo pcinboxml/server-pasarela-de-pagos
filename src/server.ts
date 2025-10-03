@@ -22,11 +22,22 @@ app.set("socketio", io);
 
 setupSocket(io);
 
+const allowedOrigins = [
+  "http://localhost:3000",
+  "https://pcinbox-client.netlify.app",
+  "https://434170b7afe4.ngrok-free.app",
+  "https://pcinbox-client-fgmohbbf2-alejandro-paredes-sotos-projects.vercel.app",
+  "https://pcinbox-client.vercel.app",
+];
+
 app.use(
   cors({
-    origin: "http://localhost:3000",
+    origin: allowedOrigins,
+    // credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   })
 );
+
 app.post(
   "/api/v1/stripe/webhookOxxo",
   express.raw({ type: "application/json" }),
