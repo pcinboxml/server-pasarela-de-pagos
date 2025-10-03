@@ -4,7 +4,6 @@ import cors from "cors";
 import dotenv from "dotenv";
 import routesStripe from "./routes/stripe.route";
 import routesCodeOxxo from "./routes/codeOxxo.route";
-import routesMp from "./routes/mercadopago.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import { weebHook } from "./controllers/stripe.controller";
@@ -38,7 +37,6 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 app.use("/api/v1/stripe", routesStripe);
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
-app.use("/api/v1/mp", routesMp);
 
 server.listen(process.env.SERVER_PORT, () => {
   console.log(

@@ -268,3 +268,233 @@ export const weebHook = async (req: Request, res: Response) => {
     });
   }
 };
+
+export const saveCard = async (req: Request, res: Response) => {
+  try {
+    const { userId, paymentMethodId } = req.body;
+
+    if (!userId || !paymentMethodId) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "Faltan userId o paymentMethodId" });
+    }
+
+    const slcUser = await prisma.users.findFirst({
+      where: { idUser: Number(userId) },
+    });
+
+    if (!slcUser) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "Usuario no encontrado" });
+    }
+
+    // 1) Obtener o crear customer en Stripe
+    let customerId = slcUser.customerId;
+    if (!customerId) {
+      const customer = await stripe.customers.create({
+        name: `${slcUser.name} ${slcUser.lastname ?? ""}`.trim(),
+        email: slcUser.email,
+      });
+      customerId = customer.id;
+
+      // Guardar customerId en tu BD
+      await prisma.users.update({
+        where: { idUser: Number(userId) },
+        data: { customerId },
+      });
+    }
+
+    const pm = await stripe.paymentMethods.retrieve(paymentMethodId);
+
+    if (pm.customer && pm.customer !== customerId) {
+      // Caso inusual: el PaymentMethod está ligado a otro customer
+      return res.status(400).json({
+        ok: false,
+        message: "El método de pago ya está asociado a otro cliente en Stripe.",
+      });
+    }
+
+    // 3) Si no está adjunto, adjuntarlo
+    if (!pm.customer) {
+      await stripe.paymentMethods.attach(paymentMethodId, {
+        customer: customerId,
+      });
+    }
+
+    // 4) Opcional: establecer como método por defecto para facturación
+    // await stripe.customers.update(customerId, { invoice_settings: { default_payment_method: paymentMethodId }});
+
+    // 5) Recuperar nuevamente el pm (o usar el retrieved pm combinado) para datos no sensibles
+    const paymentMethod = await stripe.paymentMethods.retrieve(paymentMethodId);
+
+    const last4 = paymentMethod.card?.last4 ?? null;
+    const brand = paymentMethod.card?.brand ?? null;
+    const exp_month = paymentMethod.card?.exp_month ?? null;
+    const exp_year = paymentMethod.card?.exp_year ?? null;
+
+    // 6) Guardar en tu BD SOLO datos no sensibles
+    await prisma.cards.create({
+      data: {
+        cardId: paymentMethodId,
+        userId: Number(userId),
+        lastFourDigits: last4 ?? "",
+        brand: brand ?? "",
+        expirationMonth: exp_month ? exp_month : null,
+        expirationYear: exp_year ? exp_year : null,
+      },
+    });
+
+    const getAllCardByUser = await prisma.cards.findMany({
+      where: {
+        userId: Number(userId),
+      },
+    });
+
+    return res.status(200).json({
+      ok: true,
+      message: "Tarjeta guardada correctamente",
+      data: {
+        data: getAllCardByUser.map((cUser) => ({
+          ...cUser,
+          idRegisterCard: Number(cUser.idRegisterCard),
+          userId: Number(cUser.userId),
+        })),
+      },
+    });
+  } catch (error: any) {
+    if (error?.raw?.message) {
+      return res.status(400).json({ ok: false, message: error.raw.message });
+    }
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
+  }
+};
+export const getCardByUser = async (req: Request, res: Response) => {
+  try {
+    const { userId } = req.body;
+
+    if (!userId) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "Faltan campos por enviar en el body" });
+    }
+
+    const getAllCardByUser = await prisma.cards.findMany({
+      where: {
+        userId: Number(userId),
+      },
+    });
+
+    return res.status(200).json({
+      ok: true,
+      message: "OK!",
+      data: {
+        data: getAllCardByUser.map((cUser) => ({
+          ...cUser,
+          idRegisterCard: Number(cUser.idRegisterCard),
+          userId: Number(cUser.userId),
+        })),
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
+  }
+};
+
+export const paymentWithCard = async (req: Request, res: Response) => {
+  try {
+    const { userId, paymentMethodId, amount, currency = "mxn" } = req.body;
+
+    const user = await prisma.users.findUnique({
+      where: { idUser: Number(userId) },
+    });
+
+    if (!user || !user.customerId) {
+      return res.status(404).json({
+        ok: false,
+        message: "Usuario no encontrado o sin customerId de Stripe",
+      });
+    }
+
+    // 2. Crear orden en la base de datos (status: 'pending')
+    const order = await prisma.order.create({
+      data: {
+        userId: user.idUser,
+        totalAmount: amount,
+        status: "payment_pending",
+        pay_method: "tarjeta_de_debito",
+        createdAt: new Date(),
+      },
+    });
+
+    // 3. Crear PaymentIntent con la tarjeta guardada
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount: amount, // en centavos (ej. 10000 = $100.00)
+      currency,
+      customer: user.customerId,
+      payment_method: paymentMethodId,
+      off_session: true,
+      confirm: true,
+      metadata: {
+        orderId: order.idOrder.toString(),
+        userId: user.idUser.toString(),
+      },
+    });
+
+    if (paymentIntent.status === "succeeded") {
+      // 4. Si el pago fue exitoso, actualizar la orden a "paid"
+      await prisma.order.update({
+        where: { idOrder: order.idOrder },
+        data: {
+          status: "paid",
+          stripePaymentIntentId: paymentIntent.id,
+          createdAt: new Date(),
+        },
+      });
+    } else if (paymentIntent.status === "requires_action") {
+      // Se requiere acción adicional del usuario (como 3D Secure)
+      await prisma.order.update({
+        where: { idOrder: order.idOrder },
+        data: {
+          status: "charged_back",
+          stripePaymentIntentId: paymentIntent.id,
+          createdAt: new Date(),
+        },
+      });
+    } else {
+      await prisma.order.update({
+        where: { idOrder: order.idOrder },
+        data: {
+          status: "rejected",
+          stripePaymentIntentId: paymentIntent.id,
+          createdAt: new Date(),
+        },
+      });
+    }
+
+    return res.status(paymentIntent.status === "succeeded" ? 200 : 400).json({
+      ok: true,
+      message:
+        paymentIntent.status === "succeeded"
+          ? "Pago realizado correctamente"
+          : "Error al hacer el pago, intentelo de nuevo",
+      data: {
+        orderId: Number(order.idOrder),
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
+  }
+};
