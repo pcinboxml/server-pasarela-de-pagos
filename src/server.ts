@@ -38,8 +38,8 @@ app.use(express.urlencoded({ extended: false }));
 app.use("/api/v1/stripe", routesStripe);
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
 
-server.listen(process.env.SERVER_PORT, () => {
+server.listen(process.env.PORT, () => {
   console.log(
-    `Server running in the port ${process.env.SERVER_PORT} pasarela de pagos`
+    `Server running in the port ${process.env.PORT} pasarela de pagos`
   );
 });
