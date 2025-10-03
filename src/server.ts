@@ -8,7 +8,7 @@ import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import { weebHook } from "./controllers/stripe.controller";
 
-dotenv.config();
+dotenv.config({ path: ".env.prod" });
 
 const app = express();
 const server = http.createServer(app);

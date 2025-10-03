@@ -4,7 +4,7 @@ import { prisma } from "./../db/prismaClient";
 import { DateTime } from "luxon";
 import dotenv from "dotenv";
 
-dotenv.config({ path: ".env.local" });
+dotenv.config({ path: ".env.prod" });
 const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
 export const createOrderCash = async (req: Request, res: Response) => {
