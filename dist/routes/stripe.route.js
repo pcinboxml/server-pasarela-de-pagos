@@ -1,0 +1,13 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const stripe_controller_1 = require("./../controllers/stripe.controller");
+const router = (0, express_1.Router)();
+router.post("/getOrderCash", stripe_controller_1.getOrderCash);
+router.post("/createOrderCash", stripe_controller_1.createOrderCash);
+router.post("/webhookOxxo", stripe_controller_1.weebHook);
+router.post("/saveCard", stripe_controller_1.saveCard);
+router.post("/getCardByUser", stripe_controller_1.getCardByUser);
+router.post("/paymentWithCard", stripe_controller_1.paymentWithCard);
+exports.default = router;
+//# sourceMappingURL=stripe.route.js.map

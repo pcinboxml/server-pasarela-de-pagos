@@ -1,0 +1,1 @@
+{"version":3,"file":"socket.handler.d.ts","sourceRoot":"","sources":["../../src/socket/socket.handler.ts"],"names":[],"mappings":"AAAA,OAAO,EAAE,gBAAgB,EAAE,MAAM,EAAE,MAAM,WAAW,CAAC;AAGrD,eAAO,MAAM,WAAW,GACtB,IAAI,MAAM,CAAC,gBAAgB,EAAE,gBAAgB,EAAE,gBAAgB,EAAE,GAAG,CAAC,SAWtE,CAAC"}
