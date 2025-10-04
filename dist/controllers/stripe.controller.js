@@ -8,7 +8,7 @@ const stripe_1 = __importDefault(require("./../config/stripe"));
 const prismaClient_1 = require("./../db/prismaClient");
 const luxon_1 = require("luxon");
 const dotenv_1 = __importDefault(require("dotenv"));
-dotenv_1.default.config({ path: ".env.local" });
+dotenv_1.default.config({ path: ".env.prod" });
 const fechaLocal = luxon_1.DateTime.now().setZone("America/Mexico_City");
 const createOrderCash = async (req, res) => {
     try {
@@ -345,6 +345,10 @@ const getCardByUser = async (req, res) => {
         const getAllCardByUser = await prismaClient_1.prisma.cards.findMany({
             where: {
                 userId: Number(userId),
+            },
+            select: {
+                idRegisterCard: true,
+                userId: true,
             },
         });
         return res.status(200).json({

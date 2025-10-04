@@ -387,6 +387,10 @@ export const getCardByUser = async (req: Request, res: Response) => {
       where: {
         userId: Number(userId),
       },
+      select: {
+        idRegisterCard: true,
+        userId: true,
+      },
     });
 
     return res.status(200).json({

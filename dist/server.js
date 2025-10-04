@@ -12,25 +12,41 @@ const codeOxxo_route_1 = __importDefault(require("./routes/codeOxxo.route"));
 const socket_io_1 = require("socket.io");
 const socket_handler_1 = require("./socket/socket.handler");
 const stripe_controller_1 = require("./controllers/stripe.controller");
-dotenv_1.default.config();
+dotenv_1.default.config({ path: ".env.prod" });
 const app = (0, express_1.default)();
 const server = http_1.default.createServer(app);
+const allowedOrigins = [
+    "http://localhost:3000",
+    "https://pcinbox-client.netlify.app",
+    "https://434170b7afe4.ngrok-free.app",
+    "https://pcinbox-client-fgmohbbf2-alejandro-paredes-sotos-projects.vercel.app",
+    "https://pcinbox-client.vercel.app",
+];
+// ✅ SOLO UN app.use(cors()), antes de todo
+app.use((0, cors_1.default)({
+    origin: allowedOrigins,
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+}));
+// ⚠️ express.raw() para Stripe webhook (antes de express.json)
+app.post("/api/v1/stripe/webhookOxxo", express_1.default.raw({ type: "application/json" }), stripe_controller_1.weebHook);
+// ⚙️ Otros middlewares
+app.use(express_1.default.urlencoded({ extended: false }));
+app.use(express_1.default.json());
+// 🧠 Socket.IO
 const io = new socket_io_1.Server(server, {
     cors: {
-        origin: ["https://pcinbox-client.vercel.app", "http://localhost:3000"],
+        origin: allowedOrigins,
+        credentials: true,
     },
 });
 app.set("socketio", io);
 (0, socket_handler_1.setupSocket)(io);
-app.use((0, cors_1.default)({
-    origin: "http://localhost:3000",
-}));
-app.post("/api/v1/stripe/webhookOxxo", express_1.default.raw({ type: "application/json" }), stripe_controller_1.weebHook);
-app.use(express_1.default.json());
-app.use(express_1.default.urlencoded({ extended: false }));
+// 🚀 Rutas
 app.use("/api/v1/stripe", stripe_route_1.default);
 app.use("/api/v1/codeOxxo", codeOxxo_route_1.default);
-server.listen(process.env.SERVER_PORT, () => {
-    console.log(`Server running in the port ${process.env.SERVER_PORT} pasarela de pagos`);
+// 🔊 Start server
+server.listen(process.env.PORT, () => {
+    console.log(`Server running in the port ${process.env.PORT} pasarela de pagos`);
 });
 //# sourceMappingURL=server.js.map
