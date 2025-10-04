@@ -333,6 +333,20 @@ export const saveCard = async (req: Request, res: Response) => {
     const exp_month = paymentMethod.card?.exp_month ?? null;
     const exp_year = paymentMethod.card?.exp_year ?? null;
 
+    const isExistCard = await prisma.cards.findFirst({
+      where: {
+        userId: Number(userId),
+        lastFourDigits: last4,
+      },
+    });
+
+    if (isExistCard) {
+      return res.status(400).json({
+        ok: false,
+        message: `Ya existe una tarjeta registrada con los ultimos digitos de ${last4}`,
+      });
+    }
+
     // 6) Guardar en tu BD SOLO datos no sensibles
     await prisma.cards.create({
       data: {
