@@ -56,7 +56,6 @@ model cards {
   idRegisterCard  BigInt    @id @default(autoincrement())
   userId          BigInt?
   cardId          String?   @db.VarChar(255)
-  token           String?   @db.VarChar(255)
   lastFourDigits  String?   @db.VarChar(4)
   brand           String?   @db.VarChar(250)
   expirationMonth Int?
