@@ -9,5 +9,6 @@ router.post("/webhookOxxo", stripe_controller_1.weebHook);
 router.post("/saveCard", stripe_controller_1.saveCard);
 router.post("/getCardByUser", stripe_controller_1.getCardByUser);
 router.post("/paymentWithCard", stripe_controller_1.paymentWithCard);
+router.post("/paymentInSucursal", stripe_controller_1.paymentInSucursal);
 exports.default = router;
 //# sourceMappingURL=stripe.route.js.map

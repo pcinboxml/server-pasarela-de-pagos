@@ -512,3 +512,85 @@ export const paymentWithCard = async (req: Request, res: Response) => {
     });
   }
 };
+
+export const paymentInSucursal = async (req: Request, res: Response) => {
+  try {
+    const { userId, amount, dataCart, methodPay } = req.body;
+
+    const slcUser = await prisma.users.findUnique({
+      where: { idUser: Number(userId) },
+    });
+
+    if (!slcUser) {
+      return res.status(404).json({
+        ok: false,
+        message: "Usuario no encontrado o sin customerId de Stripe",
+      });
+    }
+
+    const order = await prisma.order.create({
+      data: {
+        userId: slcUser.idUser,
+        totalAmount: amount,
+        status: "payment_pending",
+        pay_method:
+          methodPay == "efectivo_al_recoger"
+            ? "efectivo_sucursal"
+            : "tarjeta_sucursal",
+        createdAt: new Date(),
+      },
+    });
+
+    if (order) {
+      await prisma.sales.createMany({
+        data: dataCart.map((product: any) => ({
+          userId: Number(slcUser.idUser),
+          productId: Number(product.idProduct),
+          orderId: Number(order.idOrder),
+          quantity: Number(product.quantity),
+          total: amount,
+          status: "pending",
+        })),
+      });
+
+      const slcCart = await prisma.carts.findFirst({
+        where: {
+          userId: Number(userId),
+        },
+      });
+
+      if (!slcCart) {
+        return res
+          .status(400)
+          .json({ ok: false, message: "Carrito no encontrado" });
+      }
+
+      await prisma.cart_items.updateMany({
+        where: {
+          carId: slcCart.idCart,
+          productId: {
+            in: dataCart.map((item: any) => Number(item.idProduct)),
+          },
+        },
+        data: {
+          active: 0,
+          quantity: 0,
+        },
+      });
+
+      return res.status(200).json({
+        ok: true,
+        message: "OK!",
+        data: {
+          orderId: Number(order.idOrder),
+        },
+      });
+    }
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
+  }
+};

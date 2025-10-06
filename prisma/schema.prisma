@@ -310,14 +310,6 @@ enum order_shipping_method {
   estafeta
 }
 
-enum order_pay_method {
-  oxxo
-  efectivo_sucursal
-  tarjeta_de_credito
-  tarjeta_de_debito
-  transferencia_bancaria
-}
-
 enum transfers_status {
   initiated
   pending
@@ -346,4 +338,13 @@ enum sales_status {
   pending
   failed
   cancelled
+}
+
+enum order_pay_method {
+  oxxo
+  efectivo_sucursal
+  tarjeta_de_credito
+  tarjeta_de_debito
+  transferencia_bancaria
+  tarjeta_sucursal
 }

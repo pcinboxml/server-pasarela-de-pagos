@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.paymentWithCard = exports.getCardByUser = exports.saveCard = exports.weebHook = exports.getOrderCash = exports.createOrderCash = void 0;
+exports.paymentInSucursal = exports.paymentWithCard = exports.getCardByUser = exports.saveCard = exports.weebHook = exports.getOrderCash = exports.createOrderCash = void 0;
 const stripe_1 = __importDefault(require("./../config/stripe"));
 const prismaClient_1 = require("./../db/prismaClient");
 const luxon_1 = require("luxon");
@@ -466,4 +466,78 @@ const paymentWithCard = async (req, res) => {
     }
 };
 exports.paymentWithCard = paymentWithCard;
+const paymentInSucursal = async (req, res) => {
+    try {
+        const { userId, amount, dataCart, methodPay } = req.body;
+        const slcUser = await prismaClient_1.prisma.users.findUnique({
+            where: { idUser: Number(userId) },
+        });
+        if (!slcUser) {
+            return res.status(404).json({
+                ok: false,
+                message: "Usuario no encontrado o sin customerId de Stripe",
+            });
+        }
+        const order = await prismaClient_1.prisma.order.create({
+            data: {
+                userId: slcUser.idUser,
+                totalAmount: amount,
+                status: "payment_pending",
+                pay_method: methodPay == "efectivo_al_recoger"
+                    ? "efectivo_sucursal"
+                    : "tarjeta_sucursal",
+                createdAt: new Date(),
+            },
+        });
+        if (order) {
+            await prismaClient_1.prisma.sales.createMany({
+                data: dataCart.map((product) => ({
+                    userId: Number(slcUser.idUser),
+                    productId: Number(product.idProduct),
+                    orderId: Number(order.idOrder),
+                    quantity: Number(product.quantity),
+                    total: amount,
+                    status: "pending",
+                })),
+            });
+            const slcCart = await prismaClient_1.prisma.carts.findFirst({
+                where: {
+                    userId: Number(userId),
+                },
+            });
+            if (!slcCart) {
+                return res
+                    .status(400)
+                    .json({ ok: false, message: "Carrito no encontrado" });
+            }
+            await prismaClient_1.prisma.cart_items.updateMany({
+                where: {
+                    carId: slcCart.idCart,
+                    productId: {
+                        in: dataCart.map((item) => Number(item.idProduct)),
+                    },
+                },
+                data: {
+                    active: 0,
+                    quantity: 0,
+                },
+            });
+            return res.status(200).json({
+                ok: true,
+                message: "OK!",
+                data: {
+                    orderId: Number(order.idOrder),
+                },
+            });
+        }
+    }
+    catch (error) {
+        return res.status(500).json({
+            ok: false,
+            message: "Error interno del servidor",
+            error: error.message,
+        });
+    }
+};
+exports.paymentInSucursal = paymentInSucursal;
 //# sourceMappingURL=stripe.controller.js.map
