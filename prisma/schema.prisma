@@ -123,23 +123,24 @@ model favorites {
 }
 
 model products {
-  idProduct   BigInt       @id @default(autoincrement())
-  name        String       @db.VarChar(150)
-  description String?      @db.Text
-  price       Decimal      @db.Decimal(10, 2)
-  stock       Int
-  sku         String?      @db.VarChar(255)
-  rating      Float?
-  image_url   Json?
-  categoryId  BigInt
-  providerId  BigInt
-  createdAt   DateTime?    @default(now()) @db.DateTime(0)
-  cart_items  cart_items[]
-  favorites   favorites[]
-  categories  categories   @relation(fields: [categoryId], references: [idCategorie], onDelete: NoAction, onUpdate: NoAction, map: "fk_categorieId_products")
-  providers   providers    @relation(fields: [providerId], references: [idProvider], onDelete: NoAction, onUpdate: NoAction, map: "fk_providerId_products")
-  reviews     reviews[]
-  sales       sales[]
+  idProduct    BigInt       @id @default(autoincrement())
+  idProductExt String?      @db.VarChar(255)
+  name         String       @db.VarChar(150)
+  description  String?      @db.Text
+  price        Decimal      @db.Decimal(10, 2)
+  stock        Int
+  sku          String?      @db.VarChar(255)
+  rating       Float?
+  image_url    Json?
+  categoryId   BigInt
+  providerId   BigInt
+  createdAt    DateTime?    @default(now()) @db.DateTime(0)
+  cart_items   cart_items[]
+  favorites    favorites[]
+  categories   categories   @relation(fields: [categoryId], references: [idCategorie], onDelete: NoAction, onUpdate: NoAction, map: "fk_categorieId_products")
+  providers    providers    @relation(fields: [providerId], references: [idProvider], onDelete: NoAction, onUpdate: NoAction, map: "fk_providerId_products")
+  reviews      reviews[]
+  sales        sales[]
 
   @@index([categoryId], map: "fk_categorieId_products_idx")
   @@index([providerId], map: "fk_providerId_products_idx")
