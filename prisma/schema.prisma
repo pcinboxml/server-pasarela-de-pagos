@@ -207,11 +207,13 @@ model order {
   totalAmount           Decimal                @db.Decimal(10, 2)
   stripePaymentIntentId String?                @db.VarChar(255)
   status                order_status?
+  paidAtOxxo            Int?
   shipping_method       order_shipping_method?
   pay_method            order_pay_method?
   oxxo_reference        String?                @db.VarChar(255)
   gatewayPaymentId      String?                @db.VarChar(255)
   createdAt             DateTime?              @db.DateTime(0)
+  updatedAt             DateTime?              @db.DateTime(0)
   users                 users                  @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "fk_userId_order")
   refunds               refunds[]
   sales                 sales[]
@@ -221,13 +223,15 @@ model order {
 }
 
 model shipments {
-  idShipment     BigInt    @id @default(autoincrement())
+  idShipment     BigInt            @id @default(autoincrement())
   orderId        BigInt?
-  trackingNumber String?   @db.VarChar(255)
-  lastStatus     String?   @db.VarChar(255)
-  lastLocation   String?   @db.VarChar(255)
-  lastUpdated    DateTime? @db.DateTime(0)
-  order          order?    @relation(fields: [orderId], references: [idOrder], onDelete: NoAction, onUpdate: NoAction, map: "fk_order_id_shipments")
+  trackingNumber String?           @db.VarChar(255)
+  lastStatus     String?           @db.VarChar(255)
+  lastLocation   String?           @db.VarChar(255)
+  lastUpdated    DateTime?         @db.DateTime(0)
+  status         shipments_status?
+  createdAt      DateTime?         @db.DateTime(0)
+  order          order?            @relation(fields: [orderId], references: [idOrder], onDelete: NoAction, onUpdate: NoAction, map: "fk_order_id_shipments")
 
   @@index([orderId], map: "fk_order_id_shipments_idx")
 }
@@ -347,4 +351,11 @@ enum order_pay_method {
   tarjeta_de_debito
   transferencia_bancaria
   tarjeta_sucursal
+}
+
+enum shipments_status {
+  entregado
+  cancelado
+  enviado
+  procesando
 }

@@ -3,6 +3,8 @@ import stripe from "./../config/stripe";
 import { prisma } from "./../db/prismaClient";
 import { DateTime } from "luxon";
 import dotenv from "dotenv";
+import { parseBigInts } from "./../services/utils";
+import { querySales } from "./../query/sales.query";
 
 dotenv.config({ path: ".env.prod" });
 const fechaLocal = DateTime.now().setZone("America/Mexico_City");
@@ -73,6 +75,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
         totalAmount,
         userId,
         stripePaymentIntentId: paymentIntent.id,
+        paidAtOxxo: 0,
         oxxo_reference:
           paymentIntent.next_action?.oxxo_display_details?.number?.toString()!,
       },
@@ -87,6 +90,33 @@ export const createOrderCash = async (req: Request, res: Response) => {
         total: Number(item.price) * Number(item.quantity) * 1.16,
         status: "pending",
       })),
+    });
+
+    const slcCart = await prisma.carts.findFirst({
+      where: {
+        userId: Number(userId),
+      },
+    });
+
+    await prisma.cart_items.updateMany({
+      where: {
+        carId: slcCart!.idCart,
+        productId: {
+          in: dataProduct.map((item: any) => Number(item.idProduct)),
+        },
+      },
+      data: {
+        active: 0,
+        quantity: 0,
+      },
+    });
+
+    await prisma.shipments.create({
+      data: {
+        orderId: Number(order.idOrder),
+        status: "procesando",
+        createdAt: new Date(),
+      },
     });
 
     // 6. Devolver respuesta exitosa
@@ -196,6 +226,13 @@ export const weebHook = async (req: Request, res: Response) => {
             .json({ ok: false, message: "orden no encontrada" });
         }
 
+        if (slcOrder.paidAtOxxo == 1) {
+          return res.status(400).json({
+            ok: false,
+            message: "La orden " + slcOrder.idOrder + " ya fue pagada",
+          });
+        }
+
         const slcSales = await prisma.sales.findMany({
           where: {
             orderId: slcOrder.idOrder,
@@ -212,6 +249,7 @@ export const weebHook = async (req: Request, res: Response) => {
         const updateOrder = await prisma.order.update({
           data: {
             status: "paid",
+            paidAtOxxo: 1,
           },
 
           where: {
@@ -254,12 +292,11 @@ export const weebHook = async (req: Request, res: Response) => {
             },
           });
         }
+        return res.status(200).json({ ok: true, message: "Pagado" });
       }
     } else if (event.type === "payment_intent.payment_failed") {
       console.log("❌ Payment failed.");
     }
-
-    return res.status(200).json({ ok: true, message: "Pagado" });
   } catch (error: any) {
     return res.status(500).json({
       ok: false,
@@ -425,7 +462,13 @@ export const getCardByUser = async (req: Request, res: Response) => {
 
 export const paymentWithCard = async (req: Request, res: Response) => {
   try {
-    const { userId, paymentMethodId, amount, currency = "mxn" } = req.body;
+    const {
+      userId,
+      paymentMethodId,
+      amount,
+      currency = "mxn",
+      optionEnvio,
+    } = req.body;
 
     const user = await prisma.users.findUnique({
       where: { idUser: Number(userId) },
@@ -444,6 +487,7 @@ export const paymentWithCard = async (req: Request, res: Response) => {
         userId: user.idUser,
         totalAmount: amount,
         status: "payment_pending",
+        shipping_method: optionEnvio,
         pay_method: "tarjeta_de_debito",
         createdAt: new Date(),
       },
@@ -470,6 +514,14 @@ export const paymentWithCard = async (req: Request, res: Response) => {
         data: {
           status: "paid",
           stripePaymentIntentId: paymentIntent.id,
+          createdAt: new Date(),
+        },
+      });
+
+      await prisma.shipments.create({
+        data: {
+          orderId: Number(order.idOrder),
+          status: "procesando",
           createdAt: new Date(),
         },
       });
@@ -578,6 +630,14 @@ export const paymentInSucursal = async (req: Request, res: Response) => {
         },
       });
 
+      await prisma.shipments.create({
+        data: {
+          orderId: Number(order.idOrder),
+          status: "procesando",
+          createdAt: new Date(),
+        },
+      });
+
       return res.status(200).json({
         ok: true,
         message: "OK!",
@@ -591,6 +651,248 @@ export const paymentInSucursal = async (req: Request, res: Response) => {
       ok: false,
       message: "Error interno del servidor",
       error: error.message,
+    });
+  }
+};
+
+export const cancelledCompra = async (req: Request, res: Response) => {
+  try {
+    const { idOrder, userId, stripePaymentIntentId } = req.body;
+
+    if (!idOrder || !userId) {
+      return res.status(400).json({
+        ok: false,
+        message: "Faltan campos obligarorios por enviar en el body json",
+      });
+    }
+
+    if (stripePaymentIntentId) {
+      const paymentIntent = await stripe.paymentIntents.retrieve(
+        stripePaymentIntentId
+      );
+      const slcSales = await prisma.sales.findMany({
+        where: {
+          orderId: idOrder,
+        },
+      });
+
+      // ✅ Verifica el tipo de método de pago (ej: 'card', 'oxxo', etc.)
+      const paymentMethodType = paymentIntent.payment_method_types[0];
+
+      // ✅ Si el método NO es tarjeta, cancelar solo en base de datos (no refund)
+      if (paymentMethodType !== "card") {
+        await prisma.order.update({
+          where: { idOrder: Number(idOrder) },
+          data: {
+            status: "cancelled",
+            updatedAt: new Date(),
+          },
+        });
+
+        await prisma.sales.updateMany({
+          data: {
+            status: "cancelled",
+          },
+          where: {
+            userId: Number(userId),
+            orderId: Number(idOrder),
+            idSale: { in: slcSales.map((s) => Number(s.idSale)) },
+          },
+        });
+
+        const slcShipment = await prisma.shipments.findMany({
+          where: {
+            orderId: Number(idOrder),
+          },
+        });
+
+        await prisma.shipments.updateMany({
+          data: {
+            status: "cancelado",
+            createdAt: new Date(),
+          },
+          where: {
+            idShipment: { in: slcShipment.map((s) => Number(s.idShipment)) },
+            orderId: Number(idOrder),
+          },
+        });
+
+        const history = await prisma.$queryRawUnsafe(
+          querySales({ idUser: userId })
+        );
+
+        return res.status(200).json({
+          ok: true,
+          message:
+            "Compra cancelada correctamente (sin reembolso, método en efectivo)",
+          data: {
+            data: history ? parseBigInts(history) : [],
+          },
+        });
+      }
+
+      // ✅ Si es tarjeta, verificar estado del Intent y cancelar o reembolsar
+      if (
+        paymentIntent.status === "requires_payment_method" ||
+        paymentIntent.status === "requires_capture" ||
+        paymentIntent.status === "requires_confirmation" ||
+        paymentIntent.status === "requires_action" ||
+        paymentIntent.status === "processing"
+      ) {
+        //await stripe.paymentIntents.cancel(stripePaymentIntentId);
+
+        if (!slcSales) {
+          return res.status(400).json({
+            ok: false,
+            message: `Ventas no encontradas mediante el idOrder ${idOrder}`,
+          });
+        }
+
+        await prisma.order.update({
+          where: { idOrder: Number(idOrder) },
+          data: {
+            status: "cancelled",
+            updatedAt: new Date(),
+          },
+        });
+
+        await prisma.sales.updateMany({
+          data: {
+            status: "cancelled",
+          },
+          where: {
+            userId: Number(userId),
+            orderId: { in: slcSales.map((sale) => Number(sale.orderId)) },
+            idSale: {
+              in: slcSales.map((sale) => Number(sale.idSale)),
+            },
+          },
+        });
+
+        const slcShipment = await prisma.shipments.findMany({
+          where: {
+            orderId: Number(idOrder),
+          },
+        });
+
+        await prisma.shipments.updateMany({
+          data: {
+            status: "cancelado",
+            createdAt: new Date(),
+          },
+          where: {
+            idShipment: { in: slcShipment.map((s) => Number(s.idShipment)) },
+            orderId: Number(idOrder),
+          },
+        });
+
+        const history = await prisma.$queryRawUnsafe(
+          querySales({ idUser: userId })
+        );
+
+        return res.status(200).json({
+          ok: true,
+          message: "PaymentIntent cancelado correctamente",
+          data: {
+            data: history ? parseBigInts(history) : [],
+          },
+        });
+      }
+
+      // ✅ Si el pago ya fue completado, hacer reembolso
+      if (paymentIntent.status === "succeeded") {
+        const refund = await stripe.refunds.create({
+          payment_intent: stripePaymentIntentId,
+        });
+
+        const slcSales = await prisma.sales.findMany({
+          where: {
+            orderId: idOrder,
+          },
+        });
+
+        if (!slcSales) {
+          return res.status(400).json({
+            ok: false,
+            message: `Ventas no encontradas mediante el idOrder ${idOrder}`,
+          });
+        }
+
+        if (!refund) {
+          return res.status(400).json({
+            ok: false,
+            message: "No se pudo realizar el reembolso",
+          });
+        }
+
+        await prisma.order.update({
+          where: { idOrder: Number(idOrder) },
+          data: {
+            status: "refunded",
+            updatedAt: new Date(),
+          },
+        });
+
+        await prisma.sales.updateMany({
+          data: {
+            status: "cancelled",
+            createdAt: new Date(),
+          },
+          where: {
+            idSale: { in: slcSales.map((s) => Number(s.idSale)) },
+            orderId: Number(idOrder),
+          },
+        });
+
+        const slcShipment = await prisma.shipments.findMany({
+          where: {
+            orderId: Number(idOrder),
+          },
+        });
+
+        await prisma.shipments.updateMany({
+          data: {
+            status: "cancelado",
+            createdAt: new Date(),
+          },
+          where: {
+            idShipment: { in: slcShipment.map((s) => Number(s.idShipment)) },
+            orderId: Number(idOrder),
+          },
+        });
+
+        const history = await prisma.$queryRawUnsafe(
+          querySales({ idUser: userId })
+        );
+
+        return res.status(200).json({
+          ok: true,
+          message: "Compra cancelada y reembolsada correctamente",
+          data: {
+            data: history ? parseBigInts(history) : [],
+          },
+        });
+      }
+
+      // ❌ Si el estado no es manejable
+      return res.status(400).json({
+        ok: false,
+        message: `No se puede cancelar ni reembolsar el pago con estado: ${paymentIntent.status}`,
+      });
+    } else {
+      // ❌ No hay Stripe PaymentIntent ID
+      return res.status(400).json({
+        ok: false,
+        message: "No se proporcionó el ID del PaymentIntent de Stripe",
+      });
+    }
+  } catch (error) {
+    console.error("Error en cancelledCompra:", error);
+
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error instanceof Error ? error.message : error,
     });
   }
 };
