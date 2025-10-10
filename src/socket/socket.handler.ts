@@ -9,6 +9,10 @@ export const setupSocket = (
   io.on("connection", (socket): void => {
     console.log("cliente conectado a socket pagos");
 
+    socket.on("idUser", (idUser) => {
+      socket.join(idUser);
+    });
+
     socket.on("disconnect", () => {
       console.log("cliente desconectado");
     });

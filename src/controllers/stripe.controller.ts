@@ -5,16 +5,23 @@ import { DateTime } from "luxon";
 import dotenv from "dotenv";
 import { parseBigInts } from "./../services/utils";
 import { querySales } from "./../query/sales.query";
-
+import { sendEmail } from "./../services/utils";
 dotenv.config({ path: ".env.prod" });
 const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
 export const createOrderCash = async (req: Request, res: Response) => {
   try {
-    const { totalAmount, userId, shipping_method, dataProduct } = req.body;
+    const { totalAmount, userId, shipping_method, dataProduct, idAddress } =
+      req.body;
 
     // 1. Validar datos obligatorios
-    if (!totalAmount || !userId || !shipping_method || !dataProduct) {
+    if (
+      !totalAmount ||
+      !userId ||
+      !shipping_method ||
+      !dataProduct ||
+      !idAddress
+    ) {
       return res.status(400).json({
         ok: false,
         message: "Faltan campos por enviar en el body",
@@ -116,6 +123,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
         orderId: Number(order.idOrder),
         status: "procesando",
         createdAt: new Date(),
+        addressId: idAddress != 0 ? Number(idAddress) : null,
       },
     });
 
@@ -295,7 +303,67 @@ export const weebHook = async (req: Request, res: Response) => {
         return res.status(200).json({ ok: true, message: "Pagado" });
       }
     } else if (event.type === "payment_intent.payment_failed") {
-      console.log("❌ Payment failed.");
+      const paymentIntent = event.data.object;
+      const stripePaymentIntentId = paymentIntent.id;
+
+      const errorPayment = paymentIntent.last_payment_error;
+
+      const slcUser = await prisma.order.findFirst({
+        where: {
+          stripePaymentIntentId: stripePaymentIntentId,
+        },
+        include: {
+          users: true,
+        },
+      });
+
+      if (!slcUser) {
+        return res.status(400).json({
+          ok: false,
+          message: "Usuario no encontrado",
+        });
+      }
+
+      sendEmail(
+        "Error en el pago",
+        `El usuario ${slcUser.users.email} no pudo realizar el pago de la orden ${slcUser.idOrder}.
+        Error: ${errorPayment}
+        `
+      );
+    } else if (event.type === "payment_intent.canceled") {
+      const paymentIntent = event.data.object;
+
+      const stripePaymentIntentId = paymentIntent.id;
+
+      const slcUser = await prisma.order.findFirst({
+        where: {
+          stripePaymentIntentId: stripePaymentIntentId,
+        },
+        include: {
+          users: true,
+        },
+      });
+
+      if (!slcUser) {
+        return res.status(400).json({
+          ok: false,
+          message: "Usuario no encontrado",
+        });
+      }
+
+      if (paymentIntent.cancellation_reason === "expired") {
+        sendEmail(
+          "Error en el pago",
+          `El código ${slcUser.oxxo_reference} del usuario ${slcUser.users.email} ya expiró`
+        );
+        return;
+      } else {
+        sendEmail(
+          "Pago cancelado",
+          `El pago fue cancelado por la razon: ${paymentIntent.cancellation_reason}`
+        );
+        return;
+      }
     }
   } catch (error: any) {
     return res.status(500).json({
@@ -468,6 +536,7 @@ export const paymentWithCard = async (req: Request, res: Response) => {
       amount,
       currency = "mxn",
       optionEnvio,
+      idAddress,
     } = req.body;
 
     const user = await prisma.users.findUnique({
@@ -523,6 +592,7 @@ export const paymentWithCard = async (req: Request, res: Response) => {
           orderId: Number(order.idOrder),
           status: "procesando",
           createdAt: new Date(),
+          addressId: idAddress == 0 ? null : Number(idAddress),
         },
       });
     } else if (paymentIntent.status === "requires_action") {
@@ -635,6 +705,7 @@ export const paymentInSucursal = async (req: Request, res: Response) => {
           orderId: Number(order.idOrder),
           status: "procesando",
           createdAt: new Date(),
+          addressId: null,
         },
       });
 

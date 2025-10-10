@@ -1,3 +1,9 @@
+import dotenv from "dotenv";
+
+import sgMail from "@sendgrid/mail";
+sgMail.setApiKey(process.env.KEY_SENDGRID || "");
+
+dotenv.config({ path: ".env.prod" });
 export function mapBrandToPaymentMethodId(brand: string): string | null {
   const map: Record<string, string> = {
     visa: "visa",
@@ -20,3 +26,20 @@ export function parseBigInts(obj: any) {
     )
   );
 }
+
+export const sendEmail = async (subject: string, text: string) => {
+  const msg = {
+    from: process.env.FROM_EMAIL || "",
+    to: process.env.FROM_EMAIL || "",
+    subject: subject,
+    text: text,
+  };
+
+  try {
+    const resMail = await sgMail.send(msg);
+
+    return resMail;
+  } catch (error: any) {
+    throw error;
+  }
+};
