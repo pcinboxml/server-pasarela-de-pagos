@@ -6,6 +6,7 @@ import dotenv from "dotenv";
 import { parseBigInts } from "./../services/utils";
 import { querySales } from "./../query/sales.query";
 import { sendEmail } from "./../services/utils";
+import { emitToEvent } from "./../socket/socket.handler";
 dotenv.config({ path: ".env.prod" });
 const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
@@ -964,6 +965,53 @@ export const cancelledCompra = async (req: Request, res: Response) => {
       ok: false,
       message: "Error interno del servidor",
       error: error instanceof Error ? error.message : error,
+    });
+  }
+};
+
+export const updateStatusShipByOrden = async (req: Request, res: Response) => {
+  try {
+    const { idShipment, status, idUser } = req.body;
+
+    if (!idShipment) {
+      return res.status(400).json({
+        ok: false,
+        message: "Falta la prop de idOrder en el body json",
+      });
+    }
+
+    await prisma.shipments.update({
+      data: {
+        status,
+      },
+      where: {
+        idShipment: idShipment,
+      },
+    });
+
+    emitToEvent(String(idUser), "changeStatusShipment", {
+      idShipment,
+      status,
+    });
+
+    // const getSalesByUser: any = await prisma.$queryRawUnsafe(
+    //   querySales({ idUser })
+    // );
+
+    return res.status(200).json({
+      ok: true,
+      message: "Estatus actualizado",
+      data: {
+        data: {
+          idShipment,
+        },
+      },
+    });
+  } catch (error: any) {
+    return res.status(400).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
     });
   }
 };

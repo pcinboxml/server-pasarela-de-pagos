@@ -15,6 +15,7 @@ const server = http.createServer(app);
 
 const allowedOrigins = [
   "http://localhost:3000",
+  "http://localhost:3001",
   "https://pcinbox-client.netlify.app",
   "https://434170b7afe4.ngrok-free.app",
   "https://pcinbox-client-fgmohbbf2-alejandro-paredes-sotos-projects.vercel.app",
@@ -54,6 +55,10 @@ setupSocket(io);
 // 🚀 Rutas
 app.use("/api/v1/stripe", routesStripe);
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
+io.to("40").emit("changeStatusShipment", {
+  idShipment: 11,
+  status: "procesando",
+});
 
 // 🔊 Start server
 server.listen(process.env.PORT, () => {

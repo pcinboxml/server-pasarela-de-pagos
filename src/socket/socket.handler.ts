@@ -1,15 +1,22 @@
 import { DefaultEventsMap, Server } from "socket.io";
-import { setSocketInstance } from "./../services/webhook";
+
+let io: Server<DefaultEventsMap, DefaultEventsMap, DefaultEventsMap, any>;
 
 export const setupSocket = (
-  io: Server<DefaultEventsMap, DefaultEventsMap, DefaultEventsMap, any>
+  socketServer: Server<
+    DefaultEventsMap,
+    DefaultEventsMap,
+    DefaultEventsMap,
+    any
+  >
 ) => {
-  setSocketInstance(io);
+  // Asignamos la instancia de socket.io globalmente
+  io = socketServer;
 
   io.on("connection", (socket): void => {
     console.log("cliente conectado a socket pagos");
 
-    socket.on("idUser", (idUser) => {
+    socket.on("idUser", async (idUser) => {
       socket.join(idUser);
     });
 
@@ -17,4 +24,14 @@ export const setupSocket = (
       console.log("cliente desconectado");
     });
   });
+};
+
+export const emitToEvent = (to: any, event: string, data: any) => {
+  if (!io) return;
+  io.to(to).emit(event, data);
+};
+
+export const emitEvent = (event: string, data: any) => {
+  if (!io) return;
+  io.emit(event, data);
 };
