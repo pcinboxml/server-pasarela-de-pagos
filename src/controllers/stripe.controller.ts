@@ -6,7 +6,7 @@ import dotenv from "dotenv";
 import { parseBigInts } from "./../services/utils";
 import { querySales } from "./../query/sales.query";
 import { sendEmail } from "./../services/utils";
-import { emitToEvent } from "./../socket/socket.handler";
+import { emitToEvent, emitEvent } from "./../socket/socket.handler";
 dotenv.config({ path: ".env.prod" });
 const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
@@ -16,13 +16,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
       req.body;
 
     // 1. Validar datos obligatorios
-    if (
-      !totalAmount ||
-      !userId ||
-      !shipping_method ||
-      !dataProduct ||
-      !idAddress
-    ) {
+    if (!totalAmount || !userId || !shipping_method || !dataProduct) {
       return res.status(400).json({
         ok: false,
         message: "Faltan campos por enviar en el body",
@@ -119,13 +113,46 @@ export const createOrderCash = async (req: Request, res: Response) => {
       },
     });
 
-    await prisma.shipments.create({
+    const createShipement = await prisma.shipments.create({
       data: {
         orderId: Number(order.idOrder),
         status: "procesando",
         createdAt: new Date(),
         addressId: idAddress != 0 ? Number(idAddress) : null,
       },
+    });
+
+    const slcAddress = await prisma.addresses.findFirst({
+      where: {
+        userId: userId,
+        idAddress: idAddress,
+      },
+    });
+
+    emitEvent("newOrder", {
+      idUser: Number(userId),
+      idShipment: Number(createShipement.idShipment),
+      idOrder: Number(order.idOrder),
+      name: `${slcUser.name} ${
+        slcUser.lastname == null ? "" : slcUser.lastname
+      }`,
+      method_pay: "oxxo",
+      products: dataProduct.map((item: any) => ({
+        quantity: Number(item.quantity),
+        description: item.description,
+        productName: item.name,
+      })),
+      totalAmount: totalAmount,
+      address:
+        idAddress == 0
+          ? ""
+          : `${slcAddress?.street} #${slcAddress?.noExt} ${
+              slcAddress?.noInt == null ? "" : slcAddress?.noInt
+            } ${slcAddress?.cologne} ${slcAddress?.city} ${slcAddress?.state} ${
+              slcAddress?.country
+            }`,
+      statusPay: "payment_pending",
+      statusShip: "procesando",
     });
 
     // 6. Devolver respuesta exitosa
@@ -280,6 +307,14 @@ export const weebHook = async (req: Request, res: Response) => {
               },
             },
           });
+
+          emitEvent("paidOxxo", {
+            idOrder: Number(slcOrder.idOrder),
+            idUser: Number(slcOrder.userId),
+            status: "paid",
+          });
+
+          return res.status(200).json({ ok: true, message: "Pagado" });
         } else {
           await prisma.sales.updateMany({
             data: {
@@ -300,8 +335,15 @@ export const weebHook = async (req: Request, res: Response) => {
               },
             },
           });
+
+          emitEvent("paidOxxo", {
+            idOrder: Number(updateOrder.idOrder),
+            idUser: Number(updateOrder.userId),
+            status: updateOrder.status,
+          });
+
+          return res.status(400).json({ ok: true, message: "Error al pagar" });
         }
-        return res.status(200).json({ ok: true, message: "Pagado" });
       }
     } else if (event.type === "payment_intent.payment_failed") {
       const paymentIntent = event.data.object;
@@ -538,6 +580,7 @@ export const paymentWithCard = async (req: Request, res: Response) => {
       currency = "mxn",
       optionEnvio,
       idAddress,
+      dataProduct,
     } = req.body;
 
     const user = await prisma.users.findUnique({
@@ -577,45 +620,82 @@ export const paymentWithCard = async (req: Request, res: Response) => {
       },
     });
 
-    if (paymentIntent.status === "succeeded") {
-      // 4. Si el pago fue exitoso, actualizar la orden a "paid"
-      await prisma.order.update({
-        where: { idOrder: order.idOrder },
-        data: {
-          status: "paid",
-          stripePaymentIntentId: paymentIntent.id,
-          createdAt: new Date(),
-        },
-      });
+    // if (paymentIntent.status === "succeeded") {
+    // 4. Si el pago fue exitoso, actualizar la orden a "paid"
+    await prisma.order.update({
+      where: { idOrder: order.idOrder },
+      data: {
+        status:
+          paymentIntent.status === "succeeded"
+            ? "paid"
+            : paymentIntent.status === "requires_action"
+            ? "charged_back"
+            : "rejected",
+        stripePaymentIntentId: paymentIntent.id,
+        createdAt: new Date(),
+      },
+    });
 
-      await prisma.shipments.create({
-        data: {
-          orderId: Number(order.idOrder),
-          status: "procesando",
-          createdAt: new Date(),
-          addressId: idAddress == 0 ? null : Number(idAddress),
-        },
-      });
-    } else if (paymentIntent.status === "requires_action") {
-      // Se requiere acción adicional del usuario (como 3D Secure)
-      await prisma.order.update({
-        where: { idOrder: order.idOrder },
-        data: {
-          status: "charged_back",
-          stripePaymentIntentId: paymentIntent.id,
-          createdAt: new Date(),
-        },
-      });
-    } else {
-      await prisma.order.update({
-        where: { idOrder: order.idOrder },
-        data: {
-          status: "rejected",
-          stripePaymentIntentId: paymentIntent.id,
-          createdAt: new Date(),
-        },
-      });
-    }
+    const createShipment = await prisma.shipments.create({
+      data: {
+        orderId: Number(order.idOrder),
+        status: "procesando",
+        createdAt: new Date(),
+        addressId: idAddress == 0 ? null : Number(idAddress),
+      },
+    });
+
+    const slcUser = await prisma.users.findFirst({
+      where: {
+        idUser: Number(userId),
+      },
+    });
+
+    const slcAddress = await prisma.shipments.findFirst({
+      where: {
+        orderId: Number(order.idOrder),
+      },
+      include: {
+        addresses: true,
+      },
+    });
+
+    emitEvent("newOrder", {
+      idUser: Number(userId),
+      idShipment: Number(createShipment?.idShipment),
+      idOrder: Number(order.idOrder),
+      name: `${slcUser?.name} ${
+        slcUser?.lastname == null ? "" : slcUser.lastname
+      }`,
+      method_pay: "oxxo",
+      products: dataProduct?.map((item: any) => ({
+        quantity: Number(item.quantity),
+        description: item.products.description,
+        productName: item.products.name,
+      })),
+      totalAmount: amount,
+      address:
+        idAddress == 0
+          ? ""
+          : `${slcAddress?.addresses?.street} #${
+              slcAddress?.addresses?.noExt
+            } ${
+              slcAddress?.addresses?.noInt == null
+                ? ""
+                : slcAddress?.addresses?.noInt
+            } ${slcAddress?.addresses?.cologne} ${
+              slcAddress?.addresses?.city
+            } ${slcAddress?.addresses?.state} ${
+              slcAddress?.addresses?.country
+            }`,
+      statusPay:
+        paymentIntent.status === "succeeded"
+          ? "paid"
+          : paymentIntent.status === "requires_action"
+          ? "charged_back"
+          : "rejected",
+      statusShip: "procesando",
+    });
 
     return res.status(paymentIntent.status === "succeeded" ? 200 : 400).json({
       ok: true,
@@ -701,13 +781,35 @@ export const paymentInSucursal = async (req: Request, res: Response) => {
         },
       });
 
-      await prisma.shipments.create({
+      const createShipment = await prisma.shipments.create({
         data: {
           orderId: Number(order.idOrder),
           status: "procesando",
           createdAt: new Date(),
           addressId: null,
         },
+      });
+
+      emitEvent("newOrder", {
+        idUser: Number(userId),
+        idShipment: Number(createShipment?.idShipment),
+        idOrder: Number(order.idOrder),
+        name: `${slcUser?.name} ${
+          slcUser?.lastname == null ? "" : slcUser.lastname
+        }`,
+        method_pay:
+          methodPay == "efectivo_al_recoger"
+            ? "efectivo_sucursal"
+            : "tarjeta_sucursal",
+        products: dataCart?.map((item: any) => ({
+          quantity: Number(item.quantity),
+          description: item.description,
+          productName: item.name,
+        })),
+        totalAmount: amount,
+        address: "",
+        statusPay: "payment_pending",
+        statusShip: "procesando",
       });
 
       return res.status(200).json({
@@ -994,10 +1096,6 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       status,
     });
 
-    // const getSalesByUser: any = await prisma.$queryRawUnsafe(
-    //   querySales({ idUser })
-    // );
-
     return res.status(200).json({
       ok: true,
       message: "Estatus actualizado",
@@ -1009,6 +1107,102 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     return res.status(400).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
+  }
+};
+
+export const updateStatusPayByOrden = async (req: Request, res: Response) => {
+  try {
+    const { idOrder, status, idUser } = req.body;
+
+    if (!idOrder || !status || !idUser) {
+      return res.status(400).json({
+        ok: false,
+        message: "Faltan campos por mandar en el body json",
+      });
+    }
+
+    let slcOrder = await prisma.order.findFirst({
+      where: {
+        idOrder: idOrder,
+        userId: idUser,
+      },
+    });
+
+    if (!slcOrder) {
+      return res.status(400).json({
+        ok: false,
+        message: "Orden no encontrada",
+      });
+    }
+
+    await prisma.order.update({
+      where: {
+        idOrder: idOrder,
+        userId: idUser,
+      },
+      data: {
+        status,
+        updatedAt: new Date(),
+      },
+    });
+
+    let slcSales = await prisma.sales.findMany({
+      where: {
+        userId: idUser,
+        orderId: idOrder,
+      },
+    });
+
+    if (!slcSales) {
+      return res.status(400).json({
+        ok: false,
+        message:
+          "No se encotraron ventas con el orden " +
+          idOrder +
+          " y con el idUser " +
+          idUser,
+      });
+    }
+
+    await prisma.sales.updateMany({
+      where: {
+        userId: idUser,
+        orderId: idOrder,
+      },
+      data: {
+        status:
+          status == "paid"
+            ? "paid"
+            : status == "rejected" || status == "charged_back"
+            ? "failed"
+            : status == "pending" || status == "payment_pending"
+            ? "pending"
+            : status == "refunded"
+            ? "cancelled"
+            : "failed",
+      },
+    });
+
+    emitToEvent(String(idUser), "changeStatusPay", {
+      idOrder,
+      status,
+    });
+
+    return res.status(200).json({
+      ok: true,
+      message: "OK!",
+      data: {
+        data: {
+          idOrder,
+        },
+      },
+    });
+  } catch (error: any) {
+    return res.status(500).json({
       ok: false,
       message: "Error interno del servidor",
       error: error.message,

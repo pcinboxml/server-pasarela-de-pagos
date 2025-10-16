@@ -10,6 +10,7 @@ import {
   // refundPayment,
   cancelledCompra,
   updateStatusShipByOrden,
+  updateStatusPayByOrden,
 } from "./../controllers/stripe.controller";
 
 const router = Router();
@@ -24,5 +25,6 @@ router.post("/paymentInSucursal", paymentInSucursal);
 // router.post("/refundPayment", refundPayment);
 router.post("/cancelledCompra", cancelledCompra);
 router.post("/updateStatusShipByOrden", updateStatusShipByOrden);
+router.post("/updateStatusPayByOrden", updateStatusPayByOrden);
 
 export default router;
