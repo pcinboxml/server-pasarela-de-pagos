@@ -17,7 +17,7 @@ export const setupSocket = (
     console.log("cliente conectado a socket pagos");
 
     socket.on("idUser", async (idUser) => {
-      socket.join(idUser);
+      socket.join(String(idUser));
     });
 
     socket.on("disconnect", () => {

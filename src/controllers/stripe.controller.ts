@@ -146,12 +146,18 @@ export const createOrderCash = async (req: Request, res: Response) => {
       address:
         idAddress == 0
           ? ""
-          : `${slcAddress?.street} #${slcAddress?.noExt} ${
-              slcAddress?.noInt == null ? "" : slcAddress?.noInt
-            } ${slcAddress?.cologne} ${slcAddress?.city} ${slcAddress?.state} ${
-              slcAddress?.country
-            }`,
-      statusPay: "payment_pending",
+          : [
+              {
+                city: slcAddress?.city,
+                noExt: slcAddress?.noExt,
+                noInt: slcAddress?.noInt,
+                state: slcAddress?.state,
+                street: slcAddress?.street,
+                cologne: slcAddress?.cologne,
+                country: "México",
+              },
+            ],
+      statusPay: "pending",
       statusShip: "procesando",
     });
 
@@ -439,7 +445,8 @@ export const saveCard = async (req: Request, res: Response) => {
 
     // 1) Obtener o crear customer en Stripe
     let customerId = slcUser.customerId;
-    if (!customerId) {
+
+    if (customerId == "" || customerId == null) {
       const customer = await stripe.customers.create({
         name: `${slcUser.name} ${slcUser.lastname ?? ""}`.trim(),
         email: slcUser.email,
@@ -449,7 +456,7 @@ export const saveCard = async (req: Request, res: Response) => {
       // Guardar customerId en tu BD
       await prisma.users.update({
         where: { idUser: Number(userId) },
-        data: { customerId },
+        data: { customerId: customer.id },
       });
     }
 
@@ -667,27 +674,27 @@ export const paymentWithCard = async (req: Request, res: Response) => {
       name: `${slcUser?.name} ${
         slcUser?.lastname == null ? "" : slcUser.lastname
       }`,
-      method_pay: "oxxo",
+      method_pay: "tarjeta_de_debito",
       products: dataProduct?.map((item: any) => ({
-        quantity: Number(item.quantity),
-        description: item.products.description,
-        productName: item.products.name,
+        quantity: Number(item.quantity ?? 1),
+        description: item.description,
+        productName: item.name,
       })),
       totalAmount: amount,
       address:
         idAddress == 0
           ? ""
-          : `${slcAddress?.addresses?.street} #${
-              slcAddress?.addresses?.noExt
-            } ${
-              slcAddress?.addresses?.noInt == null
-                ? ""
-                : slcAddress?.addresses?.noInt
-            } ${slcAddress?.addresses?.cologne} ${
-              slcAddress?.addresses?.city
-            } ${slcAddress?.addresses?.state} ${
-              slcAddress?.addresses?.country
-            }`,
+          : [
+              {
+                city: slcAddress?.addresses?.city,
+                noExt: slcAddress?.addresses?.noExt,
+                noInt: slcAddress?.addresses?.noInt,
+                state: slcAddress?.addresses?.state,
+                street: slcAddress?.addresses?.street,
+                cologne: slcAddress?.addresses?.cologne,
+                country: "México",
+              },
+            ],
       statusPay:
         paymentIntent.status === "succeeded"
           ? "paid"
@@ -895,6 +902,12 @@ export const cancelledCompra = async (req: Request, res: Response) => {
           querySales({ idUser: userId })
         );
 
+        emitEvent("cancelledCompra", {
+          idOrder: Number(idOrder),
+          idUser: Number(userId),
+          status: "cancelado",
+        });
+
         return res.status(200).json({
           ok: true,
           message:
@@ -963,6 +976,12 @@ export const cancelledCompra = async (req: Request, res: Response) => {
         const history = await prisma.$queryRawUnsafe(
           querySales({ idUser: userId })
         );
+
+        emitEvent("cancelledCompra", {
+          idOrder: Number(idOrder),
+          idUser: Number(userId),
+          status: "cancelado",
+        });
 
         return res.status(200).json({
           ok: true,
@@ -1038,6 +1057,12 @@ export const cancelledCompra = async (req: Request, res: Response) => {
         const history = await prisma.$queryRawUnsafe(
           querySales({ idUser: userId })
         );
+
+        emitEvent("cancelledCompra", {
+          idOrder: Number(idOrder),
+          idUser: Number(userId),
+          status: "cancelado",
+        });
 
         return res.status(200).json({
           ok: true,
