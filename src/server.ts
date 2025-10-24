@@ -4,9 +4,12 @@ import cors from "cors";
 import dotenv from "dotenv";
 import routesStripe from "./routes/stripe.route";
 import routesCodeOxxo from "./routes/codeOxxo.route";
+import routesMercadoPago from "./routes/mercadopago.route";
+import routesViews from "./routes/view.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import { weebHook } from "./controllers/stripe.controller";
+import path from "path";
 
 dotenv.config({ path: ".env.prod" });
 
@@ -39,8 +42,11 @@ app.post(
 );
 
 // ⚙️ Otros middlewares
-app.use(express.urlencoded({ extended: false }));
+app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
+
+app.set("view engine", "ejs");
+app.set("views", path.join(__dirname, "views"));
 
 // 🧠 Socket.IO
 const io = new Server(server, {
@@ -55,10 +61,8 @@ setupSocket(io);
 // 🚀 Rutas
 app.use("/api/v1/stripe", routesStripe);
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
-io.to("40").emit("changeStatusShipment", {
-  idShipment: 11,
-  status: "procesando",
-});
+app.use("/api/v1/mercadopago", routesMercadoPago);
+app.use("/api/v1/views", routesViews);
 
 // 🔊 Start server
 server.listen(process.env.PORT, () => {

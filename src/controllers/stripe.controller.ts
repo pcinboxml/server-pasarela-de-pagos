@@ -89,7 +89,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
         orderId: Number(order.idOrder),
         userId: Number(order.userId),
         quantity: Number(item.quantity),
-        total: Number(item.price) * Number(item.quantity) * 1.16,
+        total: Number(item.price) * Number(item.quantity),
         status: "pending",
       })),
     });

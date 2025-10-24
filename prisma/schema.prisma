@@ -173,6 +173,7 @@ model reviews {
   idReview     BigInt    @id @default(autoincrement())
   productId    BigInt
   rating       Float?
+  title        String?   @db.VarChar(255)
   description  String?   @db.VarChar(255)
   date         DateTime? @db.DateTime(0)
   reviewerName String?   @db.VarChar(100)
@@ -348,6 +349,7 @@ enum order_pay_method {
   tarjeta_de_debito
   transferencia_bancaria
   tarjeta_sucursal
+  mercadopago
 }
 
 enum shipments_status {

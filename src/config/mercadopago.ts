@@ -1,6 +1,6 @@
 import axios from "axios";
 import dotenv from "dotenv";
-import { MercadoPagoConfig, Payment } from "mercadopago";
+import { MercadoPagoConfig } from "mercadopago";
 
 dotenv.config({ path: ".env.prod" });
 
