@@ -43,99 +43,110 @@ export const payMP = async (req: Request, res: Response) => {
       },
     });
 
-    await prisma.sales.createMany({
-      data: dataProduct.map((item: any) => ({
-        productId: Number(item.idProduct),
-        orderId: Number(order.idOrder),
-        userId: Number(order.userId),
-        quantity: Number(item.quantity),
-        total: Number(item.price) * Number(item.quantity),
-        status: "pending",
-      })),
-    });
+    if (order) {
+      await prisma.sales.createMany({
+        data: dataProduct.map((item: any) => ({
+          productId: Number(item.idProduct),
+          orderId: Number(order.idOrder),
+          userId: Number(order.userId),
+          quantity: Number(item.quantity),
+          total: Number(item.price) * Number(item.quantity),
+          status: "pending",
+        })),
+      });
 
-    const createShipment = await prisma.shipments.create({
-      data: {
-        orderId: Number(order.idOrder),
-        status: "procesando",
-        createdAt: new Date(),
-        addressId: idAddress == 0 ? null : Number(idAddress),
-      },
-    });
+      const createShipment = await prisma.shipments.create({
+        data: {
+          orderId: Number(order.idOrder),
+          status: "procesando",
+          createdAt: new Date(),
+          addressId: idAddress == 0 ? null : Number(idAddress),
+        },
+      });
 
-    const preference = {
-      items: dataProduct.map((item: any) => ({
-        id: Number(item.idProduct),
-        title: item.name,
-        unit_price: Number(item.price),
-        quantity: Number(item.quantity),
-      })),
-      external_reference: order.idOrder.toString(),
-      back_urls: {
-        success:
-          "https://alejandro-paredes-soto.github.io/plantillas/successMP.html",
-      },
-      auto_return: "approved",
-      notification_url:
-        "https://a873aa773091.ngrok-free.app/api/v1/mercadopago/webhook",
-    };
+      const preference = {
+        items: dataProduct.map((item: any) => ({
+          id: Number(item.idProduct),
+          title: item.name,
+          unit_price: Number(item.price),
+          quantity: Number(item.quantity),
+        })),
+        metadata: {
+          userId: userId,
+          totalAmount: totalAmount,
+          shipping_method: shipping_method,
+          idOrder: order.idOrder,
+        },
 
-    const pre = new Preference({
-      accessToken: process.env.MERCADOPAGO_ACCESS_TOKEN || "",
-    });
+        back_urls: {
+          success: `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/views/successMP?idOrder=${
+            order.idOrder
+          }&date=${encodeURIComponent(
+            new Date().toISOString()
+          )}&totalAmount=${totalAmount}`,
+        },
+        auto_return: "approved",
+        notification_url:
+          "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/mercadopago/webhook",
+      };
 
-    const response = await pre.create({
-      body: preference,
-    });
+      const pre = new Preference({
+        accessToken: process.env.MERCADOPAGO_ACCESS_TOKEN || "",
+      });
 
-    const slcAddress = await prisma.shipments.findFirst({
-      where: {
-        orderId: Number(order.idOrder),
-      },
-      include: {
-        addresses: true,
-      },
-    });
+      const response = await pre.create({
+        body: preference,
+      });
 
-    emitEvent("newOrder", {
-      idUser: Number(order.userId),
-      idShipment: Number(createShipment?.idShipment),
-      idOrder: Number(order.idOrder),
-      name: `${slcUser?.name} ${
-        slcUser?.lastname == null ? "" : slcUser.lastname
-      }`,
-      method_pay: "mercadopago",
-      products: dataProduct?.map((item: any) => ({
-        quantity: Number(item.quantity ?? 1),
-        description: item.description,
-        productName: item.name,
-      })),
-      totalAmount: totalAmount,
-      address:
-        idAddress == 0
-          ? ""
-          : [
-              {
-                city: slcAddress?.addresses?.city,
-                noExt: slcAddress?.addresses?.noExt,
-                noInt: slcAddress?.addresses?.noInt,
-                state: slcAddress?.addresses?.state,
-                street: slcAddress?.addresses?.street,
-                cologne: slcAddress?.addresses?.cologne,
-                country: "México",
-              },
-            ],
-      statusPay: "payment_pending",
-      statusShip: "procesando",
-    });
+      const slcAddress = await prisma.shipments.findFirst({
+        where: {
+          orderId: Number(order.idOrder),
+        },
+        include: {
+          addresses: true,
+        },
+      });
 
-    return res.status(200).json({
-      ok: true,
-      message: "OK!",
-      id: response.id,
-      init_point: response.init_point,
-      sandbox_init_point: response.sandbox_init_point,
-    });
+      emitEvent("newOrder", {
+        idUser: Number(order.userId),
+        idShipment: Number(createShipment?.idShipment),
+        idOrder: Number(order.idOrder),
+        name: `${slcUser?.name} ${
+          slcUser?.lastname == null ? "" : slcUser.lastname
+        }`,
+        method_pay: "mercadopago",
+        products: dataProduct?.map((item: any) => ({
+          quantity: Number(item.quantity ?? 1),
+          description: item.description,
+          productName: item.name,
+        })),
+        totalAmount: totalAmount,
+        address:
+          idAddress == 0
+            ? ""
+            : [
+                {
+                  city: slcAddress?.addresses?.city,
+                  noExt: slcAddress?.addresses?.noExt,
+                  noInt: slcAddress?.addresses?.noInt,
+                  state: slcAddress?.addresses?.state,
+                  street: slcAddress?.addresses?.street,
+                  cologne: slcAddress?.addresses?.cologne,
+                  country: "México",
+                },
+              ],
+        statusPay: "payment_pending",
+        statusShip: "procesando",
+      });
+
+      return res.status(200).json({
+        ok: true,
+        message: "OK!",
+        id: response.id,
+        init_point: response.init_point,
+        sandbox_init_point: response.sandbox_init_point,
+      });
+    }
   } catch (error: any) {
     return res.status(500).json({
       ok: false,
@@ -158,45 +169,39 @@ export const webhook = async (req: Request, res: Response) => {
       });
 
       const paymentInfo = await payment.get({ id: paymentId });
-      const externalRef = paymentInfo.external_reference;
 
       if (paymentInfo) {
         // console.log("Payment, status", paymentInfo.status); //approved, pending, rejected, cancelled, refunded, charged_back
 
-        const slcOrder = await prisma.order.findFirst({
+        const order = await prisma.order.update({
+          data: {
+            status:
+              paymentInfo.status == "approved"
+                ? "paid"
+                : paymentInfo.status == "pending"
+                ? "payment_pending"
+                : paymentInfo.status == "rejected"
+                ? "rejected"
+                : paymentInfo.status == "cancelled"
+                ? "cancelled"
+                : paymentInfo.status == "refunded"
+                ? "refunded"
+                : paymentInfo.status == "charged_back"
+                ? "charged_back"
+                : "charged_back",
+            updatedAt: fechaLocal.toISO(),
+          },
           where: {
-            idOrder: Number(externalRef),
+            userId: Number(paymentInfo.metadata.userId),
+            idOrder: Number(paymentInfo.metadata.idOrder),
           },
         });
 
-        if (slcOrder) {
-          await prisma.order.update({
-            where: {
-              idOrder: Number(externalRef),
-            },
-            data: {
-              status:
-                paymentInfo.status == "approved"
-                  ? "paid"
-                  : paymentInfo.status == "pending"
-                  ? "payment_pending"
-                  : paymentInfo.status == "rejected"
-                  ? "rejected"
-                  : paymentInfo.status == "cancelled"
-                  ? "cancelled"
-                  : paymentInfo.status == "refunded"
-                  ? "refunded"
-                  : paymentInfo.status == "charged_back"
-                  ? "charged_back"
-                  : "charged_back",
-              updatedAt: new Date(),
-            },
-          });
-
+        if (order) {
           const slcSales = await prisma.sales.findMany({
             where: {
-              orderId: Number(externalRef),
-              userId: Number(slcOrder.userId),
+              orderId: Number(paymentInfo.metadata.idOrder),
+              userId: Number(paymentInfo.metadata.userId),
             },
           });
 
@@ -219,8 +224,8 @@ export const webhook = async (req: Request, res: Response) => {
                     : "failed",
               },
               where: {
-                userId: Number(slcOrder.userId),
-                orderId: Number(externalRef),
+                orderId: Number(paymentInfo.metadata.idOrder),
+                userId: Number(paymentInfo.metadata.userId),
                 idSale: { in: slcSales.map((s) => Number(s.idSale)) },
               },
             });
@@ -228,7 +233,7 @@ export const webhook = async (req: Request, res: Response) => {
             if (paymentInfo.status != "approved") {
               const slcShipment = await prisma.shipments.findMany({
                 where: {
-                  orderId: Number(externalRef),
+                  orderId: Number(paymentInfo.metadata.idOrder),
                 },
               });
 
@@ -241,13 +246,14 @@ export const webhook = async (req: Request, res: Response) => {
                   idShipment: {
                     in: slcShipment.map((s) => Number(s.idShipment)),
                   },
-                  orderId: Number(externalRef),
+                  orderId: Number(paymentInfo.metadata.idOrder),
                 },
               });
             }
+
             emitEvent("paidMP", {
-              idOrder: Number(externalRef),
-              idUser: Number(slcOrder.userId),
+              idOrder: Number(paymentInfo.metadata.idOrder),
+              idUser: Number(paymentInfo.metadata.userId),
               status:
                 paymentInfo.status == "approved"
                   ? "paid"

@@ -727,7 +727,7 @@ export const paymentInSucursal = async (req: Request, res: Response) => {
   try {
     const { userId, amount, dataCart, methodPay } = req.body;
 
-    const slcUser = await prisma.users.findUnique({
+    const slcUser = await prisma.users.findFirst({
       where: { idUser: Number(userId) },
     });
 

@@ -17,7 +17,7 @@ export const successPayMP = async (req: Request, res: Response) => {
       date: date,
       methodPay: "Mercado Pago",
       totalAmount: totalAmount,
-      linkApp: `http://localhost:3000/pay-end?idOrder=${idOrder}&method_pay=mercadopago`,
+      linkApp: `https://pcinbox-client.vercel.app/pay-end?idOrder=${idOrder}&method_pay=mercadopago`,
     });
   } catch (error: any) {
     return res.status(500).json({
