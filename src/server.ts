@@ -23,6 +23,8 @@ const allowedOrigins = [
   "https://434170b7afe4.ngrok-free.app",
   "https://pcinbox-client-fgmohbbf2-alejandro-paredes-sotos-projects.vercel.app",
   "https://pcinbox-client.vercel.app",
+  "https://www.pcinbox.com.mx",
+  "https://pcinbox-admin.vercel.app",
 ];
 
 // ✅ SOLO UN app.use(cors()), antes de todo
