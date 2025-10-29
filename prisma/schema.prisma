@@ -137,6 +137,7 @@ model products {
   categoryId      BigInt
   providerId      BigInt
   createdAt       DateTime?    @default(now()) @db.DateTime(0)
+  active          Int?         @default(1) @db.TinyInt
   cart_items      cart_items[]
   favorites       favorites[]
   categories      categories   @relation(fields: [categoryId], references: [idCategorie], onDelete: NoAction, onUpdate: NoAction, map: "fk_categorieId_products")
