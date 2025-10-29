@@ -314,6 +314,19 @@ export const weebHook = async (req: Request, res: Response) => {
             },
           });
 
+          await Promise.all(
+            slcSales.map((sale) =>
+              prisma.products.update({
+                where: { idProduct: Number(sale.productId) },
+                data: {
+                  stock: {
+                    decrement: Number(sale.quantity!),
+                  },
+                },
+              })
+            )
+          );
+
           emitEvent("paidOxxo", {
             idOrder: Number(slcOrder.idOrder),
             idUser: Number(slcOrder.userId),
@@ -613,6 +626,17 @@ export const paymentWithCard = async (req: Request, res: Response) => {
       },
     });
 
+    // await prisma.sales.createMany({
+    //   data: dataProduct.map((item: any) => ({
+    //     productId: Number(item.idProduct),
+    //     orderId: Number(order.idOrder),
+    //     userId: Number(order.userId),
+    //     quantity: Number(item.quantity),
+    //     total: Number(item.price) * Number(item.quantity),
+    //     status: "pending",
+    //   })),
+    // });
+
     // 3. Crear PaymentIntent con la tarjeta guardada
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amount, // en centavos (ej. 10000 = $100.00)
@@ -680,7 +704,7 @@ export const paymentWithCard = async (req: Request, res: Response) => {
         description: item.description,
         productName: item.name,
       })),
-      totalAmount: amount,
+      totalAmount: amount / 100,
       address:
         idAddress == 0
           ? ""
