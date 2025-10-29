@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.updateStatusPayByOrden = exports.updateStatusShipByOrden = exports.cancelledCompra = exports.paymentInSucursal = exports.paymentWithCard = exports.getCardByUser = exports.saveCard = exports.weebHook = exports.getOrderCash = exports.createOrderCash = void 0;
+exports.removeCardByUser = exports.updateStatusPayByOrden = exports.updateStatusShipByOrden = exports.cancelledCompra = exports.paymentInSucursal = exports.paymentWithCard = exports.getCardByUser = exports.saveCard = exports.weebHook = exports.getOrderCash = exports.createOrderCash = void 0;
 const stripe_1 = __importDefault(require("./../config/stripe"));
 const prismaClient_1 = require("./../db/prismaClient");
 const luxon_1 = require("luxon");
@@ -16,9 +16,13 @@ dotenv_1.default.config({ path: ".env.prod" });
 const fechaLocal = luxon_1.DateTime.now().setZone("America/Mexico_City");
 const createOrderCash = async (req, res) => {
     try {
-        const { totalAmount, userId, shipping_method, dataProduct, idAddress } = req.body;
+        const { totalAmount, userId, shipping_method, dataProduct, idAddress, requiredFactura, } = req.body;
         // 1. Validar datos obligatorios
-        if (!totalAmount || !userId || !shipping_method || !dataProduct) {
+        if (!totalAmount ||
+            !userId ||
+            !shipping_method ||
+            !dataProduct ||
+            !requiredFactura) {
             return res.status(400).json({
                 ok: false,
                 message: "Faltan campos por enviar en el body",
@@ -73,6 +77,7 @@ const createOrderCash = async (req, res) => {
                 stripePaymentIntentId: paymentIntent.id,
                 paidAtOxxo: 0,
                 oxxo_reference: paymentIntent.next_action?.oxxo_display_details?.number?.toString(),
+                requiredFactura: requiredFactura == true ? 1 : 0,
             },
         });
         await prismaClient_1.prisma.sales.createMany({
@@ -143,6 +148,7 @@ const createOrderCash = async (req, res) => {
                 ],
             statusPay: "pending",
             statusShip: "procesando",
+            requiredFactura: requiredFactura == true ? 1 : 0,
         });
         // 6. Devolver respuesta exitosa
         return res.status(200).json({
@@ -433,6 +439,7 @@ const saveCard = async (req, res) => {
             where: {
                 userId: Number(userId),
                 lastFourDigits: last4,
+                active: 1,
             },
         });
         if (isExistCard) {
@@ -455,6 +462,7 @@ const saveCard = async (req, res) => {
         const getAllCardByUser = await prismaClient_1.prisma.cards.findMany({
             where: {
                 userId: Number(userId),
+                active: 1,
             },
         });
         return res.status(200).json({
@@ -492,6 +500,7 @@ const getCardByUser = async (req, res) => {
         const getAllCardByUser = await prismaClient_1.prisma.cards.findMany({
             where: {
                 userId: Number(userId),
+                active: 1,
             },
         });
         return res.status(200).json({
@@ -517,7 +526,7 @@ const getCardByUser = async (req, res) => {
 exports.getCardByUser = getCardByUser;
 const paymentWithCard = async (req, res) => {
     try {
-        const { userId, paymentMethodId, amount, currency = "mxn", optionEnvio, idAddress, dataProduct, } = req.body;
+        const { userId, paymentMethodId, amount, currency = "mxn", optionEnvio, idAddress, dataProduct, requiredFactura, } = req.body;
         const user = await prismaClient_1.prisma.users.findUnique({
             where: { idUser: Number(userId) },
         });
@@ -536,6 +545,7 @@ const paymentWithCard = async (req, res) => {
                 shipping_method: optionEnvio,
                 pay_method: "tarjeta_de_debito",
                 createdAt: new Date(),
+                requiredFactura: requiredFactura == true ? 1 : 0,
             },
         });
         // await prisma.sales.createMany({
@@ -627,6 +637,7 @@ const paymentWithCard = async (req, res) => {
                     ? "charged_back"
                     : "rejected",
             statusShip: "procesando",
+            requiredFactura: requiredFactura == true ? 1 : 0,
         });
         return res.status(paymentIntent.status === "succeeded" ? 200 : 400).json({
             ok: true,
@@ -1092,4 +1103,62 @@ const updateStatusPayByOrden = async (req, res) => {
     }
 };
 exports.updateStatusPayByOrden = updateStatusPayByOrden;
+const removeCardByUser = async (req, res) => {
+    try {
+        const { idUser, pmIdCard } = req.body;
+        if (!idUser || !pmIdCard) {
+            return res.status(400).json({
+                ok: false,
+                message: "Faltan campos por enviar en el body",
+            });
+        }
+        const slcPmidCard = await prismaClient_1.prisma.cards.findFirst({
+            where: {
+                cardId: pmIdCard,
+            },
+        });
+        if (!slcPmidCard) {
+            return res.status(400).json({
+                ok: false,
+                message: `Tarjeta no encontrada`,
+            });
+        }
+        const removeCard = await stripe_1.default.paymentMethods.detach(slcPmidCard.cardId);
+        if (removeCard) {
+            await prismaClient_1.prisma.cards.update({
+                where: {
+                    idRegisterCard: slcPmidCard.idRegisterCard,
+                },
+                data: {
+                    active: 0,
+                },
+            });
+            const slcAllCardByIdUser = await prismaClient_1.prisma.cards.findMany({
+                where: {
+                    userId: Number(idUser),
+                    active: 1,
+                },
+            });
+            return res.status(200).json({
+                ok: true,
+                message: "OK!",
+                data: {
+                    data: slcAllCardByIdUser.map((item) => ({
+                        ...item,
+                        idRegisterCard: Number(item.idRegisterCard),
+                        userId: Number(item.userId),
+                    })),
+                },
+            });
+        }
+    }
+    catch (error) {
+        return res.status(500).json({
+            ok: false,
+            message: "Error interno del servidor",
+            error: error.message,
+        });
+    }
+};
+exports.removeCardByUser = removeCardByUser;
 //# sourceMappingURL=stripe.controller.js.map
