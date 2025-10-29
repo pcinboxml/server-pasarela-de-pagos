@@ -12,11 +12,23 @@ const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
 export const createOrderCash = async (req: Request, res: Response) => {
   try {
-    const { totalAmount, userId, shipping_method, dataProduct, idAddress } =
-      req.body;
+    const {
+      totalAmount,
+      userId,
+      shipping_method,
+      dataProduct,
+      idAddress,
+      requiredFactura,
+    } = req.body;
 
     // 1. Validar datos obligatorios
-    if (!totalAmount || !userId || !shipping_method || !dataProduct) {
+    if (
+      !totalAmount ||
+      !userId ||
+      !shipping_method ||
+      !dataProduct ||
+      !requiredFactura
+    ) {
       return res.status(400).json({
         ok: false,
         message: "Faltan campos por enviar en el body",
@@ -80,6 +92,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
         paidAtOxxo: 0,
         oxxo_reference:
           paymentIntent.next_action?.oxxo_display_details?.number?.toString()!,
+        requiredFactura: requiredFactura == true ? 1 : 0,
       },
     });
 
@@ -159,6 +172,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
             ],
       statusPay: "pending",
       statusShip: "procesando",
+      requiredFactura: requiredFactura == true ? 1 : 0,
     });
 
     // 6. Devolver respuesta exitosa
@@ -505,6 +519,7 @@ export const saveCard = async (req: Request, res: Response) => {
       where: {
         userId: Number(userId),
         lastFourDigits: last4,
+        active: 1,
       },
     });
 
@@ -530,6 +545,7 @@ export const saveCard = async (req: Request, res: Response) => {
     const getAllCardByUser = await prisma.cards.findMany({
       where: {
         userId: Number(userId),
+        active: 1,
       },
     });
 
@@ -568,6 +584,7 @@ export const getCardByUser = async (req: Request, res: Response) => {
     const getAllCardByUser = await prisma.cards.findMany({
       where: {
         userId: Number(userId),
+        active: 1,
       },
     });
 
@@ -601,6 +618,7 @@ export const paymentWithCard = async (req: Request, res: Response) => {
       optionEnvio,
       idAddress,
       dataProduct,
+      requiredFactura,
     } = req.body;
 
     const user = await prisma.users.findUnique({
@@ -623,6 +641,7 @@ export const paymentWithCard = async (req: Request, res: Response) => {
         shipping_method: optionEnvio,
         pay_method: "tarjeta_de_debito",
         createdAt: new Date(),
+        requiredFactura: requiredFactura == true ? 1 : 0,
       },
     });
 
@@ -726,6 +745,7 @@ export const paymentWithCard = async (req: Request, res: Response) => {
           ? "charged_back"
           : "rejected",
       statusShip: "procesando",
+      requiredFactura: requiredFactura == true ? 1 : 0,
     });
 
     return res.status(paymentIntent.status === "succeeded" ? 200 : 400).json({
@@ -1250,6 +1270,70 @@ export const updateStatusPayByOrden = async (req: Request, res: Response) => {
         },
       },
     });
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
+  }
+};
+
+export const removeCardByUser = async (req: Request, res: Response) => {
+  try {
+    const { idUser, pmIdCard } = req.body;
+
+    if (!idUser || !pmIdCard) {
+      return res.status(400).json({
+        ok: false,
+        message: "Faltan campos por enviar en el body",
+      });
+    }
+
+    const slcPmidCard = await prisma.cards.findFirst({
+      where: {
+        cardId: pmIdCard,
+      },
+    });
+
+    if (!slcPmidCard) {
+      return res.status(400).json({
+        ok: false,
+        message: `Tarjeta no encontrada`,
+      });
+    }
+
+    const removeCard = await stripe.paymentMethods.detach(slcPmidCard.cardId!);
+
+    if (removeCard) {
+      await prisma.cards.update({
+        where: {
+          idRegisterCard: slcPmidCard.idRegisterCard,
+        },
+        data: {
+          active: 0,
+        },
+      });
+
+      const slcAllCardByIdUser = await prisma.cards.findMany({
+        where: {
+          userId: Number(idUser),
+          active: 1,
+        },
+      });
+
+      return res.status(200).json({
+        ok: true,
+        message: "OK!",
+        data: {
+          data: slcAllCardByIdUser.map((item) => ({
+            ...item,
+            idRegisterCard: Number(item.idRegisterCard),
+            userId: Number(item.userId),
+          })),
+        },
+      });
+    }
   } catch (error: any) {
     return res.status(500).json({
       ok: false,

@@ -62,6 +62,7 @@ model cards {
   expirationMonth Int?
   expirationYear  Int?
   createdAt       DateTime? @default(now()) @db.Timestamp(0)
+  active          Int?      @default(1) @db.TinyInt
   users           users?    @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "cards_ibfk_1")
 
   @@index([userId], map: "userId")
@@ -218,6 +219,7 @@ model order {
   gatewayPaymentId      String?                @db.VarChar(255)
   createdAt             DateTime?              @db.DateTime(0)
   updatedAt             DateTime?              @db.DateTime(0)
+  requiredFactura       Int?                   @db.TinyInt
   users                 users                  @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "fk_userId_order")
   refunds               refunds[]
   sales                 sales[]
