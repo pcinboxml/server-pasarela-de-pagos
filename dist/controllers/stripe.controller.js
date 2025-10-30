@@ -18,11 +18,7 @@ const createOrderCash = async (req, res) => {
     try {
         const { totalAmount, userId, shipping_method, dataProduct, idAddress, requiredFactura, } = req.body;
         // 1. Validar datos obligatorios
-        if (!totalAmount ||
-            !userId ||
-            !shipping_method ||
-            !dataProduct ||
-            !requiredFactura) {
+        if (!totalAmount || !userId || !shipping_method || !dataProduct) {
             return res.status(400).json({
                 ok: false,
                 message: "Faltan campos por enviar en el body",
