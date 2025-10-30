@@ -635,20 +635,10 @@ export const paymentWithCard = async (req: Request, res: Response) => {
         shipping_method: optionEnvio,
         pay_method: "tarjeta_de_debito",
         createdAt: new Date(),
+        paidAtOxxo: null,
         requiredFactura: requiredFactura == true ? 1 : 0,
       },
     });
-
-    // await prisma.sales.createMany({
-    //   data: dataProduct.map((item: any) => ({
-    //     productId: Number(item.idProduct),
-    //     orderId: Number(order.idOrder),
-    //     userId: Number(order.userId),
-    //     quantity: Number(item.quantity),
-    //     total: Number(item.price) * Number(item.quantity),
-    //     status: "pending",
-    //   })),
-    // });
 
     // 3. Crear PaymentIntent con la tarjeta guardada
     const paymentIntent = await stripe.paymentIntents.create({
