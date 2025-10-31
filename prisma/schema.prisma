@@ -195,6 +195,7 @@ model users {
   role           users_role       @default(customer)
   customerId     String?          @db.VarChar(255)
   createdAT      DateTime?        @default(now()) @db.DateTime(0)
+  active         Int?             @default(1) @db.TinyInt
   addresses      addresses[]
   billing        billing[]
   cards          cards[]
