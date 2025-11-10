@@ -6,6 +6,7 @@ import routesStripe from "./routes/stripe.route";
 import routesCodeOxxo from "./routes/codeOxxo.route";
 import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
+import routesOpenPay from "./routes/openpay.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import { weebHook } from "./controllers/stripe.controller";
@@ -65,6 +66,7 @@ app.use("/api/v1/stripe", routesStripe);
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
 app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
+app.use("/api/v1/openpay", routesOpenPay);
 
 // 🔊 Start server
 server.listen(process.env.PORT, () => {
