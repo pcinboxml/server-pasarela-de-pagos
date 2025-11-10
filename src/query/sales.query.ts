@@ -28,3 +28,68 @@ export const querySales = (params: any) => {
     
     `;
 };
+
+export const querySalesWithStatus = (idUser: any) => {
+  const query = `
+SELECT
+sh.idShipment,
+  o.idOrder,
+  o.userId,
+  COUNT(s.idSale) AS totalSales,
+  SUM(s.total) AS totalAmount,
+  o.pay_method,
+  p.idProduct,
+  p.name,
+  p.description,
+  p.price,
+  p.image_url,
+  s.quantity,
+  o.createdAt,
+  s.status,
+  o.stripePaymentIntentId,
+  sh.status AS statusEnvio,
+  o.paidAtOxxo,
+  a.street as street,
+  a.noExt as noExt,
+   a.noInt,
+  a.cologne,
+  a.city,
+   a.state,
+  a.country,
+  o.shipping_method
+FROM
+  pcinbox_db.order o
+INNER JOIN
+  pcinbox_db.sales s ON o.idOrder = s.orderId
+INNER JOIN
+  pcinbox_db.products p ON s.productId = p.idProduct
+INNER JOIN
+  pcinbox_db.shipments sh ON o.idOrder = sh.orderId
+  
+  LEFT JOIN pcinbox_db.addresses a ON sh.addressId = a.idAddress 
+
+WHERE
+  o.userId = ${Number(idUser)}
+
+GROUP BY
+sh.idShipment,
+  o.idOrder, 
+  o.userId, 
+  o.pay_method, 
+  p.idProduct, 
+  p.name, 
+  p.description, 
+  p.price, 
+  p.image_url, 
+  s.quantity, 
+  s.status, 
+  o.createdAt, 
+  o.stripePaymentIntentId, 
+  sh.status,
+  o.paidAtOxxo,
+  o.shipping_method
+ORDER BY
+  o.idOrder DESC;
+`;
+  return query;
+};

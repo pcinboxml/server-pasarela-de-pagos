@@ -24,6 +24,7 @@
     "@types/mercadopago": "^1.5.11",
     "@types/node": "^24.3.2",
     "@types/nodemon": "^1.19.6",
+    "@types/openpay": "^1.0.4",
     "@types/stripe": "^8.0.416",
     "dotenv-cli": "^10.0.0",
     "dotenv-flow": "^4.1.0",
@@ -51,6 +52,7 @@
     "luxon": "^3.7.2",
     "mercadopago": "^2.9.0",
     "mysql2": "^3.14.5",
+    "openpay": "^1.0.5",
     "socket.io": "^4.8.1",
     "stripe": "^18.5.0"
   }
