@@ -3,7 +3,7 @@ import { prisma } from "../db/prismaClient";
 import ApiOpenPay from "../config/openpay";
 import { emitEvent } from "./../socket/socket.handler";
 import dotenv from "dotenv";
-import { querySales, querySalesWithStatus } from "../query/sales.query";
+import { querySalesWithStatus } from "../query/sales.query";
 import { parseBigInts } from "../services/utils";
 dotenv.config({ path: ".env.prod" });
 
@@ -63,7 +63,7 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
         {
           amount: amount,
           currency: "MXN",
-          description: "Pago de productos",
+          description: `Pago de orden ${order.idOrder}`,
           order_id: String(order.idOrder),
           send_email: false,
           customer: {
