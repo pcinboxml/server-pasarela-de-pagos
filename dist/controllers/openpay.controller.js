@@ -431,7 +431,7 @@ const WebhookOpenPay = async (req, res) => {
         // }
         // Verifica el tipo de evento
         // Responde 200 OK para que Openpay sepa que lo recibiste
-        res.sendStatus(200);
+        res.sendStatus(200).json(event);
     }
     catch (error) {
         return res.status(500).json({
