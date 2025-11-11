@@ -8,7 +8,6 @@ import {
 } from "../controllers/openpay.controller";
 
 const router = Router();
-
 router.post("/getDataOrderOpenPay", getDataOrderOpenPay);
 router.post("/generateLinkOpenPay", generateLinkOpenPay);
 router.post("/WebhookOpenPay", WebhookOpenPay);
