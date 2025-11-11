@@ -279,7 +279,12 @@ const weebHook = async (req, res) => {
                         },
                     });
                     await Promise.all(slcSales.map((sale) => prismaClient_1.prisma.products.update({
-                        where: { idProduct: Number(sale.productId) },
+                        where: {
+                            idProduct: Number(sale.productId),
+                            stock: {
+                                gte: Number(sale.quantity),
+                            },
+                        },
                         data: {
                             stock: {
                                 decrement: Number(sale.quantity),
