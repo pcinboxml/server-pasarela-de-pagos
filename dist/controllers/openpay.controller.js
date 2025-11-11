@@ -185,124 +185,163 @@ const WebhookOpenPay = async (req, res) => {
         const event = req.body;
         //event.transaction.status //charge_pending, in_progress, completed, failed, cancelled, refunded, chargeback
         // event.transaction.order_id //idOrder
-        if (event?.transaction && event?.transaction?.order_id) {
-            const slcOrder = await prismaClient_1.prisma.order.findFirst({
+        // if (event?.transaction && event?.transaction?.order_id) {
+        const slcOrder = await prismaClient_1.prisma.order.findFirst({
+            where: {
+                idOrder: Number(event.transaction.order_id),
+            },
+        });
+        if (!slcOrder) {
+            console.log(`No existe la orden con el id ${event.transaction.order_id}`);
+            return;
+        }
+        const slcSales = await prismaClient_1.prisma.sales.findMany({
+            where: {
+                orderId: Number(event.transaction.order_id),
+            },
+        });
+        if (!slcSales) {
+            return res.status(400).json({
+                ok: false,
+                message: `Ventas no encontradas mediante el idOrder ${Number(event.transaction.order_id)}`,
+            });
+        }
+        if (event.type === "charge.succeeded" &&
+            event.transaction &&
+            !event.transaction.refund &&
+            event.transaction.status === "completed") {
+            await prismaClient_1.prisma.order.update({
                 where: {
                     idOrder: Number(event.transaction.order_id),
                 },
-            });
-            if (!slcOrder) {
-                console.log(`No existe la orden con el id ${event.transaction.order_id}`);
-                return;
-            }
-            const slcSales = await prismaClient_1.prisma.sales.findMany({
-                where: {
-                    orderId: Number(event.transaction.order_id),
-                },
-            });
-            if (!slcSales) {
-                return res.status(400).json({
-                    ok: false,
-                    message: `Ventas no encontradas mediante el idOrder ${Number(event.transaction.order_id)}`,
-                });
-            }
-            if (event.type === "charge.succeeded" &&
-                event.transaction &&
-                !event.transaction.refund &&
-                event.transaction.status === "completed") {
-                await prismaClient_1.prisma.order.update({
-                    where: {
-                        idOrder: Number(event.transaction.order_id),
-                    },
-                    data: {
-                        pay_method: event.transaction.card
-                            ? event.transaction.card.type == "debit"
-                                ? "tarjeta_de_debito"
-                                : "tarjeta_de_credito"
-                            : event.transaction.payment_method.type == "bank_transfer"
-                                ? "transferencia_bancaria"
-                                : "oxxo",
-                        status: "paid",
-                        payment_plan: event?.transaction?.payment_plan
-                            ? event?.transaction?.payment_plan?.payments
-                            : null,
-                    },
-                });
-                const slcCart = await prismaClient_1.prisma.carts.findFirst({
-                    where: {
-                        userId: slcOrder.userId,
-                    },
-                });
-                if (!slcCart) {
-                    return res
-                        .status(400)
-                        .json({ ok: false, message: "Carrito no encontrado" });
-                }
-                await prismaClient_1.prisma.sales.updateMany({
-                    data: {
-                        status: "paid",
-                    },
-                    where: {
-                        userId: Number(slcOrder.userId),
-                        orderId: { in: slcSales.map((sale) => Number(sale.orderId)) },
-                        idSale: {
-                            in: slcSales.map((sale) => Number(sale.idSale)),
-                        },
-                    },
-                });
-                await Promise.all(slcSales.map((sale) => prismaClient_1.prisma.products.update({
-                    where: {
-                        idProduct: Number(sale.productId),
-                        stock: {
-                            gte: Number(sale.quantity),
-                        },
-                    },
-                    data: {
-                        stock: {
-                            decrement: Number(sale.quantity),
-                        },
-                    },
-                })));
-                await prismaClient_1.prisma.cart_items.updateMany({
-                    where: {
-                        carId: slcCart.idCart,
-                        productId: { in: slcSales.map((item) => Number(item.productId)) },
-                    },
-                    data: {
-                        active: 0,
-                        quantity: 0,
-                    },
-                });
-                const slcShipment = await prismaClient_1.prisma.shipments.findFirst({
-                    where: {
-                        orderId: Number(slcOrder.idOrder),
-                    },
-                });
-                if (!slcShipment) {
-                    console.log("Shipment no encontrado de la orden " + slcOrder.idOrder);
-                    return;
-                }
-                await prismaClient_1.prisma.shipments.update({
-                    where: {
-                        idShipment: slcShipment.idShipment,
-                    },
-                    data: {
-                        status: "procesando",
-                    },
-                });
-                (0, socket_handler_1.emitEvent)("updateOrder", {
-                    idUser: Number(slcOrder.userId),
-                    idShipment: Number(slcShipment?.idShipment),
-                    idOrder: Number(slcOrder.idOrder),
-                    method_pay: event.transaction.card
+                data: {
+                    pay_method: event.transaction.card
                         ? event.transaction.card.type == "debit"
                             ? "tarjeta_de_debito"
                             : "tarjeta_de_credito"
                         : event.transaction.payment_method.type == "bank_transfer"
                             ? "transferencia_bancaria"
                             : "oxxo",
-                    totalAmount: slcOrder.totalAmount,
-                    statusPay: event.transaction.status == "charge_pending" ||
+                    status: "paid",
+                    payment_plan: event?.transaction?.payment_plan
+                        ? event?.transaction?.payment_plan?.payments
+                        : null,
+                },
+            });
+            const slcCart = await prismaClient_1.prisma.carts.findFirst({
+                where: {
+                    userId: slcOrder.userId,
+                },
+            });
+            if (!slcCart) {
+                return res
+                    .status(400)
+                    .json({ ok: false, message: "Carrito no encontrado" });
+            }
+            await prismaClient_1.prisma.sales.updateMany({
+                data: {
+                    status: "paid",
+                },
+                where: {
+                    userId: Number(slcOrder.userId),
+                    orderId: { in: slcSales.map((sale) => Number(sale.orderId)) },
+                    idSale: {
+                        in: slcSales.map((sale) => Number(sale.idSale)),
+                    },
+                },
+            });
+            await Promise.all(slcSales.map((sale) => prismaClient_1.prisma.products.update({
+                where: {
+                    idProduct: Number(sale.productId),
+                    stock: {
+                        gte: Number(sale.quantity),
+                    },
+                },
+                data: {
+                    stock: {
+                        decrement: Number(sale.quantity),
+                    },
+                },
+            })));
+            await prismaClient_1.prisma.cart_items.updateMany({
+                where: {
+                    carId: slcCart.idCart,
+                    productId: { in: slcSales.map((item) => Number(item.productId)) },
+                },
+                data: {
+                    active: 0,
+                    quantity: 0,
+                },
+            });
+            const slcShipment = await prismaClient_1.prisma.shipments.findFirst({
+                where: {
+                    orderId: Number(slcOrder.idOrder),
+                },
+            });
+            if (!slcShipment) {
+                console.log("Shipment no encontrado de la orden " + slcOrder.idOrder);
+                return;
+            }
+            await prismaClient_1.prisma.shipments.update({
+                where: {
+                    idShipment: slcShipment.idShipment,
+                },
+                data: {
+                    status: "procesando",
+                },
+            });
+            (0, socket_handler_1.emitEvent)("updateOrder", {
+                idUser: Number(slcOrder.userId),
+                idShipment: Number(slcShipment?.idShipment),
+                idOrder: Number(slcOrder.idOrder),
+                method_pay: event.transaction.card
+                    ? event.transaction.card.type == "debit"
+                        ? "tarjeta_de_debito"
+                        : "tarjeta_de_credito"
+                    : event.transaction.payment_method.type == "bank_transfer"
+                        ? "transferencia_bancaria"
+                        : "oxxo",
+                totalAmount: slcOrder.totalAmount,
+                statusPay: event.transaction.status == "charge_pending" ||
+                    event.transaction.status == "in_progress"
+                    ? "payment_pending"
+                    : event.transaction.status == "completed"
+                        ? "paid"
+                        : event.transaction.status == "failed"
+                            ? "rejected"
+                            : event.transaction.status == "cancelled"
+                                ? "cancelled"
+                                : event.transaction.status == "refunded"
+                                    ? "refunded"
+                                    : event.transaction.status == "chargedback"
+                                        ? "charged_back"
+                                        : "rejected",
+                statusShip: "procesando",
+            });
+        }
+        else if (event.transaction &&
+            !event.transaction.refund &&
+            event.transaction.status != "completed") {
+            await prismaClient_1.prisma.order.update({
+                where: {
+                    idOrder: Number(event.transaction.order_id),
+                },
+                data: {
+                    pay_method: event.transaction.card
+                        ? event.transaction.card.type == "debit"
+                            ? "tarjeta_de_debito"
+                            : "tarjeta_de_credito"
+                        : event.transaction.payment_method.type == "bank_transfer"
+                            ? "transferencia_bancaria"
+                            : event.transaction.method == "card"
+                                ? "tarjeta_de_debito"
+                                : event.transaction.method == "bank_transfer" ||
+                                    event.transaction.method == "bank_account"
+                                    ? "transferencia_bancaria"
+                                    : event.transaction.method == "store"
+                                        ? "oxxo"
+                                        : "esperando",
+                    status: event.transaction.status == "charge_pending" ||
                         event.transaction.status == "in_progress"
                         ? "payment_pending"
                         : event.transaction.status == "completed"
@@ -316,119 +355,80 @@ const WebhookOpenPay = async (req, res) => {
                                         : event.transaction.status == "chargedback"
                                             ? "charged_back"
                                             : "rejected",
-                    statusShip: "procesando",
-                });
-            }
-            else if (event.transaction &&
-                !event.transaction.refund &&
-                event.transaction.status != "completed") {
-                await prismaClient_1.prisma.order.update({
-                    where: {
-                        idOrder: Number(event.transaction.order_id),
-                    },
-                    data: {
-                        pay_method: event.transaction.card
-                            ? event.transaction.card.type == "debit"
-                                ? "tarjeta_de_debito"
-                                : "tarjeta_de_credito"
-                            : event.transaction.payment_method.type == "bank_transfer"
-                                ? "transferencia_bancaria"
-                                : event.transaction.method == "card"
-                                    ? "tarjeta_de_debito"
-                                    : event.transaction.method == "bank_transfer" ||
-                                        event.transaction.method == "bank_account"
-                                        ? "transferencia_bancaria"
-                                        : event.transaction.method == "store"
-                                            ? "oxxo"
-                                            : "esperando",
-                        status: event.transaction.status == "charge_pending" ||
+                    payment_plan: event?.transaction?.payment_plan
+                        ? event?.transaction?.payment_plan?.payments
+                        : null,
+                },
+            });
+            await prismaClient_1.prisma.sales.updateMany({
+                data: {
+                    status: event.transaction.status == "cancelled"
+                        ? "cancelled"
+                        : event.transaction.status == "charge_pending" ||
                             event.transaction.status == "in_progress"
-                            ? "payment_pending"
-                            : event.transaction.status == "completed"
-                                ? "paid"
-                                : event.transaction.status == "failed"
-                                    ? "rejected"
-                                    : event.transaction.status == "cancelled"
-                                        ? "cancelled"
-                                        : event.transaction.status == "refunded"
-                                            ? "refunded"
-                                            : event.transaction.status == "chargedback"
-                                                ? "charged_back"
-                                                : "rejected",
-                        payment_plan: event?.transaction?.payment_plan
-                            ? event?.transaction?.payment_plan?.payments
-                            : null,
-                    },
-                });
-                await prismaClient_1.prisma.sales.updateMany({
-                    data: {
-                        status: event.transaction.status == "cancelled"
-                            ? "cancelled"
-                            : event.transaction.status == "charge_pending" ||
-                                event.transaction.status == "in_progress"
-                                ? "pending"
-                                : event.transaction.status == "failed"
-                                    ? "failed"
-                                    : "cancelled",
-                    },
-                    where: {
-                        userId: Number(slcOrder.userId),
-                        orderId: { in: slcSales.map((sale) => Number(sale.orderId)) },
-                        idSale: {
-                            in: slcSales.map((sale) => Number(sale.idSale)),
-                        },
-                    },
-                });
-                const slcShipment = await prismaClient_1.prisma.shipments.findFirst({
-                    where: {
-                        orderId: Number(slcOrder.idOrder),
-                    },
-                });
-                if (!slcShipment) {
-                    console.log("Shipment no encontrado de la orden " + slcOrder.idOrder);
-                    return;
-                }
-                await prismaClient_1.prisma.shipments.update({
-                    where: {
-                        idShipment: slcShipment.idShipment,
-                    },
-                    data: {
-                        status: event.transaction.status == "cancelled"
-                            ? "cancelado"
-                            : event.transaction.status == "charge_pending" ||
-                                event.transaction.status == "in_progress"
-                                ? "procesando"
-                                : "cancelado",
-                    },
-                });
-                (0, socket_handler_1.emitEvent)("updateOrder", {
-                    idUser: Number(slcOrder.userId),
-                    idShipment: Number(slcShipment?.idShipment),
-                    idOrder: Number(slcOrder.idOrder),
-                    method_pay: event.transaction.method == "card"
-                        ? "tarjeta_de_debito"
-                        : event.transaction.method == "bank_account"
-                            ? "transferencia_bancaria"
-                            : "oxxo",
-                    totalAmount: slcOrder.totalAmount,
-                    statusPay: event.transaction.status == "charge_pending" ||
-                        event.transaction.status == "in_progress"
-                        ? "pending"
-                        : event.transaction.status == "completed"
-                            ? "paid"
+                            ? "pending"
                             : event.transaction.status == "failed"
-                                ? "rejected"
-                                : event.transaction.status == "cancelled"
-                                    ? "cancelled"
-                                    : event.transaction.status == "refunded"
-                                        ? "refunded"
-                                        : event.transaction.status == "chargedback"
-                                            ? "charged_back"
-                                            : "rejected",
-                    statusShip: "procesando",
-                });
+                                ? "failed"
+                                : "cancelled",
+                },
+                where: {
+                    userId: Number(slcOrder.userId),
+                    orderId: { in: slcSales.map((sale) => Number(sale.orderId)) },
+                    idSale: {
+                        in: slcSales.map((sale) => Number(sale.idSale)),
+                    },
+                },
+            });
+            const slcShipment = await prismaClient_1.prisma.shipments.findFirst({
+                where: {
+                    orderId: Number(slcOrder.idOrder),
+                },
+            });
+            if (!slcShipment) {
+                console.log("Shipment no encontrado de la orden " + slcOrder.idOrder);
+                return;
             }
+            await prismaClient_1.prisma.shipments.update({
+                where: {
+                    idShipment: slcShipment.idShipment,
+                },
+                data: {
+                    status: event.transaction.status == "cancelled"
+                        ? "cancelado"
+                        : event.transaction.status == "charge_pending" ||
+                            event.transaction.status == "in_progress"
+                            ? "procesando"
+                            : "cancelado",
+                },
+            });
+            (0, socket_handler_1.emitEvent)("updateOrder", {
+                idUser: Number(slcOrder.userId),
+                idShipment: Number(slcShipment?.idShipment),
+                idOrder: Number(slcOrder.idOrder),
+                method_pay: event.transaction.method == "card"
+                    ? "tarjeta_de_debito"
+                    : event.transaction.method == "bank_account"
+                        ? "transferencia_bancaria"
+                        : "oxxo",
+                totalAmount: slcOrder.totalAmount,
+                statusPay: event.transaction.status == "charge_pending" ||
+                    event.transaction.status == "in_progress"
+                    ? "pending"
+                    : event.transaction.status == "completed"
+                        ? "paid"
+                        : event.transaction.status == "failed"
+                            ? "rejected"
+                            : event.transaction.status == "cancelled"
+                                ? "cancelled"
+                                : event.transaction.status == "refunded"
+                                    ? "refunded"
+                                    : event.transaction.status == "chargedback"
+                                        ? "charged_back"
+                                        : "rejected",
+                statusShip: "procesando",
+            });
         }
+        // }
         // Verifica el tipo de evento
         // Responde 200 OK para que Openpay sepa que lo recibiste
         res.sendStatus(200);
