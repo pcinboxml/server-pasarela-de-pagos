@@ -490,6 +490,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
         statusShip: "procesando",
       });
     }
+    // }
 
     // Verifica el tipo de evento
 

@@ -11,6 +11,7 @@ const stripe_route_1 = __importDefault(require("./routes/stripe.route"));
 const codeOxxo_route_1 = __importDefault(require("./routes/codeOxxo.route"));
 const mercadopago_route_1 = __importDefault(require("./routes/mercadopago.route"));
 const view_route_1 = __importDefault(require("./routes/view.route"));
+const openpay_route_1 = __importDefault(require("./routes/openpay.route"));
 const socket_io_1 = require("socket.io");
 const socket_handler_1 = require("./socket/socket.handler");
 const stripe_controller_1 = require("./controllers/stripe.controller");
@@ -47,6 +48,8 @@ const io = new socket_io_1.Server(server, {
         origin: allowedOrigins,
         credentials: true,
     },
+    pingInterval: 25000,
+    pingTimeout: 60000,
 });
 app.set("socketio", io);
 (0, socket_handler_1.setupSocket)(io);
@@ -55,6 +58,7 @@ app.use("/api/v1/stripe", stripe_route_1.default);
 app.use("/api/v1/codeOxxo", codeOxxo_route_1.default);
 app.use("/api/v1/mercadopago", mercadopago_route_1.default);
 app.use("/api/v1/views", view_route_1.default);
+app.use("/api/v1/openpay", openpay_route_1.default);
 // 🔊 Start server
 server.listen(process.env.PORT, () => {
     console.log(`Server running in the port ${process.env.PORT} pasarela de pagos`);
