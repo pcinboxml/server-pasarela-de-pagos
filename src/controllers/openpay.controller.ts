@@ -210,7 +210,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
 
     //event.transaction.status //charge_pending, in_progress, completed, failed, cancelled, refunded, chargeback
     // event.transaction.order_id //idOrder
-    console.log(event);
+
     const slcOrder = await prisma.order.findFirst({
       where: {
         idOrder: Number(event.transaction.order_id),
