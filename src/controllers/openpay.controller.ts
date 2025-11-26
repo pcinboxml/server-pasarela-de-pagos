@@ -76,10 +76,10 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
             email: slcUser.email,
           },
           redirect_url: `${process.env.BASE_URL_APP_CLIENT}/estatusPay`,
-          payment_plan: {
-            payments: "3,6",
-            payments_type: "WITHOUT_INTEREST",
-          },
+          // payment_plan: {
+          //   payments: "3,6",
+          //   payments_type: "WITHOUT_INTEREST",
+          // },
         }
       );
 
