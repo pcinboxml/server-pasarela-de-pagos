@@ -65,10 +65,10 @@ const generateLinkOpenPay = async (req, res) => {
                     email: slcUser.email,
                 },
                 redirect_url: `${process.env.BASE_URL_APP_CLIENT}/estatusPay`,
-                payment_plan: {
-                    payments: "3,6",
-                    payments_type: "WITHOUT_INTEREST",
-                },
+                // payment_plan: {
+                //   payments: "3,6",
+                //   payments_type: "WITHOUT_INTEREST",
+                // },
             });
             if (resp.status == 200) {
                 const data = resp.data;
