@@ -1241,6 +1241,8 @@ export const updateStatusPayByOrden = async (req: Request, res: Response) => {
             ? "pending"
             : status == "refunded"
             ? "cancelled"
+            : status == "cancelled"
+            ? "cancelled"
             : "failed",
       },
     });
