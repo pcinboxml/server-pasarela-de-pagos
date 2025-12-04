@@ -1069,7 +1069,9 @@ const updateStatusPayByOrden = async (req, res) => {
                             ? "pending"
                             : status == "refunded"
                                 ? "cancelled"
-                                : "failed",
+                                : status == "cancelled"
+                                    ? "cancelled"
+                                    : "failed",
             },
         });
         (0, socket_handler_1.emitToEvent)(String(idUser), "changeStatusPay", {
