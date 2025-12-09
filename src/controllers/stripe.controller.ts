@@ -1139,7 +1139,6 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         message: "Falta la prop de idOrder en el body json",
       });
     }
-
     await prisma.shipments.update({
       data: {
         status,
