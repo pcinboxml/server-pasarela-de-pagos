@@ -6,7 +6,6 @@ import dotenv from "dotenv";
 import { querySalesWithStatus } from "../query/sales.query";
 import { parseBigInts } from "../services/utils";
 dotenv.config({ path: ".env.prod" });
-
 export const generateLinkOpenPay = async (req: Request, res: Response) => {
   try {
     const {
@@ -18,6 +17,52 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
       requiredFactura,
     } = req.body;
 
+    /* ============================
+       1️⃣ Obtener usuario
+    ============================ */
+    const slcUser = await prisma.users.findFirst({
+      where: { idUser: Number(userId) },
+    });
+
+    if (!slcUser) {
+      return res.status(404).json({
+        ok: false,
+        message: "Usuario no encontrado",
+      });
+    }
+
+    /* ============================
+       2️⃣ Crear checkout en OpenPay
+    ============================ */
+    const resp = await ApiOpenPay.post(
+      `/${process.env.MERCHANT_ID_OPENPAY}/checkouts`,
+      {
+        amount,
+        currency: "MXN",
+        description: "Pago de orden",
+        send_email: false,
+        customer: {
+          name: slcUser.name,
+          last_name: slcUser.lastname || " ",
+          phone_number: "555555555",
+          email: slcUser.email,
+        },
+        redirect_url: `${process.env.BASE_URL_APP_CLIENT}/estatusPay`,
+      }
+    );
+
+    if (resp.status !== 200) {
+      return res.status(400).json({
+        ok: false,
+        message: "No se pudo generar el link de pago",
+      });
+    }
+
+    const checkoutData = resp.data;
+
+    /* ============================
+       3️⃣ Crear orden
+    ============================ */
     const order = await prisma.order.create({
       data: {
         userId: Number(userId),
@@ -25,12 +70,14 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
         status: "payment_pending",
         shipping_method: optionEnvio,
         pay_method: "esperando",
-        createdAt: new Date(),
-        paidAtOxxo: null,
-        requiredFactura: requiredFactura == true ? 1 : 0,
+        requiredFactura: requiredFactura ? 1 : 0,
+        openpayCheckoutId: checkoutData.id, // 👈 MUY IMPORTANTE
       },
     });
 
+    /* ============================
+       4️⃣ Crear ventas
+    ============================ */
     await prisma.sales.createMany({
       data: dataProduct.map((item: any) => ({
         productId: Number(item.idProduct),
@@ -42,104 +89,71 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
       })),
     });
 
+    /* ============================
+       5️⃣ Crear envío
+    ============================ */
     const createShipment = await prisma.shipments.create({
       data: {
         orderId: Number(order.idOrder),
         status: "procesando",
-        createdAt: new Date(),
         addressId: idAddress == 0 ? null : Number(idAddress),
       },
     });
 
-    const slcUser = await prisma.users.findFirst({
-      where: {
-        idUser: Number(userId),
-      },
+    /* ============================
+       6️⃣ Obtener dirección
+    ============================ */
+    const slcAddress = await prisma.shipments.findFirst({
+      where: { orderId: Number(order.idOrder) },
+      include: { addresses: true },
     });
 
-    if (slcUser) {
-      const resp = await ApiOpenPay.post(
-        `/${process.env.MERCHANT_ID_OPENPAY}/checkouts`,
-        {
-          amount: amount,
-          currency: "MXN",
-          description: `Pago de orden ${order.idOrder}`,
-          order_id: String(order.idOrder),
-          send_email: false,
-          customer: {
-            name: slcUser.name,
-            last_name:
-              slcUser.lastname == null || slcUser.lastname == ""
-                ? " "
-                : slcUser.lastname,
-            phone_number: "555555555",
-            email: slcUser.email,
-          },
-          redirect_url: `${process.env.BASE_URL_APP_CLIENT}/estatusPay`,
-          // payment_plan: {
-          //   payments: "3,6",
-          //   payments_type: "WITHOUT_INTEREST",
-          // },
-        }
-      );
+    /* ============================
+       7️⃣ Emitir evento
+    ============================ */
+    emitEvent("newOrder", {
+      idUser: Number(userId),
+      idShipment: Number(createShipment.idShipment),
+      idOrder: Number(order.idOrder),
+      name: `${slcUser.name} ${slcUser.lastname ?? ""}`,
+      method_pay: "esperando",
+      products: dataProduct.map((item: any) => ({
+        quantity: Number(item.quantity ?? 1),
+        description: item.description,
+        productName: item.name,
+      })),
+      totalAmount: amount,
+      address:
+        idAddress == 0
+          ? ""
+          : [
+              {
+                city: slcAddress?.addresses?.city,
+                noExt: slcAddress?.addresses?.noExt,
+                noInt: slcAddress?.addresses?.noInt,
+                state: slcAddress?.addresses?.state,
+                street: slcAddress?.addresses?.street,
+                cologne: slcAddress?.addresses?.cologne,
+                country: "México",
+              },
+            ],
+      statusPay: "pending",
+      statusShip: "procesando",
+      requiredFactura: requiredFactura ? 1 : 0,
+    });
 
-      if (resp.status == 200) {
-        const data = resp.data;
-
-        const slcAddress = await prisma.shipments.findFirst({
-          where: {
-            orderId: Number(order.idOrder),
-          },
-          include: {
-            addresses: true,
-          },
-        });
-
-        emitEvent("newOrder", {
-          idUser: Number(userId),
-          idShipment: Number(createShipment?.idShipment),
-          idOrder: Number(order.idOrder),
-          name: `${slcUser?.name} ${
-            slcUser?.lastname == null ? "" : slcUser.lastname
-          }`,
-          method_pay: "esperando",
-          products: dataProduct?.map((item: any) => ({
-            quantity: Number(item.quantity ?? 1),
-            description: item.description,
-            productName: item.name,
-          })),
-          totalAmount: amount,
-          address:
-            idAddress == 0
-              ? ""
-              : [
-                  {
-                    city: slcAddress?.addresses?.city,
-                    noExt: slcAddress?.addresses?.noExt,
-                    noInt: slcAddress?.addresses?.noInt,
-                    state: slcAddress?.addresses?.state,
-                    street: slcAddress?.addresses?.street,
-                    cologne: slcAddress?.addresses?.cologne,
-                    country: "México",
-                  },
-                ],
-          statusPay: "pending",
-          statusShip: "procesando",
-          requiredFactura: requiredFactura == true ? 1 : 0,
-        });
-
-        return res.status(200).json({
-          ok: true,
-          message: "Link de pago generado correctamente de open pay",
-          data: {
-            data: {
-              checkout_link: data.checkout_link,
-            },
-          },
-        });
-      }
-    }
+    /* ============================
+       8️⃣ Respuesta final
+    ============================ */
+    return res.status(200).json({
+      ok: true,
+      message: "Link de pago generado correctamente",
+      data: {
+        checkout_link: checkoutData.checkout_link,
+      },
+    });
   } catch (error: any) {
+    console.error(error);
     return res.status(500).json({
       ok: false,
       message: "Error interno del servidor",
