@@ -63,21 +63,19 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
     /* ============================
        3️⃣ Crear orden
     ============================ */
-    const order = await prisma.order.create({
+   const order = await prisma.order.create({
       data: {
         userId: Number(userId),
         totalAmount: amount,
         status: "payment_pending",
         shipping_method: optionEnvio,
         pay_method: "esperando",
-        requiredFactura: requiredFactura ? 1 : 0,
-        openpayCheckoutId: checkoutData.id, // 👈 MUY IMPORTANTE
+        createdAt: new Date(),
+        paidAtOxxo: null,
+        requiredFactura: requiredFactura == true ? 1 : 0,
       },
     });
 
-    /* ============================
-       4️⃣ Crear ventas
-    ============================ */
     await prisma.sales.createMany({
       data: dataProduct.map((item: any) => ({
         productId: Number(item.idProduct),
@@ -89,13 +87,11 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
       })),
     });
 
-    /* ============================
-       5️⃣ Crear envío
-    ============================ */
     const createShipment = await prisma.shipments.create({
       data: {
         orderId: Number(order.idOrder),
         status: "procesando",
+        createdAt: new Date(),
         addressId: idAddress == 0 ? null : Number(idAddress),
       },
     });
@@ -111,36 +107,38 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
     /* ============================
        7️⃣ Emitir evento
     ============================ */
-    emitEvent("newOrder", {
-      idUser: Number(userId),
-      idShipment: Number(createShipment.idShipment),
-      idOrder: Number(order.idOrder),
-      name: `${slcUser.name} ${slcUser.lastname ?? ""}`,
-      method_pay: "esperando",
-      products: dataProduct.map((item: any) => ({
-        quantity: Number(item.quantity ?? 1),
-        description: item.description,
-        productName: item.name,
-      })),
-      totalAmount: amount,
-      address:
-        idAddress == 0
-          ? ""
-          : [
-              {
-                city: slcAddress?.addresses?.city,
-                noExt: slcAddress?.addresses?.noExt,
-                noInt: slcAddress?.addresses?.noInt,
-                state: slcAddress?.addresses?.state,
-                street: slcAddress?.addresses?.street,
-                cologne: slcAddress?.addresses?.cologne,
-                country: "México",
-              },
-            ],
-      statusPay: "pending",
-      statusShip: "procesando",
-      requiredFactura: requiredFactura ? 1 : 0,
-    });
+   emitEvent("newOrder", {
+          idUser: Number(userId),
+          idShipment: Number(createShipment?.idShipment),
+          idOrder: Number(order.idOrder),
+          name: `${slcUser?.name} ${
+            slcUser?.lastname == null ? "" : slcUser.lastname
+          }`,
+          method_pay: "esperando",
+          products: dataProduct?.map((item: any) => ({
+            quantity: Number(item.quantity ?? 1),
+            description: item.description,
+            productName: item.name,
+          })),
+          totalAmount: amount,
+          address:
+            idAddress == 0
+              ? ""
+              : [
+                  {
+                    city: slcAddress?.addresses?.city,
+                    noExt: slcAddress?.addresses?.noExt,
+                    noInt: slcAddress?.addresses?.noInt,
+                    state: slcAddress?.addresses?.state,
+                    street: slcAddress?.addresses?.street,
+                    cologne: slcAddress?.addresses?.cologne,
+                    country: "México",
+                  },
+                ],
+          statusPay: "pending",
+          statusShip: "procesando",
+          requiredFactura: requiredFactura == true ? 1 : 0,
+        });
 
     /* ============================
        8️⃣ Respuesta final
