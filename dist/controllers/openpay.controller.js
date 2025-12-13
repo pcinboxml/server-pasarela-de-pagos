@@ -59,13 +59,11 @@ const generateLinkOpenPay = async (req, res) => {
                 status: "payment_pending",
                 shipping_method: optionEnvio,
                 pay_method: "esperando",
-                requiredFactura: requiredFactura ? 1 : 0,
-                // openpayCheckoutId: checkoutData.id, // 👈 MUY IMPORTANTE
+                createdAt: new Date(),
+                paidAtOxxo: null,
+                requiredFactura: requiredFactura == true ? 1 : 0,
             },
         });
-        /* ============================
-           4️⃣ Crear ventas
-        ============================ */
         await prismaClient_1.prisma.sales.createMany({
             data: dataProduct.map((item) => ({
                 productId: Number(item.idProduct),
@@ -76,13 +74,11 @@ const generateLinkOpenPay = async (req, res) => {
                 status: "pending",
             })),
         });
-        /* ============================
-           5️⃣ Crear envío
-        ============================ */
         const createShipment = await prismaClient_1.prisma.shipments.create({
             data: {
                 orderId: Number(order.idOrder),
                 status: "procesando",
+                createdAt: new Date(),
                 addressId: idAddress == 0 ? null : Number(idAddress),
             },
         });
@@ -98,11 +94,11 @@ const generateLinkOpenPay = async (req, res) => {
         ============================ */
         (0, socket_handler_1.emitEvent)("newOrder", {
             idUser: Number(userId),
-            idShipment: Number(createShipment.idShipment),
+            idShipment: Number(createShipment?.idShipment),
             idOrder: Number(order.idOrder),
-            name: `${slcUser.name} ${slcUser.lastname ?? ""}`,
+            name: `${slcUser?.name} ${slcUser?.lastname == null ? "" : slcUser.lastname}`,
             method_pay: "esperando",
-            products: dataProduct.map((item) => ({
+            products: dataProduct?.map((item) => ({
                 quantity: Number(item.quantity ?? 1),
                 description: item.description,
                 productName: item.name,
@@ -123,7 +119,7 @@ const generateLinkOpenPay = async (req, res) => {
                 ],
             statusPay: "pending",
             statusShip: "procesando",
-            requiredFactura: requiredFactura ? 1 : 0,
+            requiredFactura: requiredFactura == true ? 1 : 0,
         });
         /* ============================
            8️⃣ Respuesta final
