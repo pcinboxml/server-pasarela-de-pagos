@@ -48,6 +48,9 @@ const generateLinkOpenPay = async (req, res) => {
             where: {
                 idUser: Number(userId),
             },
+            include: {
+                billing: true,
+            },
         });
         if (slcUser) {
             const resp = await openpay_1.default.post(`/${process.env.MERCHANT_ID_OPENPAY}/checkouts`, {
@@ -85,6 +88,15 @@ const generateLinkOpenPay = async (req, res) => {
                     idShipment: Number(createShipment?.idShipment),
                     idOrder: Number(order.idOrder),
                     name: `${slcUser?.name} ${slcUser?.lastname == null ? "" : slcUser.lastname}`,
+                    dataUser: [
+                        {
+                            name: slcUser?.name,
+                            lastName: slcUser?.lastname,
+                            email: slcUser?.email,
+                            phone1: slcAddress?.addresses?.phone1 || 0,
+                            phone2: slcAddress?.addresses?.phone2 || 0,
+                        },
+                    ],
                     method_pay: "esperando",
                     products: dataProduct?.map((item) => ({
                         quantity: Number(item.quantity ?? 1),
@@ -107,7 +119,34 @@ const generateLinkOpenPay = async (req, res) => {
                         ],
                     statusPay: "pending",
                     statusShip: "procesando",
-                    requiredFactura: requiredFactura == true ? 1 : 0,
+                    requiredFactura: order.requiredFactura && order.requiredFactura == 1 ? 1 : 0,
+                    createdAt: new Date(),
+                    billing: slcUser?.billing && slcUser?.billing?.length > 0
+                        ? [
+                            {
+                                userId: Number(slcUser?.billing?.[0]?.userId),
+                                orden: Number(order.idOrder),
+                                email: slcUser.email || "",
+                                correo: slcUser.email || "",
+                                street: slcUser?.billing?.[0]?.street || "",
+                                noExt: slcUser?.billing?.[0]?.noExt || "",
+                                noInt: slcUser?.billing?.[0]?.noInt || "",
+                                cologne: slcUser?.billing?.[0]?.cologne || "",
+                                city: slcUser?.billing?.[0]?.city || "",
+                                state: slcUser?.billing?.[0]?.state || "",
+                                country: "México",
+                                createdAt: slcUser?.billing?.[0]?.createdAt?.toLocaleString() || "",
+                                idBilling: Number(slcUser?.billing?.[0]?.idBilling),
+                                companyName: slcUser?.billing?.[0]?.companyName || "",
+                                rfc: slcUser?.billing?.[0]?.rfc || "",
+                                cfdi: slcUser?.billing?.[0]?.cfdi || "",
+                                taxRegimen: slcUser?.billing?.[0]?.taxRegimen || "",
+                                methodPay: slcUser?.billing?.[0]?.methodPay,
+                                codePostal: slcUser?.billing?.[0]?.codePostal || "",
+                                observations: slcUser?.billing?.[0]?.observations || "",
+                            },
+                        ]
+                        : [],
                 });
                 return res.status(200).json({
                     ok: true,
@@ -458,6 +497,7 @@ const WebhookOpenPay = async (req, res) => {
     try {
         const event = req.body;
         const orderId = Number(event?.transaction?.order_id);
+        let dataNewStock = [];
         if (!orderId)
             return res.sendStatus(200);
         const slcOrder = await prismaClient_1.prisma.order.findFirst({
@@ -517,9 +557,15 @@ const WebhookOpenPay = async (req, res) => {
                             stock: { decrement: Number(sale.quantity) },
                         },
                     });
-                    if (result.count === 0) {
-                        throw new Error(`Stock insuficiente para el producto ${sale.productId}`);
-                    }
+                    dataNewStock.push({
+                        idProduct: Number(sale.productId),
+                        stock: Number(sale.quantity),
+                    });
+                    // if (result.count === 0) {
+                    //   throw new Error(
+                    //     `Stock insuficiente para el producto ${sale.productId}`
+                    //   );
+                    // }
                 }
                 // 4️⃣ Carrito
                 const slcCart = await tx.carts.findFirst({
@@ -572,6 +618,8 @@ const WebhookOpenPay = async (req, res) => {
                                             : "rejected",
                     statusShip: "procesando",
                 });
+                (0, socket_handler_1.emitEvent)("updatedStock", dataNewStock);
+                dataNewStock = [];
             });
         }
         // =============================
