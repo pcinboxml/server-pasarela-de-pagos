@@ -981,6 +981,7 @@ const updateStatusShipByOrden = async (req, res) => {
         await prismaClient_1.prisma.shipments.update({
             data: {
                 status,
+                createdAt: new Date(),
             },
             where: {
                 idShipment: idShipment,
