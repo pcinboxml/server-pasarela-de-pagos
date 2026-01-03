@@ -45,6 +45,7 @@
     "axios": "^1.12.2",
     "body-parser": "^2.2.0",
     "bwip-js": "^4.7.0",
+    "chrome-aws-lambda": "^10.1.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "ejs": "^3.1.10",
@@ -54,7 +55,7 @@
     "mercadopago": "^2.9.0",
     "mysql2": "^3.14.5",
     "openpay": "^1.0.5",
-    "puppeteer": "^24.34.0",
+    "puppeteer-core": "^10.4.0",
     "socket.io": "^4.8.1",
     "stripe": "^18.5.0"
   }
