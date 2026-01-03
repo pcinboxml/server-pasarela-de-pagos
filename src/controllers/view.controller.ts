@@ -2,23 +2,17 @@ import { Request, Response } from "express";
 import path from "path";
 import fs from "fs";
 
-export const successPayMP = async (req: Request, res: Response) => {
-  const { idOrder, date, totalAmount } = req.query;
+export const estatusPay = async (req: Request, res: Response) => {
+  // const { idOrder, date, totalAmount } = req.query;
 
   try {
-    const pathHtml = path.resolve(__dirname, "../../src/views/successMP.ejs");
+    const pathHtml = path.resolve(__dirname, "../../src/views/estatusPay.ejs");
 
     if (!fs.existsSync(pathHtml)) {
       throw new Error(`No se encontró la plantilla en: ${pathHtml}`);
     }
 
-    return res.render(pathHtml, {
-      orden: idOrder,
-      date: date,
-      methodPay: "Mercado Pago",
-      totalAmount: totalAmount,
-      linkApp: `https://pcinbox-client.vercel.app/pay-end?idOrder=${idOrder}&method_pay=mercadopago`,
-    });
+    return res.render(pathHtml);
   } catch (error: any) {
     return res.status(500).json({
       ok: false,

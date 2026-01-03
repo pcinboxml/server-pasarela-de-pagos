@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Orden de Pago</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 20mm;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        background: #f7f7f7;
+        padding: 20px;
+        color: #333;
+      }
+
+      /* Evita cortar tablas o imágenes */
+      table,
+      tr,
+      td,
+      img {
+        page-break-inside: avoid;
+      }
+
+      .container {
+        max-width: 800px;
+        margin: 0 auto;
+        background: white;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+      }
+
+      /* Header */
+      .header {
+        background: linear-gradient(135deg, #bb3d4b 0%, #9a3139 100%);
+        padding: 40px 30px;
+        color: white;
+        text-align: center;
+        position: relative;
+      }
+
+      .header-logo {
+        margin-bottom: 20px;
+      }
+
+      .header-logo img {
+        max-width: 200px;
+        height: auto;
+      }
+
+      .header h1 {
+        font-size: 32px;
+        margin-bottom: 10px;
+        font-weight: 700;
+      }
+
+      .header .order-id {
+        font-size: 16px;
+        opacity: 0.95;
+        font-weight: 500;
+        letter-spacing: 1px;
+      }
+
+      /* Alertas importantes */
+      .alerts {
+        background: #fff3cd;
+        border-left: 5px solid #ffc107;
+        padding: 20px 30px;
+        margin: 0;
+      }
+
+      .alert-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 15px;
+        margin-bottom: 15px;
+      }
+
+      .alert-item:last-child {
+        margin-bottom: 0;
+      }
+
+      .alert-icon {
+        background: #ffc107;
+        color: white;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
+        font-size: 20px;
+        flex-shrink: 0;
+      }
+
+      .alert-content {
+        flex: 1;
+      }
+
+      .alert-title {
+        font-weight: 700;
+        color: #856404;
+        font-size: 16px;
+        margin-bottom: 5px;
+      }
+
+      .alert-text {
+        color: #856404;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+
+      .expiration-time {
+        background: #bb3d4b;
+        color: white;
+        padding: 3px 10px;
+        border-radius: 6px;
+        font-weight: 700;
+        display: inline-block;
+        margin-top: 5px;
+      }
+
+      /* Contenido principal */
+      .content {
+        padding: 30px;
+      }
+
+      .section {
+        margin-bottom: 30px;
+      }
+
+      .section-title {
+        font-size: 18px;
+        font-weight: 700;
+        color: #bb3d4b;
+        margin-bottom: 15px;
+        padding-bottom: 10px;
+        border-bottom: 3px solid #bb3d4b;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .section-icon {
+        width: 28px;
+        height: 28px;
+        background: #bb3d4b;
+        color: white;
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 16px;
+      }
+
+      /* Info del cliente */
+      .client-info {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 15px;
+        background: #f8f9fa;
+        padding: 20px;
+        border-radius: 10px;
+        border: 1px solid #e9ecef;
+      }
+
+      .info-item {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .info-label {
+        font-size: 12px;
+        color: #6c757d;
+        font-weight: 600;
+        text-transform: uppercase;
+        margin-bottom: 5px;
+        letter-spacing: 0.5px;
+      }
+
+      .info-value {
+        font-size: 15px;
+        color: #212529;
+        font-weight: 600;
+        word-break: break-word;
+      }
+
+      /* Tabla de productos */
+      .products-table-wrapper {
+        overflow-x: auto;
+        margin-top: 15px;
+      }
+
+      .products-table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 500px;
+      }
+
+      .products-table thead {
+        background: #bb3d4b;
+        color: white;
+      }
+
+      .products-table th {
+        padding: 15px 10px;
+        text-align: left;
+        font-weight: 600;
+        font-size: 14px;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+      }
+
+      .products-table th:last-child,
+      .products-table td:last-child {
+        text-align: right;
+      }
+
+      .products-table tbody tr {
+        border-bottom: 1px solid #e9ecef;
+      }
+
+      .products-table tbody tr:hover {
+        background: #f8f9fa;
+      }
+
+      .products-table td {
+        padding: 15px 10px;
+        font-size: 14px;
+      }
+
+      .product-name {
+        font-weight: 600;
+        color: #212529;
+      }
+
+      .product-quantity {
+        color: #6c757d;
+        font-size: 15px;
+        font-weight: bold;
+      }
+
+      .product-price {
+        font-weight: 600;
+        color: #bb3d4b;
+      }
+
+      /* Totales */
+      .totals {
+        background: linear-gradient(135deg, #bb3d4b 0%, #9a3139 100%);
+        color: white;
+        padding: 25px;
+        border-radius: 10px;
+        margin-top: 20px;
+      }
+
+      .total-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 10px 0;
+        font-size: 16px;
+      }
+
+      .total-row.subtotal,
+      .total-row.tax {
+        border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+      }
+
+      .total-row.final {
+        font-size: 28px;
+        font-weight: 700;
+        padding-top: 15px;
+        margin-top: 10px;
+        border-top: 2px solid rgba(255, 255, 255, 0.3);
+      }
+
+      /* Link de pago */
+      .payment-link-section {
+        background: #f8f9fa;
+        padding: 25px;
+        border-radius: 10px;
+        border: 2px dashed #bb3d4b;
+        text-align: center;
+      }
+
+      .payment-link-title {
+        font-size: 18px;
+        font-weight: 700;
+        color: #bb3d4b;
+        margin-bottom: 15px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .payment-link {
+        background: white;
+        padding: 15px 20px;
+        border-radius: 8px;
+        word-break: break-all;
+        color: #bb3d4b;
+        font-weight: 600;
+        font-size: 14px;
+        border: 2px solid #bb3d4b;
+        margin-bottom: 15px;
+        cursor: default;
+      }
+
+      .payment-button {
+        display: inline-block;
+        background: linear-gradient(135deg, #bb3d4b 0%, #9a3139 100%);
+        color: white;
+        padding: 15px 40px;
+        border-radius: 8px;
+        text-decoration: none;
+        font-weight: 700;
+        font-size: 16px;
+        box-shadow: 0 4px 15px rgba(187, 61, 75, 0.3);
+        transition: all 0.3s;
+      }
+
+      .payment-button:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 20px rgba(187, 61, 75, 0.4);
+      }
+
+      /* Footer */
+      .footer {
+        background: #2d3748;
+        color: white;
+        padding: 30px;
+        text-align: center;
+      }
+
+      .footer-title {
+        font-size: 20px;
+        font-weight: 700;
+        margin-bottom: 15px;
+      }
+
+      .footer-text {
+        font-size: 14px;
+        line-height: 1.6;
+        opacity: 0.9;
+        margin-bottom: 10px;
+      }
+
+      .footer-date {
+        font-size: 12px;
+        opacity: 0.7;
+        margin-top: 20px;
+      }
+
+      /* Iconos de texto */
+      .icon-text {
+        font-weight: 700;
+        font-size: 18px;
+      }
+
+      @media print {
+        body {
+          padding: 0;
+          background: white;
+        }
+
+        .container {
+          box-shadow: none;
+        }
+      }
+
+      /* Tablets (768px - 1024px) */
+      @media (max-width: 1024px) {
+        .content {
+          padding: 25px;
+        }
+
+        .header h1 {
+          font-size: 28px;
+        }
+      }
+
+      /* Tablets pequeñas y móviles grandes (600px - 768px) */
+      @media (max-width: 768px) {
+        body {
+          padding: 10px;
+        }
+
+        .container {
+          box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+        }
+
+        .header {
+          padding: 30px 20px;
+        }
+
+        .header h1 {
+          font-size: 24px;
+        }
+
+        .header-logo img {
+          max-width: 150px;
+        }
+
+        .alerts {
+          padding: 15px 20px;
+        }
+
+        .alert-icon {
+          width: 28px;
+          height: 28px;
+          font-size: 16px;
+        }
+
+        .alert-title {
+          font-size: 14px;
+        }
+
+        .alert-text {
+          font-size: 13px;
+        }
+
+        .content {
+          padding: 20px;
+        }
+
+        .section {
+          margin-bottom: 25px;
+        }
+
+        .section-title {
+          font-size: 16px;
+        }
+
+        .client-info {
+          grid-template-columns: 1fr;
+          gap: 12px;
+          padding: 15px;
+        }
+
+        .products-table {
+          font-size: 13px;
+          min-width: 450px;
+        }
+
+        .products-table th,
+        .products-table td {
+          padding: 12px 8px;
+        }
+
+        .totals {
+          padding: 20px;
+        }
+
+        .total-row.final {
+          font-size: 22px;
+          flex-direction: column;
+          gap: 8px;
+          text-align: center;
+        }
+
+        .payment-link-section {
+          padding: 20px;
+        }
+
+        .payment-link-title {
+          font-size: 16px;
+        }
+
+        .payment-link {
+          font-size: 12px;
+          padding: 12px 15px;
+        }
+
+        .payment-button {
+          padding: 12px 30px;
+          font-size: 15px;
+          width: 100%;
+        }
+
+        .footer {
+          padding: 25px 20px;
+        }
+
+        .footer-title {
+          font-size: 18px;
+        }
+
+        .footer-text {
+          font-size: 13px;
+        }
+      }
+
+      /* Móviles (hasta 480px) */
+      @media (max-width: 480px) {
+        body {
+          padding: 5px;
+        }
+
+        .header {
+          padding: 25px 15px;
+        }
+
+        .header h1 {
+          font-size: 20px;
+        }
+
+        .header-logo img {
+          max-width: 120px;
+        }
+
+        .alerts {
+          padding: 12px 15px;
+        }
+
+        .alert-item {
+          gap: 10px;
+        }
+
+        .alert-icon {
+          width: 24px;
+          height: 24px;
+          font-size: 14px;
+        }
+
+        .alert-title {
+          font-size: 13px;
+        }
+
+        .alert-text {
+          font-size: 12px;
+        }
+
+        .expiration-time {
+          font-size: 12px;
+          padding: 2px 8px;
+        }
+
+        .content {
+          padding: 15px;
+        }
+
+        .section {
+          margin-bottom: 20px;
+        }
+
+        .section-title {
+          font-size: 15px;
+          gap: 8px;
+        }
+
+        .section-icon {
+          width: 24px;
+          height: 24px;
+          font-size: 14px;
+        }
+
+        .client-info {
+          padding: 12px;
+          gap: 10px;
+        }
+
+        .info-label {
+          font-size: 11px;
+        }
+
+        .info-value {
+          font-size: 14px;
+        }
+
+        .products-table {
+          font-size: 12px;
+          min-width: 400px;
+        }
+
+        .products-table th {
+          padding: 10px 6px;
+          font-size: 11px;
+        }
+
+        .products-table td {
+          padding: 10px 6px;
+        }
+
+        .product-name {
+          font-size: 13px;
+        }
+
+        .product-quantity {
+          font-size: 13px;
+        }
+
+        .product-price {
+          font-size: 13px;
+        }
+
+        .totals {
+          padding: 15px;
+        }
+
+        .total-row {
+          font-size: 14px;
+        }
+
+        .total-row.final {
+          font-size: 20px;
+        }
+
+        .payment-link-section {
+          padding: 15px;
+        }
+
+        .payment-link-title {
+          font-size: 15px;
+        }
+
+        .payment-link {
+          font-size: 11px;
+          padding: 10px 12px;
+        }
+
+        .payment-button {
+          padding: 12px 25px;
+          font-size: 14px;
+        }
+
+        .footer {
+          padding: 20px 15px;
+        }
+
+        .footer-title {
+          font-size: 16px;
+        }
+
+        .footer-text {
+          font-size: 12px;
+        }
+
+        .footer-date {
+          font-size: 11px;
+        }
+      }
+
+      /* Móviles muy pequeños (hasta 360px) */
+      @media (max-width: 360px) {
+        .header h1 {
+          font-size: 18px;
+        }
+
+        .header-logo img {
+          max-width: 100px;
+        }
+
+        .products-table {
+          min-width: 350px;
+        }
+
+        .total-row.final {
+          font-size: 18px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <!-- Header -->
+      <div class="header">
+        <div class="header-logo">
+          <img
+            src="https://ik.imagekit.io/pcinboxkit/logos/logo.png?updatedAt=1759534318587"
+            alt="PC Inbox Logo"
+            style="object-fit: contain"
+          />
+        </div>
+        <h1>ORDEN DE COMPRA</h1>
+      </div>
+
+      <!-- Alertas Importantes -->
+      <div class="alerts">
+        <div class="alert-item">
+          <div class="alert-icon">⏰</div>
+          <div class="alert-content">
+            <div class="alert-title">Link de Pago con Vigencia Limitada</div>
+            <div class="alert-text">
+              Este link de pago expirará en <strong>12 horas</strong> a partir
+              de su creación.
+              <div class="expiration-time">Vence: <%=expiratedAt%></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="alert-item">
+          <div class="alert-icon">📍</div>
+          <div class="alert-content">
+            <div class="alert-title">Entrega Únicamente en Sucursal</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Contenido Principal -->
+      <div class="content">
+        <!-- Información del Cliente -->
+        <div class="section">
+          <div class="section-title">
+            <span class="section-icon">👤</span>
+            Información del Cliente
+          </div>
+          <div class="client-info">
+            <div class="info-item">
+              <span class="info-label">Nombre Completo</span>
+              <span class="info-value"><%=name%></span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">Email</span>
+              <span class="info-value"><%=email%></span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">Teléfono</span>
+              <span class="info-value"><%=phone%></span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">No. Referencia</span>
+              <span class="info-value"><%=referencia%></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Productos -->
+        <div class="section">
+          <div class="section-title">
+            <span class="section-icon">🛒</span>
+            Productos Solicitados
+          </div>
+          <div class="products-table-wrapper">
+            <table class="products-table">
+              <thead>
+                <tr>
+                  <th>Producto</th>
+                  <th>Cantidad</th>
+                  <th>Precio Unit.</th>
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% products.map(product => { %>
+                <tr>
+                  <td>
+                    <div class="product-name"><%= product.name %></div>
+                  </td>
+                  <td>
+                    <div class="product-quantity"><%= product.quantity %></div>
+                  </td>
+                  <td class="product-price"><%= product.price %></td>
+                  <td class="product-price">
+                    <%= product.quantity * product.price %>
+                  </td>
+                </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Totales -->
+          <div class="totals">
+            <div class="total-row final">
+              <span>TOTAL A PAGAR:</span>
+              <span><%= total %></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Link de Pago -->
+        <div class="section">
+          <div class="section-title">Realizar Pago</div>
+          <div class="payment-link-section">
+            <div class="payment-link-title">
+              <span class="icon-text">🔗</span>
+              Link de Pago Seguro
+            </div>
+            <div class="payment-link"><%= link %></div>
+            <a href="<%= link %>" target="_blank" class="payment-button">
+              Pagar Ahora
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="footer">
+        <div class="footer-title">¡Gracias por tu Compra!</div>
+        <div class="footer-text">
+          Para cualquier duda o aclaración, contáctanos al:<br />
+          📧 contacto@pcinbox.com.mx | 📞 +52 (477) 330 04 37
+        </div>
+        <div class="footer-text">
+          <strong>Dirección de Sucursal:</strong><br />
+          Blvd. Juan Alonso de Torres Pte. No. 1917 Local 1 Colonia Unión
+          Comunitaria de León C.P 37239 Ciudad de León, Guanajuato, México
+        </div>
+        <div class="footer-date"><%= createdAt %></div>
+      </div>
+    </div>
+
+    <script>
+      // Formatear precios como moneda mexicana
+      function formatCurrencyMXN(value) {
+        return new Intl.NumberFormat("es-MX", {
+          style: "currency",
+          currency: "MXN",
+          minimumFractionDigits: 2,
+        }).format(value);
+      }
+
+      // Formatear números con separador de miles
+      function formatNumber(value) {
+        return Number(value).toLocaleString("es-MX");
+      }
+
+      // Formatear todos los productos en la tabla
+      document.addEventListener("DOMContentLoaded", () => {
+        // Cantidad
+        document.querySelectorAll(".product-quantity").forEach((el) => {
+          el.textContent = formatNumber(el.textContent);
+        });
+
+        // Precio unitario
+        document.querySelectorAll(".product-price").forEach((el) => {
+          if (!el.textContent.includes("$")) {
+            const num = parseFloat(el.textContent);
+            if (!isNaN(num)) el.textContent = formatCurrencyMXN(num);
+          }
+        });
+
+        // Total a pagar
+        const totalEl = document.querySelector(
+          ".total-row.final span:last-child"
+        );
+        if (totalEl) {
+          const num = parseFloat(totalEl.textContent);
+          if (!isNaN(num)) totalEl.textContent = formatCurrencyMXN(num);
+        }
+      });
+    </script>
+  </body>
+</html>

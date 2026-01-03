@@ -20,6 +20,7 @@
   "devDependencies": {
     "@types/bwip-js": "^3.2.3",
     "@types/dotenv": "^6.1.1",
+    "@types/ejs": "^3.1.5",
     "@types/luxon": "^3.7.1",
     "@types/mercadopago": "^1.5.11",
     "@types/node": "^24.3.2",
@@ -53,6 +54,7 @@
     "mercadopago": "^2.9.0",
     "mysql2": "^3.14.5",
     "openpay": "^1.0.5",
+    "puppeteer": "^24.34.0",
     "socket.io": "^4.8.1",
     "stripe": "^18.5.0"
   }
