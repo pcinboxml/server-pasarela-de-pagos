@@ -4,4 +4,7 @@ export declare const getDataOrderOpenPay: (req: Request, res: Response) => Promi
 export declare const WebhookOpenPay: (req: Request, res: Response) => Promise<Response<any, Record<string, any>>>;
 export declare const retryPaymentOpenPay: (req: Request, res: Response) => Promise<Response<any, Record<string, any>> | undefined>;
 export declare const cancelledPaymantOpenPay: (req: Request, res: Response) => Promise<Response<any, Record<string, any>> | undefined>;
+export declare const linkPayOnline: (req: Request, res: Response) => Promise<Response<any, Record<string, any>>>;
+export declare const retryLinkPayOnline: (req: Request, res: Response) => Promise<Response<any, Record<string, any>>>;
+export declare const changeStatusShipOrdenInvitado: (req: Request, res: Response) => Promise<Response<any, Record<string, any>> | undefined>;
 //# sourceMappingURL=openpay.controller.d.ts.map

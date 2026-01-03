@@ -2,11 +2,17 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const openpay_controller_1 = require("../controllers/openpay.controller");
+const index_middleware_1 = require("../middleware/index.middleware");
 const router = (0, express_1.Router)();
-router.post("/getDataOrderOpenPay", openpay_controller_1.getDataOrderOpenPay);
-router.post("/generateLinkOpenPay", openpay_controller_1.generateLinkOpenPay);
 router.post("/WebhookOpenPay", openpay_controller_1.WebhookOpenPay);
-router.post("/retryPaymentOpenPay", openpay_controller_1.retryPaymentOpenPay);
-router.post("/cancelledPaymantOpenPay", openpay_controller_1.cancelledPaymantOpenPay);
+//Con Middleware
+router.post("/getDataOrderOpenPay", openpay_controller_1.getDataOrderOpenPay);
+router.post("/generateLinkOpenPay", index_middleware_1.MiddleAuthRoute, openpay_controller_1.generateLinkOpenPay);
+router.post("/retryPaymentOpenPay", index_middleware_1.MiddleAuthRoute, openpay_controller_1.retryPaymentOpenPay);
+router.post("/cancelledPaymantOpenPay", index_middleware_1.MiddleAuthRoute, openpay_controller_1.cancelledPaymantOpenPay);
+router.post("/changeStatusShipOrdenInvitado", index_middleware_1.MiddleAuthRoute, openpay_controller_1.changeStatusShipOrdenInvitado);
+//Sin Middleware
+router.post("/linkPayOnline", openpay_controller_1.linkPayOnline);
+router.post("/retryLinkPayOnline", openpay_controller_1.retryLinkPayOnline);
 exports.default = router;
 //# sourceMappingURL=openpay.route.js.map
