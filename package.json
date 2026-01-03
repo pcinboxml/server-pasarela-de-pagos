@@ -55,6 +55,7 @@
     "mercadopago": "^2.9.0",
     "mysql2": "^3.14.5",
     "openpay": "^1.0.5",
+    "puppeteer": "^24.34.0",
     "puppeteer-core": "^10.4.0",
     "socket.io": "^4.8.1",
     "stripe": "^18.5.0"

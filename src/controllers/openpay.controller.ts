@@ -9,8 +9,7 @@ import path from "path";
 import fs from "fs";
 import ejs from "ejs";
 import { link_pagos_status } from "@prisma/client";
-import puppeteer from "puppeteer-core";
-import chromium from "chrome-aws-lambda";
+import puppeteer from "puppeteer";
 dotenv.config({ path: ".env.prod" });
 
 export const generateLinkOpenPay = async (req: Request, res: Response) => {
@@ -982,15 +981,20 @@ export const linkPayOnline = async (req: Request, res: Response) => {
        4. GENERAR PDF EN MEMORIA
     ============================ */
     const browser = await puppeteer.launch({
-      executablePath: await chromium.executablePath,
       headless: true,
-      args: chromium.args,
-      defaultViewport: chromium.defaultViewport,
+      args: [
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-dev-shm-usage",
+      ],
+      executablePath:
+        process.env.CHROME_BIN || "/app/.apt/usr/bin/google-chrome",
     });
+
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: "networkidle0" });
     const pdfBuffer = await page.pdf({
-      format: "a4",
+      format: "A4",
       printBackground: true,
       preferCSSPageSize: true,
     });
