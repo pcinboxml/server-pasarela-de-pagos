@@ -8,6 +8,7 @@ import {
   linkPayOnline,
   retryLinkPayOnline,
   changeStatusShipOrdenInvitado,
+  linkHtmlOnline,
 } from "../controllers/openpay.controller";
 
 import { MiddleAuthRoute } from "../middleware/index.middleware";
@@ -34,5 +35,6 @@ router.post(
 
 //Sin Middleware
 router.post("/linkPayOnline", linkPayOnline);
+router.get("/linkHtmlOnline", linkHtmlOnline);
 router.post("/retryLinkPayOnline", retryLinkPayOnline);
 export default router;

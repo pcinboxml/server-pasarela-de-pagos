@@ -951,60 +951,34 @@ export const linkPayOnline = async (req: Request, res: Response) => {
     /* ============================
        3. GENERAR HTML
     ============================ */
-    const pathHtml = path.resolve(
-      __dirname,
-      "../../src/views/linkPayOnline.ejs"
-    );
-    if (!fs.existsSync(pathHtml)) {
-      throw new Error(`No se encontró la plantilla en: ${pathHtml}`);
-    }
-
-    const total = Array.isArray(products)
-      ? products.reduce((sum: number, p: any) => sum + p.price * p.quantity, 0)
-      : 0;
-
-    const html = await ejs.renderFile(pathHtml, {
-      expiratedAt: insertRow?.expiredAt!.toLocaleString(),
-      name: `${insertRow.name} ${insertRow.lastname ?? ""}`,
-      email: insertRow.email,
-      phone: insertRow.phone,
-      referencia: insertRow.referencia,
-      products: insertRow.products,
-      total: total.toLocaleString("es-MX", {
-        style: "currency",
-        currency: "MXN",
-      }),
-      link: insertRow?.linkPago,
-      createdAt: insertRow?.createdAt!.toLocaleString(),
-    });
 
     /* ============================
        4. GENERAR PDF EN MEMORIA
     ============================ */
-    const browser = await puppeteer.launch({
-      args: chromium.args,
-      defaultViewport: chromium.defaultViewport,
-      executablePath: await chromium.executablePath,
-      headless: chromium.headless,
-    });
+    // const browser = await puppeteer.launch({
+    //   args: chromium.args,
+    //   defaultViewport: chromium.defaultViewport,
+    //   executablePath: await chromium.executablePath,
+    //   headless: chromium.headless,
+    // });
 
-    const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "networkidle0" });
-    const pdfBuffer = await page.pdf({
-      format: "a4",
-      printBackground: true,
-      preferCSSPageSize: true,
-    });
-    await browser.close();
+    // const page = await browser.newPage();
+    // await page.setContent(html, { waitUntil: "networkidle0" });
+    // const pdfBuffer = await page.pdf({
+    //   format: "a4",
+    //   printBackground: true,
+    //   preferCSSPageSize: true,
+    // });
+    // await browser.close();
 
-    /* ============================
-       5. ENVIAR PDF AL NAVEGADOR
-    ============================ */
-    res.set({
-      "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename=factura-${insertRow.referencia}.pdf`,
-      "Content-Length": pdfBuffer.length,
-    });
+    // /* ============================
+    //    5. ENVIAR PDF AL NAVEGADOR
+    // ============================ */
+    // res.set({
+    //   "Content-Type": "application/pdf",
+    //   "Content-Disposition": `attachment; filename=factura-${insertRow.referencia}.pdf`,
+    //   "Content-Length": pdfBuffer.length,
+    // });
 
     emitEvent("newOrderInvitacion", {
       id: insertRow?.idLinkPago,
@@ -1027,7 +1001,75 @@ export const linkPayOnline = async (req: Request, res: Response) => {
       updatedAt: "",
     });
 
-    return res.send(pdfBuffer);
+    // return res.send(pdfBuffer);
+    return res.status(200).json({
+      ok: true,
+      link: `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/openpay/linkHtmlOnline?idLinkPago=${insertRow?.idLinkPago}&referencia=${referencia}`,
+    });
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
+  }
+};
+
+export const linkHtmlOnline = async (req: Request, res: Response) => {
+  try {
+    const { referencia, idLinkPago } = req.query;
+
+    if (!referencia || !idLinkPago) {
+      return res.status(400).json({
+        ok: false,
+        message: "Faltan parametros por enviar",
+      });
+    }
+
+    const order = await prisma.link_pagos.findFirst({
+      where: {
+        referencia: referencia.toString(),
+        idLinkPago: Number(idLinkPago),
+      },
+    });
+
+    if (!order) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "Orden no encotrada en linkpagos" });
+    }
+
+    const pathHtml = path.resolve(
+      __dirname,
+      "../../src/views/linkPayOnline.ejs"
+    );
+    if (!fs.existsSync(pathHtml)) {
+      throw new Error(`No se encontró la plantilla en: ${pathHtml}`);
+    }
+
+    const total = Array.isArray(order.products)
+      ? order.products.reduce(
+          (sum: number, p: any) => sum + p.price * p.quantity,
+          0
+        )
+      : 0;
+
+    const html = await ejs.renderFile(pathHtml, {
+      expiratedAt: order?.expiredAt!.toLocaleString(),
+      name: `${order.name} ${order.lastname ?? ""}`,
+      email: order.email,
+      phone: order.phone,
+      referencia: order.referencia,
+      products: order.products,
+      total: total.toLocaleString("es-MX", {
+        style: "currency",
+        currency: "MXN",
+      }),
+      link: order?.linkPago,
+      createdAt: order?.createdAt!.toLocaleString(),
+    });
+
+    return res.status(200).send(html);
   } catch (error: any) {
     return res.status(500).json({
       ok: false,
