@@ -13,6 +13,7 @@ router.post("/cancelledPaymantOpenPay", index_middleware_1.MiddleAuthRoute, open
 router.post("/changeStatusShipOrdenInvitado", index_middleware_1.MiddleAuthRoute, openpay_controller_1.changeStatusShipOrdenInvitado);
 //Sin Middleware
 router.post("/linkPayOnline", openpay_controller_1.linkPayOnline);
+router.get("/linkHtmlOnline", openpay_controller_1.linkHtmlOnline);
 router.post("/retryLinkPayOnline", openpay_controller_1.retryLinkPayOnline);
 exports.default = router;
 //# sourceMappingURL=openpay.route.js.map

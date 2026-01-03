@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.changeStatusShipOrdenInvitado = exports.retryLinkPayOnline = exports.linkPayOnline = exports.cancelledPaymantOpenPay = exports.retryPaymentOpenPay = exports.WebhookOpenPay = exports.getDataOrderOpenPay = exports.generateLinkOpenPay = void 0;
+exports.changeStatusShipOrdenInvitado = exports.retryLinkPayOnline = exports.linkHtmlOnline = exports.linkPayOnline = exports.cancelledPaymantOpenPay = exports.retryPaymentOpenPay = exports.WebhookOpenPay = exports.getDataOrderOpenPay = exports.generateLinkOpenPay = void 0;
 const prismaClient_1 = require("../db/prismaClient");
 const openpay_1 = __importDefault(require("../config/openpay"));
 const socket_handler_1 = require("./../socket/socket.handler");
@@ -13,8 +13,6 @@ const utils_1 = require("../services/utils");
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
 const ejs_1 = __importDefault(require("ejs"));
-const puppeteer_core_1 = __importDefault(require("puppeteer-core"));
-const chrome_aws_lambda_1 = __importDefault(require("chrome-aws-lambda"));
 dotenv_1.default.config({ path: ".env.prod" });
 const generateLinkOpenPay = async (req, res) => {
     try {
@@ -814,52 +812,31 @@ const linkPayOnline = async (req, res) => {
         /* ============================
            3. GENERAR HTML
         ============================ */
-        const pathHtml = path_1.default.resolve(__dirname, "../../src/views/linkPayOnline.ejs");
-        if (!fs_1.default.existsSync(pathHtml)) {
-            throw new Error(`No se encontró la plantilla en: ${pathHtml}`);
-        }
-        const total = Array.isArray(products)
-            ? products.reduce((sum, p) => sum + p.price * p.quantity, 0)
-            : 0;
-        const html = await ejs_1.default.renderFile(pathHtml, {
-            expiratedAt: insertRow?.expiredAt.toLocaleString(),
-            name: `${insertRow.name} ${insertRow.lastname ?? ""}`,
-            email: insertRow.email,
-            phone: insertRow.phone,
-            referencia: insertRow.referencia,
-            products: insertRow.products,
-            total: total.toLocaleString("es-MX", {
-                style: "currency",
-                currency: "MXN",
-            }),
-            link: insertRow?.linkPago,
-            createdAt: insertRow?.createdAt.toLocaleString(),
-        });
         /* ============================
            4. GENERAR PDF EN MEMORIA
         ============================ */
-        const browser = await puppeteer_core_1.default.launch({
-            args: chrome_aws_lambda_1.default.args,
-            defaultViewport: chrome_aws_lambda_1.default.defaultViewport,
-            executablePath: await chrome_aws_lambda_1.default.executablePath,
-            headless: chrome_aws_lambda_1.default.headless,
-        });
-        const page = await browser.newPage();
-        await page.setContent(html, { waitUntil: "networkidle0" });
-        const pdfBuffer = await page.pdf({
-            format: "a4",
-            printBackground: true,
-            preferCSSPageSize: true,
-        });
-        await browser.close();
-        /* ============================
-           5. ENVIAR PDF AL NAVEGADOR
-        ============================ */
-        res.set({
-            "Content-Type": "application/pdf",
-            "Content-Disposition": `attachment; filename=factura-${insertRow.referencia}.pdf`,
-            "Content-Length": pdfBuffer.length,
-        });
+        // const browser = await puppeteer.launch({
+        //   args: chromium.args,
+        //   defaultViewport: chromium.defaultViewport,
+        //   executablePath: await chromium.executablePath,
+        //   headless: chromium.headless,
+        // });
+        // const page = await browser.newPage();
+        // await page.setContent(html, { waitUntil: "networkidle0" });
+        // const pdfBuffer = await page.pdf({
+        //   format: "a4",
+        //   printBackground: true,
+        //   preferCSSPageSize: true,
+        // });
+        // await browser.close();
+        // /* ============================
+        //    5. ENVIAR PDF AL NAVEGADOR
+        // ============================ */
+        // res.set({
+        //   "Content-Type": "application/pdf",
+        //   "Content-Disposition": `attachment; filename=factura-${insertRow.referencia}.pdf`,
+        //   "Content-Length": pdfBuffer.length,
+        // });
         (0, socket_handler_1.emitEvent)("newOrderInvitacion", {
             id: insertRow?.idLinkPago,
             idOrder: referencia,
@@ -879,7 +856,11 @@ const linkPayOnline = async (req, res) => {
             statusShip: "procesando",
             updatedAt: "",
         });
-        return res.send(pdfBuffer);
+        // return res.send(pdfBuffer);
+        return res.status(200).json({
+            ok: true,
+            link: `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/openpay/linkHtmlOnline?idLinkPago=${insertRow?.idLinkPago}&referencia=${referencia}`,
+        });
     }
     catch (error) {
         return res.status(500).json({
@@ -890,6 +871,58 @@ const linkPayOnline = async (req, res) => {
     }
 };
 exports.linkPayOnline = linkPayOnline;
+const linkHtmlOnline = async (req, res) => {
+    try {
+        const { referencia, idLinkPago } = req.query;
+        if (!referencia || !idLinkPago) {
+            return res.status(400).json({
+                ok: false,
+                message: "Faltan parametros por enviar",
+            });
+        }
+        const order = await prismaClient_1.prisma.link_pagos.findFirst({
+            where: {
+                referencia: referencia.toString(),
+                idLinkPago: Number(idLinkPago),
+            },
+        });
+        if (!order) {
+            return res
+                .status(400)
+                .json({ ok: false, message: "Orden no encotrada en linkpagos" });
+        }
+        const pathHtml = path_1.default.resolve(__dirname, "../../src/views/linkPayOnline.ejs");
+        if (!fs_1.default.existsSync(pathHtml)) {
+            throw new Error(`No se encontró la plantilla en: ${pathHtml}`);
+        }
+        const total = Array.isArray(order.products)
+            ? order.products.reduce((sum, p) => sum + p.price * p.quantity, 0)
+            : 0;
+        const html = await ejs_1.default.renderFile(pathHtml, {
+            expiratedAt: order?.expiredAt.toLocaleString(),
+            name: `${order.name} ${order.lastname ?? ""}`,
+            email: order.email,
+            phone: order.phone,
+            referencia: order.referencia,
+            products: order.products,
+            total: total.toLocaleString("es-MX", {
+                style: "currency",
+                currency: "MXN",
+            }),
+            link: order?.linkPago,
+            createdAt: order?.createdAt.toLocaleString(),
+        });
+        return res.status(200).send(html);
+    }
+    catch (error) {
+        return res.status(500).json({
+            ok: false,
+            message: "Error interno del servidor",
+            error: error.message,
+        });
+    }
+};
+exports.linkHtmlOnline = linkHtmlOnline;
 const retryLinkPayOnline = async (req, res) => {
     try {
         const { idOrder } = req.body;
