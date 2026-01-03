@@ -5,13 +5,34 @@ import {
   getDataOrderOpenPay,
   retryPaymentOpenPay,
   WebhookOpenPay,
+  linkPayOnline,
+  retryLinkPayOnline,
+  changeStatusShipOrdenInvitado,
 } from "../controllers/openpay.controller";
 
-const router = Router();
-router.post("/getDataOrderOpenPay", getDataOrderOpenPay);
-router.post("/generateLinkOpenPay", generateLinkOpenPay);
-router.post("/WebhookOpenPay", WebhookOpenPay);
-router.post("/retryPaymentOpenPay", retryPaymentOpenPay);
-router.post("/cancelledPaymantOpenPay", cancelledPaymantOpenPay);
+import { MiddleAuthRoute } from "../middleware/index.middleware";
 
+const router = Router();
+
+router.post("/WebhookOpenPay", WebhookOpenPay);
+
+//Con Middleware
+router.post("/getDataOrderOpenPay", getDataOrderOpenPay);
+router.post("/generateLinkOpenPay", MiddleAuthRoute, generateLinkOpenPay);
+router.post("/retryPaymentOpenPay", MiddleAuthRoute, retryPaymentOpenPay);
+router.post(
+  "/cancelledPaymantOpenPay",
+  MiddleAuthRoute,
+  cancelledPaymantOpenPay
+);
+
+router.post(
+  "/changeStatusShipOrdenInvitado",
+  MiddleAuthRoute,
+  changeStatusShipOrdenInvitado
+);
+
+//Sin Middleware
+router.post("/linkPayOnline", linkPayOnline);
+router.post("/retryLinkPayOnline", retryLinkPayOnline);
 export default router;

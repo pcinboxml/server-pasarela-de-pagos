@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Orden de compra</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+
+        overflow-x: hidden;
+      }
+
+      .confetti-container {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+
+      .confetti {
+        position: absolute;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        animation: confetti 3s ease-out forwards;
+      }
+
+      .bg-circle {
+        position: absolute;
+        background: white;
+        opacity: 0.05;
+        border-radius: 50%;
+        filter: blur(60px);
+      }
+
+      .bg-circle-1 {
+        top: 80px;
+        left: 40px;
+        width: 256px;
+        height: 256px;
+      }
+
+      .bg-circle-2 {
+        bottom: 80px;
+        right: 40px;
+        width: 384px;
+        height: 384px;
+      }
+
+      .container {
+        max-width: 512px;
+        width: 100%;
+        position: relative;
+        z-index: 10;
+      }
+
+      .card {
+        background: white;
+        border-radius: 24px;
+        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+        padding: 40px;
+        animation: slideUp 0.5s ease;
+      }
+
+      .icon-container {
+        display: flex;
+        justify-content: center;
+        margin-bottom: 32px;
+      }
+
+      .icon-wrapper {
+        position: relative;
+        width: 112px;
+        height: 112px;
+      }
+
+      .pulse-circle {
+        position: absolute;
+        inset: 0;
+        background: #10b981;
+        border-radius: 50%;
+        opacity: 0.2;
+        animation: pulse 2s ease infinite;
+      }
+
+      .main-circle {
+        position: absolute;
+        inset: 0;
+        background: #10b981;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .checkmark {
+        width: 56px;
+        height: 56px;
+      }
+
+      .checkmark circle {
+        stroke: white;
+        fill: none;
+        stroke-width: 4;
+      }
+
+      .checkmark path {
+        fill: none;
+        stroke: white;
+        stroke-width: 4;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-dasharray: 48;
+        stroke-dashoffset: 48;
+        animation: drawCheck 0.5s ease forwards 0.3s;
+      }
+
+      .title {
+        text-align: center;
+        margin-bottom: 32px;
+      }
+
+      .title h1 {
+        font-size: 30px;
+        font-weight: bold;
+        color: #059669;
+        margin-bottom: 12px;
+      }
+
+      .amount-box {
+        background: linear-gradient(to bottom right, #ecfdf5, #d1fae5);
+        border-radius: 16px;
+        padding: 24px;
+        margin-bottom: 24px;
+        text-align: center;
+        border: 2px solid #a7f3d0;
+      }
+
+      .amount-label {
+        font-size: 14px;
+        color: #4b5563;
+        font-weight: 500;
+        margin-bottom: 8px;
+      }
+
+      .amount-value {
+        font-size: 36px;
+        font-weight: bold;
+        color: #059669;
+      }
+
+      .details-box {
+        background: #f9fafb;
+        border-radius: 16px;
+        padding: 20px;
+        margin-bottom: 24px;
+      }
+
+      .detail-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 0;
+        border-bottom: 1px solid #e5e7eb;
+      }
+
+      .detail-row:last-child {
+        border-bottom: none;
+      }
+
+      .detail-label {
+        font-size: 14px;
+        color: #4b5563;
+      }
+
+      .detail-value {
+        font-size: 14px;
+        font-weight: 600;
+        color: #111827;
+      }
+
+      .detail-value.mono {
+        font-family: "Courier New", monospace;
+      }
+
+      .security-badge {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        margin-bottom: 24px;
+        padding: 12px;
+        background: #ecfdf5;
+        border-radius: 12px;
+        border: 1px solid #a7f3d0;
+      }
+
+      .security-icon {
+        width: 20px;
+        height: 20px;
+        color: #059669;
+      }
+
+      .security-text {
+        font-size: 14px;
+        font-weight: 600;
+        color: #047857;
+      }
+
+      .button-container {
+        margin: 8px 0;
+      }
+
+      .btn-continue {
+        width: 100%;
+        padding: 12px 16px;
+        background: #10b981;
+        color: white;
+        font-weight: 600;
+        border-radius: 8px;
+        border: none;
+        cursor: pointer;
+        font-size: 14px;
+        transition: all 0.3s ease;
+      }
+
+      .btn-continue:hover:not(:disabled) {
+        background: #059669;
+      }
+
+      .btn-continue:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .loader {
+        border: 2px solid #f3f3f3; /* gris claro */
+        border-top: 2px solid #ffffff; /* color del spinner */
+        border-radius: 50%;
+        width: 16px;
+        height: 16px;
+        animation: spin 1s linear infinite;
+        display: inline-block;
+        vertical-align: middle;
+        margin-left: 8px;
+      }
+
+      @keyframes spin {
+        0% {
+          transform: rotate(0deg);
+        }
+        100% {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* Botón deshabilitado */
+      button.loading {
+        opacity: 0.7;
+        cursor: not-allowed;
+      }
+
+      @keyframes slideUp {
+        from {
+          opacity: 0;
+          transform: translateY(30px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          transform: scale(1);
+          opacity: 0.2;
+        }
+        50% {
+          transform: scale(1.1);
+          opacity: 0.1;
+        }
+      }
+
+      @keyframes confetti {
+        0% {
+          transform: translateY(0) rotate(0deg);
+          opacity: 1;
+        }
+        100% {
+          transform: translateY(100vh) rotate(720deg);
+          opacity: 0;
+        }
+      }
+
+      @keyframes drawCheck {
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .card {
+          padding: 24px;
+        }
+
+        .title h1 {
+          font-size: 24px;
+        }
+
+        .amount-value {
+          font-size: 28px;
+        }
+      }
+
+      @keyframes slideUp {
+        from {
+          opacity: 0;
+          transform: translateY(30px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          transform: scale(1);
+          opacity: 0.2;
+        }
+        50% {
+          transform: scale(1.1);
+          opacity: 0.1;
+        }
+      }
+
+      @keyframes float {
+        0%,
+        100% {
+          transform: translateY(0) rotate(0deg);
+        }
+        50% {
+          transform: translateY(-20px) rotate(180deg);
+        }
+      }
+
+      @keyframes spin {
+        from {
+          transform: translateX(-50%) translateY(-100%) rotate(0deg);
+        }
+        to {
+          transform: translateX(-50%) translateY(-100%) rotate(360deg);
+        }
+      }
+
+      button:hover {
+        opacity: 0.9;
+      }
+    </style>
+  </head>
+  <body id="body">
+    <!-- Confetti -->
+    <div id="typeCardSuccess" style="width: 100%; display: none;">
+      <div style="width: 100%; display: flex; justify-content: center">
+        <div class="confetti-container" id="confettiContainer"></div>
+
+        <!-- Círculos de fondo -->
+        <div class="bg-circle bg-circle-1"></div>
+        <div class="bg-circle bg-circle-2"></div>
+
+        <div class="container">
+          <div class="card">
+            <!-- Icono de éxito -->
+            <div class="icon-container">
+              <div class="icon-wrapper">
+                <div class="pulse-circle"></div>
+                <div class="main-circle">
+                  <svg class="checkmark" viewBox="0 0 52 52">
+                    <circle cx="26" cy="26" r="22" />
+                    <path d="M14 27l8 8 16-16" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            <!-- Título -->
+            <div class="title">
+              <h1>¡Pago Exitoso!</h1>
+            </div>
+
+            <!-- Monto -->
+            <div class="amount-box">
+              <p class="amount-label">Monto pagado</p>
+              <p class="amount-value" id="amount"></p>
+            </div>
+
+            <!-- Detalles -->
+            <div class="details-box">
+              <div class="detail-row">
+                <span class="detail-label">Número de orden</span>
+
+                <span id="orderId" class="detail-value"></span>
+              </div>
+
+              <div class="detail-row">
+                <span class="detail-label">ID de transacción</span>
+                <span id="transactionId" class="detail-value mono"></span>
+              </div>
+
+              <div class="detail-row">
+                <span class="detail-label">Fecha y hora</span>
+                <span id="creationDate" class="detail-value"></span>
+              </div>
+
+              <div class="detail-row">
+                <span class="detail-label">Método de pago</span>
+                <span id="paymentMethod"></span>
+              </div>
+
+              <div class="detail-row" id="divNoTarjeta">
+                <span class="detail-label">No. de tarjeta</span>
+                <span id="noTarjeta"></span>
+              </div>
+            </div>
+
+            <!-- Badge de seguridad -->
+            <div class="security-badge">
+              <svg
+                class="security-icon"
+                fill="currentColor"
+                viewBox="0 0 20 20"
+              >
+                <path
+                  fill-rule="evenodd"
+                  d="M2.166 4.999A11.954 11.954 0 0010 1.944 11.954 11.954 0 0017.834 5c.11.65.166 1.32.166 2.001 0 5.225-3.34 9.67-8 11.317C5.34 16.67 2 12.225 2 7c0-.682.057-1.35.166-2.001zm11.541 3.708a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
+                  clip-rule="evenodd"
+                />
+              </svg>
+              <span class="security-text">Transacción segura y verificada</span>
+            </div>
+
+            <!-- Botón -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="typeCardFailed" style="width: 100%; display: none;">
+      <div
+        style="
+          position: fixed;
+          top: 0;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 16px;
+        "
+      >
+        <div style="max-width: 520px; width: 100%">
+          <div
+            style="
+              background: #ffffff;
+              border-radius: 12px;
+              box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
+              overflow: hidden;
+            "
+          >
+            <!-- HEADER -->
+            <div
+              style="
+                background-color: #ef4444;
+                text-align: center;
+                padding: 16px;
+                margin-bottom: 10px;
+              "
+            >
+              <div
+                style="
+                  background: #ffffff;
+                  width: 56px;
+                  height: 56px;
+                  border-radius: 50%;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  margin: 0 auto 12px;
+                "
+              >
+                <!-- X icon -->
+                <svg
+                  viewBox="0 0 24 24"
+                  width="32"
+                  height="32"
+                  fill="none"
+                  stroke="#ef4444"
+                  stroke-width="2"
+                >
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="15" y1="9" x2="9" y2="15"></line>
+                  <line x1="9" y1="9" x2="15" y2="15"></line>
+                </svg>
+              </div>
+
+              <h1
+                style="
+                  margin: 0;
+                  color: #ffffff;
+                  font-size: 24px;
+                  font-weight: 700;
+                "
+              >
+                Pago Rechazado
+              </h1>
+              <p style="margin-top: 4px; color: #fee2e2; font-size: 14px">
+                La transacción no se completó
+              </p>
+            </div>
+
+            <!-- CONTENT -->
+            <div style="padding: 24px">
+              <div
+                style="
+                  display: grid;
+                  grid-template-columns: 1fr 1fr;
+                  gap: 16px;
+                  margin-bottom: 24px;
+                "
+              >
+                <!-- ID -->
+                <div
+                  style="
+                    display: flex;
+                    gap: 12px;
+                    padding: 12px 0;
+                    border-bottom: 1px solid #e5e7eb;
+                  "
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="20"
+                    height="20"
+                    fill="none"
+                    stroke="#9ca3af"
+                    stroke-width="2"
+                  >
+                    <rect x="4" y="4" width="16" height="16"></rect>
+                  </svg>
+                  <div>
+                    <div
+                      style="
+                        font-size: 13px;
+                        color: #6b7280;
+                        margin-bottom: 4px;
+                      "
+                    >
+                      ID de Transacción
+                    </div>
+                    <div
+                      id="transactionIdFailed"
+                      style="
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: #111827;
+                        word-break: break-all;
+                      "
+                    ></div>
+                  </div>
+                </div>
+
+                <!-- DATE -->
+                <div
+                  style="
+                    display: flex;
+                    gap: 12px;
+                    padding: 12px 0;
+                    border-bottom: 1px solid #e5e7eb;
+                  "
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="20"
+                    height="20"
+                    fill="none"
+                    stroke="#9ca3af"
+                    stroke-width="2"
+                  >
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="12" y1="6" x2="12" y2="12"></line>
+                    <line x1="12" y1="12" x2="16" y2="14"></line>
+                  </svg>
+                  <div>
+                    <div
+                      style="
+                        font-size: 13px;
+                        color: #6b7280;
+                        margin-bottom: 4px;
+                      "
+                    >
+                      Fecha y Hora
+                    </div>
+                    <div
+                      id="createdAtFailed"
+                      style="font-size: 14px; font-weight: 600; color: #111827"
+                    ></div>
+                  </div>
+                </div>
+
+                <!-- DESCRIPTION -->
+                <div
+                  style="
+                    display: flex;
+                    gap: 12px;
+                    padding: 12px 0;
+                    border-bottom: 1px solid #e5e7eb;
+                  "
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="20"
+                    height="20"
+                    fill="none"
+                    stroke="#9ca3af"
+                    stroke-width="2"
+                  >
+                    <rect x="4" y="4" width="16" height="16"></rect>
+                    <line x1="8" y1="8" x2="16" y2="8"></line>
+                    <line x1="8" y1="12" x2="16" y2="12"></line>
+                  </svg>
+                  <div>
+                    <div
+                      style="
+                        font-size: 13px;
+                        color: #6b7280;
+                        margin-bottom: 4px;
+                      "
+                    >
+                      Descripción
+                    </div>
+                    <div
+                      id="descriptionFailed"
+                      style="font-size: 14px; font-weight: 600; color: #111827"
+                    ></div>
+                  </div>
+                </div>
+
+                <!-- AMOUNT -->
+                <div style="display: flex; gap: 12px; padding: 12px 0">
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="20"
+                    height="20"
+                    fill="none"
+                    stroke="#9ca3af"
+                    stroke-width="2"
+                  >
+                    <line x1="12" y1="1" x2="12" y2="23"></line>
+                    <path d="M17 5H9a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H6"></path>
+                  </svg>
+                  <div>
+                    <div
+                      style="
+                        font-size: 13px;
+                        color: #6b7280;
+                        margin-bottom: 4px;
+                      "
+                    >
+                      Monto
+                    </div>
+                    <div
+                      id="montoFailed"
+                      style="font-size: 28px; font-weight: 700; color: #111827"
+                    >
+                      <span style="font-size: 16px; color: #6b7280">MXN</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- STATUS -->
+              <div
+                style="
+                  background: #f9fafb;
+                  border-radius: 10px;
+                  padding: 16px;
+                  display: flex;
+                  justify-content: space-between;
+                  align-items: center;
+                  margin-bottom: 20px;
+                "
+              >
+                <span style="color: #4b5563; font-weight: 500">Estado</span>
+                <span
+                  style="
+                    background: #fee2e2;
+                    color: #991b1b;
+                    padding: 6px 14px;
+                    border-radius: 999px;
+                    font-size: 13px;
+                    font-weight: 700;
+                  "
+                >
+                  RECHAZADO
+                </span>
+              </div>
+
+              <!-- BUTTONS -->
+              <div style="display: flex; flex-direction: column; gap: 12px">
+                <button
+                  id="retryBtn"
+                  style="
+                    background: #ef4444;
+                    color: #ffffff;
+                    font-size: 16px;
+                    font-weight: 600;
+                    padding: 14px;
+                    border: none;
+                    border-radius: 10px;
+                    cursor: pointer;
+                  "
+                  onclick="javascript: {
+                    let valueOrder = document.getElementById('valueOrder');
+                     if (valueOrder.value) {
+                       retryPay(valueOrder.value);
+                     }
+
+                  }"
+                >
+                  Intentar de nuevo
+                </button>
+
+                <input type="text" id="valueOrder" style="display: none" />
+
+                <button
+                  style="
+                    background: #f3f4f6;
+                    color: #374151;
+                    font-size: 16px;
+                    font-weight: 600;
+                    padding: 14px;
+                    border: none;
+                    border-radius: 10px;
+                    cursor: pointer;
+                  "
+                  onclick="window.location.href='https://wa.me/message/W345O6QEZDJEP1?src=qr'"
+                >
+                  Contactar Soporte
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="typeCardPending" style="width: 100%; display: none;">
+      <div style="width: 100%; display: flex; justify-content: center">
+        <div
+          style="
+            position: absolute;
+            inset: 0;
+            overflow: hidden;
+            pointer-events: none;
+          "
+        >
+          <div
+            style="
+              position: absolute;
+              top: 80px;
+              left: 40px;
+              width: 256px;
+              height: 256px;
+              background: white;
+              opacity: 0.05;
+              border-radius: 50%;
+              filter: blur(60px);
+              animation: float 20s ease infinite;
+            "
+          ></div>
+          <div
+            style="
+              position: absolute;
+              bottom: 80px;
+              right: 40px;
+              width: 384px;
+              height: 384px;
+              background: white;
+              opacity: 0.05;
+              border-radius: 50%;
+              filter: blur(60px);
+              animation: float 20s ease infinite 10s;
+            "
+          ></div>
+        </div>
+
+        <div
+          style="max-width: 672px; width: 100%; position: relative; z-index: 10"
+        >
+          <div
+            style="
+              background: white;
+              border-radius: 24px;
+              box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+              padding: 40px;
+              animation: slideUp 0.5s ease;
+            "
+          >
+            <!-- Icono de reloj animado -->
+            <div
+              style="
+                display: flex;
+                justify-content: center;
+                margin-bottom: 32px;
+              "
+            >
+              <div style="position: relative; width: 112px; height: 112px">
+                <div
+                  style="
+                    position: absolute;
+                    inset: 0;
+                    background: #f59e0b;
+                    border-radius: 50%;
+                    opacity: 0.2;
+                    animation: pulse 2s ease infinite;
+                  "
+                ></div>
+                <div
+                  style="
+                    position: absolute;
+                    inset: 0;
+                    background: #f59e0b;
+                    border-radius: 50%;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                  "
+                >
+                  <div
+                    style="
+                      width: 64px;
+                      height: 64px;
+                      border: 4px solid white;
+                      border-radius: 50%;
+                      position: relative;
+                    "
+                  >
+                    <!-- Manecilla de hora -->
+                    <div
+                      style="
+                        position: absolute;
+                        width: 4px;
+                        height: 24px;
+                        background: white;
+                        left: 50%;
+                        top: 50%;
+                        transform-origin: bottom;
+                        transform: translateX(-50%) translateY(-100%);
+                        animation: spin 4s linear infinite;
+                      "
+                    ></div>
+                    <!-- Manecilla de minuto -->
+                    <div
+                      style="
+                        position: absolute;
+                        width: 2px;
+                        height: 28px;
+                        background: white;
+                        left: 50%;
+                        top: 50%;
+                        transform-origin: bottom;
+                        transform: translateX(-50%) translateY(-100%);
+                        animation: spin 60s linear infinite;
+                      "
+                    ></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Título -->
+            <div style="text-align: center; margin-bottom: 32px">
+              <h1
+                style="
+                  font-size: 28px;
+                  font-weight: bold;
+                  color: #d97706;
+                  margin-bottom: 12px;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  gap: 8px;
+                "
+              >
+                <span>⏰</span>
+                Pago Pendiente
+              </h1>
+            </div>
+
+            <!-- Referencia y código de barras -->
+
+            <!-- Datos Bancarios -->
+            <div
+              style="
+                background: #f9fafb;
+                border-radius: 16px;
+                margin-top: 12px;
+                padding: 20px;
+              "
+            >
+              <h3
+                style="
+                  font-weight: bold;
+                  color: #111827;
+                  margin-bottom: 12px;
+                  display: flex;
+                  align-items: center;
+                  gap: 8px;
+                  margin-top: 0;
+                "
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  fill="currentColor"
+                  viewBox="0 0 20 20"
+                >
+                  <path d="M4 4a2 2 0 00-2 2v1h16V6a2 2 0 00-2-2H4z" />
+                  <path
+                    fill-rule="evenodd"
+                    d="M18 9H2v5a2 2 0 002 2h12a2 2 0 002-2V9zM4 13a1 1 0 011-1h1a1 1 0 110 2H5a1 1 0 01-1-1zm5-1a1 1 0 100 2h1a1 1 0 100-2H9z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+                Datos Bancarios
+              </h3>
+              <div>
+                <div
+                  style="
+                    display: flex;
+                    justify-content: space-between;
+                    padding: 12px 0;
+                    border-bottom: 1px solid #e5e7eb;
+                  "
+                >
+                  <span style="font-size: 14px; color: #6b7280">Banco</span>
+                  <span
+                    style="
+                      font-size: 14px;
+                      color: #111827;
+                      font-weight: 500;
+                      text-align: right;
+                    "
+                    >BBVA</span
+                  >
+                </div>
+                <div
+                  style="
+                    display: flex;
+                    justify-content: space-between;
+                    padding: 12px 0;
+                    border-bottom: 1px solid #e5e7eb;
+                  "
+                >
+                  <span style="font-size: 14px; color: #6b7280">No.Orden</span>
+                  <span
+                    id="orderPending"
+                    style="
+                      font-size: 14px;
+                      color: #111827;
+                      font-weight: bold;
+                      text-align: right;
+                      font-family: 'Courier New', monospace;
+                    "
+                  ></span>
+                </div>
+                <div
+                  style="
+                    display: flex;
+                    justify-content: space-between;
+                    padding: 12px 0;
+                    border-bottom: 1px solid #e5e7eb;
+                  "
+                >
+                  <span style="font-size: 14px; color: #6b7280">CLABE</span>
+                  <span
+                    id="clabePending"
+                    style="
+                      font-size: 14px;
+                      color: #111827;
+                      font-weight: 500;
+                      text-align: right;
+                      font-family: 'Courier New', monospace;
+                    "
+                  ></span>
+                </div>
+                <div
+                  style="
+                    display: flex;
+                    justify-content: space-between;
+                    padding: 12px 0;
+                    border-bottom: 1px solid #e5e7eb;
+                  "
+                >
+                  <span style="font-size: 14px; color: #6b7280"
+                    >Beneficiario</span
+                  >
+                  <span
+                    style="
+                      font-size: 14px;
+                      color: #111827;
+                      font-weight: 500;
+                      text-align: right;
+                      font-family: 'Courier New', monospace;
+                    "
+                    >LIZBETH ORDAZ CAMACHO</span
+                  >
+                </div>
+                <div
+                  style="
+                    display: flex;
+                    justify-content: space-between;
+                    padding: 12px 0;
+                  "
+                >
+                  <span style="font-size: 14px; color: #6b7280"
+                    >Referencia</span
+                  >
+                  <span
+                    id="referenciaPending"
+                    style="
+                      font-size: 14px;
+                      color: #111827;
+                      font-weight: 500;
+                      text-align: right;
+                      font-family: 'Courier New', monospace;
+                    "
+                  ></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Detalles del pago -->
+            <div
+              style="
+                background: #f9fafb;
+                border-radius: 16px;
+                margin-top: 12px;
+                padding: 20px;
+              "
+            >
+              <div
+                style="
+                  display: flex;
+                  justify-content: space-between;
+                  padding: 12px 0;
+                  border-bottom: 1px solid #e5e7eb;
+                "
+              >
+                <span style="font-size: 14px; color: #6b7280"
+                  >Monto a pagar</span
+                >
+                <span
+                  id="montoPending"
+                  style="
+                    font-size: 14px;
+                    color: #f59e0b;
+                    font-weight: bold;
+                    text-align: right;
+                  "
+                ></span>
+              </div>
+              <div
+                style="
+                  display: flex;
+                  justify-content: space-between;
+                  padding: 12px 0;
+                  border-bottom: 1px solid #e5e7eb;
+                "
+              >
+                <span style="font-size: 14px; color: #6b7280"
+                  >Método seleccionado</span
+                >
+                <span
+                  style="
+                    font-size: 14px;
+                    color: #111827;
+                    font-weight: 500;
+                    text-align: right;
+                  "
+                  >Transferencia SPEI</span
+                >
+              </div>
+              <div
+                style="
+                  display: flex;
+                  justify-content: space-between;
+                  padding: 12px 0;
+                "
+              >
+                <span style="font-size: 14px; color: #6b7280"
+                  >ID de transacción</span
+                >
+                <span
+                  id="transactionPending"
+                  style="
+                    font-size: 14px;
+                    color: #111827;
+                    font-weight: 500;
+                    text-align: right;
+                    font-family: 'Courier New', monospace;
+                  "
+                ></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="typeCardPendingEfectivo" style="width: 100%; display: none;">
+
+
+  <div style="max-width: 672px; margin: 0 auto; position: relative; z-index: 10;">
+    <div style="background: white; border-radius: 24px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25); padding: 40px; animation: slideUp 0.5s ease;">
+      
+   
+
+      <!-- Título -->
+      <div style="text-align: center; margin-bottom: 32px;">
+        <h1 style="font-size: 28px; font-weight: bold; color: #d97706; margin-bottom: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0;">
+          <span>💵</span>
+          Pago en Efectivo
+        </h1>
+      </div>
+
+      <!-- Código de Barras -->
+      <div style="background: #f9fafb; border-radius: 16px; padding: 24px; margin-bottom: 20px; text-align: center;">
+        <h3 style="margin: 0 0 16px 0; color: #111827; font-weight: bold;">Presenta este código en el establecimiento</h3>
+        <div style="background: white; padding: 20px; border-radius: 12px; margin: 16px 0; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);">
+          <canvas id="barcode"></canvas>
+          <div id="barcodeNumber" 
+          style="font-family: 'Courier New', monospace; font-size: 18px; font-weight: bold; color: #111827; margin-top: 12px; letter-spacing: 2px;"></div>
+        </div>
+      </div>
+
+      <!-- Detalles del pago -->
+      <div style="background: #f9fafb; border-radius: 16px; padding: 20px; margin-bottom: 20px;">
+        <div style="display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #e5e7eb;">
+          <span style="font-size: 14px; color: #6b7280;">Monto a pagar</span>
+          <span id="montoEfectivoPending" style="font-size: 14px; color: #f59e0b; font-weight: bold; text-align: right;"></span>
+        </div>
+         <div style="display: flex; justify-content: space-between; padding: 12px 0;">
+          <span style="font-size: 14px; color: black;">No.Orden</span>
+          <span id="ordenEfectivoPending" style="font-size: 14px; color: black; font-weight: bold; text-align: right; font-family: 'Courier New', monospace;"></span>
+        </div>
+        <div style="display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #e5e7eb;">
+          <span style="font-size: 14px; color: #6b7280;">Método seleccionado</span>
+          <span style="font-size: 14px; color: #111827; font-weight: 500; text-align: right;">Pago en Efectivo</span>
+        </div>
+        <div style="display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #e5e7eb;">
+          <span style="font-size: 14px; color: #6b7280;">ID de transacción</span>
+          <span id="transactionEfectivoPending" style="font-size: 14px; color: #111827; font-weight: 500; text-align: right; font-family: 'Courier New', monospace;"></span>
+        </div>
+        <div style="display: flex; justify-content: space-between; padding: 12px 0;">
+          <span style="font-size: 14px; color: #6b7280;">Referencia</span>
+          <span id="referenciaEfectivoPending" style="font-size: 14px; color: #111827; font-weight: 500; text-align: right; font-family: 'Courier New', monospace;"></span>
+        </div>
+      </div>
+
+      <!-- Botón de descarga -->
+      <button onclick="downloadBarcode()" style="width: 100%; background: #f59e0b; color: white; border: none; border-radius: 12px; padding: 16px; font-size: 16px; font-weight: bold; cursor: pointer; transition: all 0.3s ease; display: flex; align-items: center; justify-content: center; gap: 8px;" onmouseover="this.style.background='#d97706'; this.style.transform='translateY(-2px)'; this.style.boxShadow='0 4px 12px rgba(245, 158, 11, 0.4)';" onmouseout="this.style.background='#f59e0b'; this.style.transform='translateY(0)'; this.style.boxShadow='none';" onmousedown="this.style.transform='translateY(0)';">
+        <svg width="20" height="20" fill="currentColor" viewBox="0 0 20 20">
+          <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd"/>
+        </svg>
+        Descargar Código de Barras
+      </button>
+
+    
+     
+    </div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+
+    <script>
+      //Body
+      let body = document.getElementById("body");
+
+      //Divs Estatus
+      const typeCardFailed = document.getElementById("typeCardFailed");
+      typeCardFailed.style.display = "none";
+
+      const typeCardSuccess = document.getElementById("typeCardSuccess");
+      typeCardSuccess.style.display = "none";
+
+      const typeCardPending = document.getElementById("typeCardPending");
+      typeCardPending.style.display = "none";
+
+      const typeCardPendingEfectivo = document.getElementById("typeCardPendingEfectivo");
+      typeCardPendingEfectivo.style.display = "none";
+
+      //Data
+      const orderId = document.getElementById("orderId");
+      const transactionHTML = document.getElementById("transactionId");
+      const creationDate = document.getElementById("creationDate");
+      const paymentMethod = document.getElementById("paymentMethod");
+      const noTarjeta = document.getElementById("noTarjeta");
+      const amount = document.getElementById("amount");
+      const divNoTarjeta = document.getElementById("divNoTarjeta")
+
+      //Data Status Failed
+      const transactionIdFailed = document.getElementById(
+        "transactionIdFailed"
+      );
+      const createdAtFailed = document.getElementById("createdAtFailed");
+      const descriptionFailed = document.getElementById("descriptionFailed");
+      const montoFailed = document.getElementById("montoFailed");
+      const valueOrder = document.getElementById("valueOrder");
+
+      //Data Status Pending (Transferencia);
+      const clabePending = document.getElementById("clabePending");
+      const referenciaPending = document.getElementById("referenciaPending");
+      const montoPending = document.getElementById("montoPending");
+      const transactionPending = document.getElementById("transactionPending");
+      const orderPending = document.getElementById("orderPending");
+
+      //Data Status Pending (Efectivo)
+      const montoEfectivoPending  = document.getElementById("montoEfectivoPending");
+      const transactionEfectivoPending = document.getElementById("transactionEfectivoPending"); 
+      const referenciaEfectivoPending = document.getElementById("referenciaEfectivoPending"); 
+      const ordenEfectivoPending = document.getElementById("ordenEfectivoPending");
+      const barcodeNumber = document.getElementById('barcodeNumber')
+      const barcode = document.getElementById("barcode");
+
+      // Generar confetti
+      function generateConfetti() {
+        const container = document.getElementById("confettiContainer");
+        const colors = ["#10b981", "#f59e0b", "#3b82f6", "#ec4899", "#8b5cf6"];
+
+        for (let i = 0; i < 50; i++) {
+          const confetti = document.createElement("div");
+          confetti.className = "confetti";
+          confetti.style.left = Math.random() * 100 + "%";
+          confetti.style.top = "-10px";
+          confetti.style.backgroundColor =
+            colors[Math.floor(Math.random() * colors.length)];
+          confetti.style.animationDelay = Math.random() * 0.5 + "s";
+          confetti.style.transform = `rotate(${Math.random() * 360}deg)`;
+          container.appendChild(confetti);
+        }
+
+        // Limpiar confetti después de la animación
+        setTimeout(() => {
+          container.innerHTML = "";
+        }, 3500);
+      }
+
+      const formatCurrency = (value) => {
+        return new Intl.NumberFormat("es-MX", {
+          style: "currency",
+          currency: "MXN",
+          minimumFractionDigits: 2,
+        }).format(value);
+      };
+
+      async function retryPay(idOrder) {
+        const btn = document.getElementById("retryBtn");
+        const valueOrder = document.getElementById("valueOrder");
+
+        if (!valueOrder.value) return;
+
+        // 1️⃣ Activar loader
+        btn.disabled = true;
+        btn.classList.add("loading");
+        const originalText = btn.innerText;
+        btn.innerText = "Procesando...";
+
+        const loader = document.createElement("span");
+        loader.className = "loader";
+        btn.appendChild(loader);
+
+        try {
+          const response = await fetch(
+            `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/openpay/retryLinkPayOnline`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                idOrder: idOrder,
+              }),
+              headers: {
+                "Content-Type": "application/json",
+              },
+            }
+          );
+
+          if (response.status == 200) {
+            const data = await response.json();
+
+            window.location.href = data.payment_url;
+          } else {
+            alert("Ocurrio un error inesperado");
+          }
+        } catch (err) {
+          btn.disabled = false;
+          btn.classList.remove("loading");
+          btn.innerText = originalText;
+          alert("Ocurrio un error inesperado");
+        } finally {
+          // 3️⃣ Quitar loader y restaurar botón
+          btn.disabled = false;
+          btn.classList.remove("loading");
+          btn.innerText = originalText;
+        }
+      }
+    
+      function downloadBarcode () {
+        if (referenciaEfectivoPending) {
+             if (referenciaEfectivoPending.innerText) {
+                const link = document.createElement("a");
+                link.href = barcode.toDataURL("image/png");
+                link.download = `barcode-${referenciaEfectivoPending.innerText}.png`;
+                link.click();
+             }
+        }
+       
+      }
+      // Generar confetti al cargar
+      window.addEventListener("load", generateConfetti);
+
+      document.addEventListener("DOMContentLoaded", async () => {
+        const params = new URLSearchParams(window.location.search);
+        const transactionId = params.get("id");
+
+        if (!transactionId) {
+          alert("IdTransaction no encontrado");
+          return;
+        }
+
+        try {
+          const response = await fetch(
+            `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/openpay/getDataOrderOpenPay`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                idTransaction: transactionId,
+              }),
+              headers: {
+                "Content-Type": "application/json",
+              },
+            }
+          );
+          const data = await response.json();
+
+          if (response.status == 200) {
+          
+            if (data?.data?.data) {
+              //Success
+              if (data.data.data.status == "completed") {
+                body.style.background =
+                  "linear-gradient(to bottom right, #10b981, #22c55e, #14b8a6)";
+                typeCardSuccess.style.display = "block";
+                amount.innerText = formatCurrency(data.data.data.amount);
+                orderId.innerText = data.data.data.order_id;
+                transactionHTML.innerText = data.data.data.id;
+                creationDate.innerText = new Date(
+                  data.data.data.creation_date
+                ).toLocaleString();
+                paymentMethod.innerText =
+                  data.data.data.card && data.data.data.card.type == "credit"
+                    ? "Tarjeta de crédito"
+                    : data.data.data.card && data.data.data.card.type == "debit" ? "Tarjeta de débito" : 
+                     (data.data.data.method == "bank_account" || data.data.data.method == "bank_transfer") ? "Transferencia bancaria" : "Efectivo"
+                    
+                   if (data.data.data.card) {
+                  //   noTarjeta.style.visibility = "visible";
+                 
+                  divNoTarjeta.style.visibility = "visible";
+                      noTarjeta.innerText = data.data.data.card
+                  ? data.data.data.card.card_number
+                  : "";
+                   } else {
+                      divNoTarjeta.style.visibility = "hidden";
+
+                   // noTarjeta.style.visibility = "hidden";
+                   }
+              } else if (data.data.data.status == "failed") {
+                typeCardFailed.style.display = "block";
+                body.style.background = "#F74A25";
+                transactionIdFailed.innerText = data.data.data.id;
+
+                createdAtFailed.innerText = new Date(
+                  data.data.data.creation_date
+                ).toLocaleString();
+
+                descriptionFailed.innerText = `Pago de la orden ${data.data.data.order_id}`;
+                montoFailed.innerText = formatCurrency(data.data.data.amount);
+                valueOrder.value = data.data.data.order_id;
+              } else if (
+                (data.data.data.status == "payment_pending" ||
+                  data.data.data.status == "in_progress" ||
+                  data.data.data.status == "charge_pending") &&
+                (data.data.data.method == "bank_account" ||
+                  data.data.data.method == "bank_transfer")
+              ) {
+                typeCardPending.style.display = "block";
+                body.style.background = "#f59e0b";
+
+                clabePending.innerText = data.data.data.payment_method.clabe;
+                referenciaPending.innerText =
+                  data.data.data.payment_method.name;
+                montoPending.innerText = formatCurrency(data.data.data.amount);
+                transactionPending.innerText = data.data.data.id;
+                orderPending.innerText = data.data.data.order_id;
+              } else if (
+                (data.data.data.status == "payment_pending" ||
+                  data.data.data.status == "in_progress" ||
+                  data.data.data.status == "charge_pending") &&
+                data.data.data.method == "store"
+              ) {
+                  typeCardPendingEfectivo.style.display = "block";
+                body.style.background = "#f59e0b";
+                montoEfectivoPending.innerText = formatCurrency(data.data.data.amount);
+                transactionEfectivoPending.innerText = data.data.data.id;
+                referenciaEfectivoPending.innerText = data.data.data.payment_method.reference;
+                ordenEfectivoPending.innerText = data.data.data.order_id;
+                barcodeNumber.innerText = data.data.data.payment_method.reference;
+
+                JsBarcode(barcode, data.data.data.payment_method.reference, {
+                  format: "CODE128",
+                  lineColor: "#000",
+                  width: 2,
+                  height: 100,
+                  displayValue: true
+                });
+    
+
+
+              }
+            }
+          }
+        } catch (error) {
+          console.log(error);
+          alert("Ocurrio un errror inesperado");
+        }
+      });
+    </script>
+  </body>
+</html>

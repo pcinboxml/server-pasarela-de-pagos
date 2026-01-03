@@ -5,6 +5,11 @@ import { emitEvent } from "./../socket/socket.handler";
 import dotenv from "dotenv";
 import { querySalesWithStatus } from "../query/sales.query";
 import { parseBigInts } from "../services/utils";
+import path from "path";
+import fs from "fs";
+import ejs from "ejs";
+import { link_pagos_status } from "@prisma/client";
+import puppeteer from "puppeteer";
 dotenv.config({ path: ".env.prod" });
 
 export const generateLinkOpenPay = async (req: Request, res: Response) => {
@@ -201,23 +206,6 @@ export const getDataOrderOpenPay = async (req: Request, res: Response) => {
       });
     }
 
-    // const slcOrderByUser = await prisma.order.findUnique({
-    //   where: {
-    //     idOrder: Number(idOrder),
-    //     userId: Number(idUser),
-    //   },
-    // });
-
-    // if (!slcOrderByUser) {
-    //   return res.status(200).json({
-    //     ok: true,
-    //     message: "Vacio",
-    //     data: {
-    //       data: null,
-    //     },
-    //   });
-    // }
-
     const resp = await ApiOpenPay.get(
       `/${process.env.MERCHANT_ID_OPENPAY || ""}/charges/${idTransaction}`
     );
@@ -250,198 +238,203 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
   try {
     const event = req.body;
 
-    const orderId = Number(event?.transaction?.order_id);
+    const orderId = event?.transaction?.order_id;
 
-    let dataNewStock: any[] = [];
+    //Pagos para usuarios invitados.
 
-    if (!orderId) return res.sendStatus(200);
+    if (typeof orderId === "string" && orderId.startsWith("ORD")) {
+      if (!event.transaction || event.transaction.refund) {
+        return res.sendStatus(200);
+      }
 
-    const slcOrder = await prisma.order.findFirst({
-      where: { idOrder: orderId },
-    });
-
-    if (!slcOrder) return res.sendStatus(200);
-
-    // 🔒 Idempotencia: no reprocesar órdenes ya pagadas
-    if (slcOrder.status === "paid") {
-      return res.sendStatus(200);
-    }
-
-    const slcSales = await prisma.sales.findMany({
-      where: { orderId },
-    });
-
-    if (slcSales.length === 0) {
-      return res.sendStatus(200);
-    }
-
-    // =============================
-    // ✅ PAGO COMPLETADO
-    // =============================
-    if (
-      event.type === "charge.succeeded" &&
-      event.transaction &&
-      !event.transaction.refund &&
-      event.transaction.status === "completed"
-    ) {
-      await prisma.$transaction(async (tx) => {
-        // 1️⃣ Orden
-        await tx.order.update({
-          where: { idOrder: orderId },
-          data: {
-            pay_method: event.transaction.card
-              ? event.transaction.card.type === "debit"
-                ? "tarjeta_de_debito"
-                : "tarjeta_de_credito"
-              : event.transaction.payment_method?.type === "bank_transfer"
-              ? "transferencia_bancaria"
-              : "oxxo",
-            status: "paid",
-            payment_plan: event?.transaction?.payment_plan?.payments ?? null,
-          },
-        });
-
-        // 2️⃣ Ventas
-        await tx.sales.updateMany({
-          where: {
-            userId: Number(slcOrder.userId),
-            orderId,
-          },
-          data: { status: "paid" },
-        });
-
-        // 3️⃣ Stock (CRÍTICO)
-        for (const sale of slcSales) {
-          await tx.products.updateMany({
-            where: {
-              idProduct: Number(sale.productId),
-              stock: { gte: Number(sale.quantity) },
-            },
-            data: {
-              stock: { decrement: Number(sale.quantity) },
-            },
-          });
-
-          dataNewStock.push({
-            idProduct: Number(sale.productId),
-            stock: Number(sale.quantity),
-          });
-
-          // if (result.count === 0) {
-          //   throw new Error(
-          //     `Stock insuficiente para el producto ${sale.productId}`
-          //   );
-          // }
-        }
-
-        // 4️⃣ Carrito
-        const slcCart = await tx.carts.findFirst({
-          where: { userId: slcOrder.userId },
-        });
-
-        if (slcCart) {
-          await tx.cart_items.updateMany({
-            where: {
-              carId: slcCart.idCart,
-              productId: {
-                in: slcSales.map((s) => Number(s.productId)),
-              },
-            },
-            data: { active: 0, quantity: 0 },
-          });
-        }
-
-        // 5️⃣ Envío
-        const slcShipment = await tx.shipments.findFirst({
-          where: { orderId },
-        });
-
-        await tx.shipments.update({
-          where: { idShipment: slcShipment?.idShipment! },
-          data: { status: "procesando" },
-        });
-
-        emitEvent("updateOrder", {
-          idUser: Number(slcOrder.userId),
-          idShipment: Number(slcShipment?.idShipment),
-          idOrder: Number(slcOrder.idOrder),
-
-          method_pay: event.transaction.card
-            ? event.transaction.card.type == "debit"
-              ? "tarjeta_de_debito"
-              : "tarjeta_de_credito"
-            : event.transaction.payment_method.type == "bank_transfer"
-            ? "transferencia_bancaria"
-            : "oxxo",
-
-          totalAmount: slcOrder.totalAmount,
-
-          statusPay:
-            event.transaction.status == "charge_pending" ||
-            event.transaction.status == "in_progress"
-              ? "payment_pending"
-              : event.transaction.status == "completed"
-              ? "paid"
-              : event.transaction.status == "failed"
-              ? "rejected"
-              : event.transaction.status == "cancelled"
-              ? "cancelled"
-              : event.transaction.status == "refunded"
-              ? "refunded"
-              : event.transaction.status == "chargedback"
-              ? "charged_back"
-              : "rejected",
-          statusShip: "procesando",
-        });
-
-        emitEvent("updatedStock", dataNewStock);
-        emitEvent("removeProgressPay", {
-          idUser: Number(slcOrder?.userId),
-        });
-        dataNewStock = [];
+      const dataOrderInvitacion = await prisma.link_pagos.findFirst({
+        where: {
+          referencia: orderId,
+        },
       });
-    }
 
-    // =============================
-    // ⏳ PAGO NO COMPLETADO
-    // =============================
-    else if (
-      event.transaction &&
-      !event.transaction.refund &&
-      event.transaction.status !== "completed"
-    ) {
+      const products =
+        typeof dataOrderInvitacion?.products === "string"
+          ? JSON.parse(dataOrderInvitacion.products)
+          : dataOrderInvitacion?.products ?? [];
+
+      // 🔹 Determinar método de pago
+      const payMethod = event.transaction.card
+        ? event.transaction.card.type === "debit"
+          ? "tarjeta_de_debito"
+          : "tarjeta_de_credito"
+        : event.transaction.payment_method?.type === "bank_transfer" ||
+          event.transaction.payment_method?.type === "bank_account"
+        ? "transferencia_bancaria"
+        : event.transaction.payment_method?.type === "store"
+        ? "oxxo"
+        : "esperando";
+
+      // 🔹 Mapear status de OpenPay → sistema
+      let statusPay: link_pagos_status;
+
+      switch (event.type) {
+        case "charge.created":
+          statusPay = "payment_pending";
+          break;
+
+        case "charge.succeeded":
+          statusPay = "paid";
+          break;
+
+        case "charge.failed":
+          statusPay = "failed";
+          break;
+
+        case "charge.cancelled":
+          statusPay = "cancelled";
+          break;
+
+        default:
+          statusPay = "payment_pending";
+      }
+
       await prisma.$transaction(async (tx) => {
-        const statusPay =
-          event.transaction.status === "charge_pending" ||
-          event.transaction.status === "in_progress"
-            ? "payment_pending"
-            : event.transaction.status === "failed"
-            ? "rejected"
-            : event.transaction.status === "cancelled"
-            ? "cancelled"
-            : "rejected";
-
-        await tx.order.update({
-          where: { idOrder: orderId },
-          data: { status: statusPay },
-        });
-
-        await tx.sales.updateMany({
-          where: { orderId },
+        // 🔹 Actualizar pago
+        await tx.link_pagos.updateMany({
+          where: { referencia: orderId },
           data: {
-            status:
-              statusPay === "payment_pending"
-                ? "pending"
-                : statusPay === "cancelled"
-                ? "cancelled"
-                : "failed",
+            status: statusPay,
+            pay_method: payMethod,
+            updatedAt: event.transaction.operation_date,
           },
         });
 
-        if (
-          event?.transaction?.status == "charge_pending" ||
-          event?.transaction?.status == "in_progress"
-        ) {
+        // 🔹 Si el pago fue exitoso, actualizar stock
+        if (statusPay === "paid" && dataOrderInvitacion) {
+          const dataNewStock = products.map((product: any) => ({
+            idProduct: Number(product.idProduct),
+            stock: Number(product.quantity),
+          }));
+
+          for (const product of products) {
+            await tx.products.updateMany({
+              where: {
+                idProduct: Number(product.idProduct),
+                stock: { gte: Number(product.quantity) },
+              },
+              data: {
+                stock: { decrement: Number(product.quantity) },
+              },
+            });
+          }
+
+          emitEvent("updatedStock", dataNewStock);
+        }
+
+        // 🔹 Emitir evento de actualización de orden
+        emitEvent("updateOrderInvitacion", {
+          id: Number(dataOrderInvitacion?.idLinkPago),
+          idOrder: dataOrderInvitacion?.referencia,
+          referencia: orderId,
+          dataUser: [
+            {
+              name: dataOrderInvitacion?.name,
+              email: dataOrderInvitacion?.email,
+              phone1: dataOrderInvitacion?.phone,
+              lastName: dataOrderInvitacion?.lastname,
+            },
+          ],
+          products,
+          monto: dataOrderInvitacion?.monto,
+          pay_method: payMethod,
+          statusPay,
+          statusShip: "procesando",
+          updatedAt: event.transaction.operation_date,
+        });
+      });
+
+      return res.sendStatus(200);
+    } else {
+      //Pagos pra usuarios que existen en el sistema
+      let dataNewStock: any[] = [];
+
+      // if (!orderId) return res.sendStatus(200);
+
+      const slcOrder = await prisma.order.findFirst({
+        where: { idOrder: orderId },
+      });
+
+      if (!slcOrder) return res.sendStatus(200);
+
+      // 🔒 Idempotencia: no reprocesar órdenes ya pagadas
+      if (slcOrder.status === "paid") {
+        return res.sendStatus(200);
+      }
+
+      const slcSales = await prisma.sales.findMany({
+        where: { orderId },
+      });
+
+      if (slcSales.length === 0) {
+        return res.sendStatus(200);
+      }
+
+      // =============================
+      // ✅ PAGO COMPLETADO
+      // =============================
+      if (
+        event.type === "charge.succeeded" &&
+        event.transaction &&
+        !event.transaction.refund &&
+        event.transaction.status === "completed"
+      ) {
+        await prisma.$transaction(async (tx) => {
+          // 1️⃣ Orden
+          await tx.order.update({
+            where: { idOrder: orderId },
+            data: {
+              pay_method: event.transaction.card
+                ? event.transaction.card.type === "debit"
+                  ? "tarjeta_de_debito"
+                  : "tarjeta_de_credito"
+                : event.transaction.payment_method?.type === "bank_transfer"
+                ? "transferencia_bancaria"
+                : "oxxo",
+              status: "paid",
+              payment_plan: event?.transaction?.payment_plan?.payments ?? null,
+            },
+          });
+
+          // 2️⃣ Ventas
+          await tx.sales.updateMany({
+            where: {
+              userId: Number(slcOrder.userId),
+              orderId,
+            },
+            data: { status: "paid" },
+          });
+
+          // 3️⃣ Stock (CRÍTICO)
+          for (const sale of slcSales) {
+            await tx.products.updateMany({
+              where: {
+                idProduct: Number(sale.productId),
+                stock: { gte: Number(sale.quantity) },
+              },
+              data: {
+                stock: { decrement: Number(sale.quantity) },
+              },
+            });
+
+            dataNewStock.push({
+              idProduct: Number(sale.productId),
+              stock: Number(sale.quantity),
+            });
+
+            // if (result.count === 0) {
+            //   throw new Error(
+            //     `Stock insuficiente para el producto ${sale.productId}`
+            //   );
+            // }
+          }
+
+          // 4️⃣ Carrito
           const slcCart = await tx.carts.findFirst({
             where: { userId: slcOrder.userId },
           });
@@ -456,61 +449,171 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
               },
               data: { active: 0, quantity: 0 },
             });
-            emitEvent("removeProgressPay", {
-              idUser: Number(slcOrder?.userId),
-            });
           }
-        }
 
-        const slcShipment = await tx.shipments.findFirst({
-          where: { orderId },
-        });
-
-        if (slcShipment) {
-          await tx.shipments.update({
-            where: { idShipment: slcShipment.idShipment },
-            data: {
-              status:
-                statusPay === "payment_pending" ? "procesando" : "cancelado",
-            },
+          // 5️⃣ Envío
+          const slcShipment = await tx.shipments.findFirst({
+            where: { orderId },
           });
-        }
 
-        emitEvent("updateOrder", {
-          idUser: Number(slcOrder.userId),
-          idShipment: Number(slcShipment?.idShipment),
-          idOrder: Number(slcOrder.idOrder),
+          await tx.shipments.update({
+            where: { idShipment: slcShipment?.idShipment! },
+            data: { status: "procesando" },
+          });
 
-          method_pay:
-            event.transaction.method == "card"
-              ? "tarjeta_de_debito"
-              : event.transaction.method == "bank_account"
+          emitEvent("updateOrder", {
+            idUser: Number(slcOrder.userId),
+            idShipment: Number(slcShipment?.idShipment),
+            idOrder: Number(slcOrder.idOrder),
+
+            method_pay: event.transaction.card
+              ? event.transaction.card.type == "debit"
+                ? "tarjeta_de_debito"
+                : "tarjeta_de_credito"
+              : event.transaction.payment_method.type == "bank_transfer" ||
+                event.transaction.payment_method.type == "bank_account"
               ? "transferencia_bancaria"
               : "oxxo",
 
-          totalAmount: slcOrder.totalAmount,
+            totalAmount: slcOrder.totalAmount,
 
-          statusPay:
-            event.transaction.status == "charge_pending" ||
-            event.transaction.status == "in_progress"
-              ? "pending"
-              : event.transaction.status == "completed"
-              ? "paid"
-              : event.transaction.status == "failed"
-              ? "rejected"
-              : event.transaction.status == "cancelled"
-              ? "cancelled"
-              : event.transaction.status == "refunded"
-              ? "refunded"
-              : event.transaction.status == "chargedback"
-              ? "charged_back"
-              : "rejected",
-          statusShip: "procesando",
+            statusPay:
+              event.transaction.status == "charge_pending" ||
+              event.transaction.status == "in_progress"
+                ? "payment_pending"
+                : event.transaction.status == "completed"
+                ? "paid"
+                : event.transaction.status == "failed"
+                ? "rejected"
+                : event.transaction.status == "cancelled"
+                ? "cancelled"
+                : event.transaction.status == "refunded"
+                ? "refunded"
+                : event.transaction.status == "chargedback"
+                ? "charged_back"
+                : "rejected",
+            statusShip: "procesando",
+          });
+
+          emitEvent("updatedStock", dataNewStock);
+          emitEvent("removeProgressPay", {
+            idUser: Number(slcOrder?.userId),
+          });
+          dataNewStock = [];
         });
-      });
+      }
+
+      // =============================
+      // ⏳ PAGO NO COMPLETADO
+      // =============================
+      else if (
+        event.transaction &&
+        !event.transaction.refund &&
+        event.transaction.status !== "completed"
+      ) {
+        await prisma.$transaction(async (tx) => {
+          const statusPay =
+            event.transaction.status === "charge_pending" ||
+            event.transaction.status === "in_progress"
+              ? "payment_pending"
+              : event.transaction.status === "failed"
+              ? "rejected"
+              : event.transaction.status === "cancelled"
+              ? "cancelled"
+              : "rejected";
+
+          await tx.order.update({
+            where: { idOrder: orderId },
+            data: { status: statusPay },
+          });
+
+          await tx.sales.updateMany({
+            where: { orderId },
+            data: {
+              status:
+                statusPay === "payment_pending"
+                  ? "pending"
+                  : statusPay === "cancelled"
+                  ? "cancelled"
+                  : "failed",
+            },
+          });
+
+          if (
+            event?.transaction?.status == "charge_pending" ||
+            event?.transaction?.status == "in_progress"
+          ) {
+            const slcCart = await tx.carts.findFirst({
+              where: { userId: slcOrder.userId },
+            });
+
+            if (slcCart) {
+              await tx.cart_items.updateMany({
+                where: {
+                  carId: slcCart.idCart,
+                  productId: {
+                    in: slcSales.map((s) => Number(s.productId)),
+                  },
+                },
+                data: { active: 0, quantity: 0 },
+              });
+              emitEvent("removeProgressPay", {
+                idUser: Number(slcOrder?.userId),
+              });
+            }
+          }
+
+          const slcShipment = await tx.shipments.findFirst({
+            where: { orderId },
+          });
+
+          if (slcShipment) {
+            await tx.shipments.update({
+              where: { idShipment: slcShipment.idShipment },
+              data: {
+                status:
+                  statusPay === "payment_pending" ? "procesando" : "cancelado",
+              },
+            });
+          }
+
+          emitEvent("updateOrder", {
+            idUser: Number(slcOrder.userId),
+            idShipment: Number(slcShipment?.idShipment),
+            idOrder: Number(slcOrder.idOrder),
+
+            method_pay:
+              event.transaction.method == "card"
+                ? "tarjeta_de_debito"
+                : event.transaction.method == "bank_account"
+                ? "transferencia_bancaria"
+                : "oxxo",
+
+            totalAmount: slcOrder.totalAmount,
+
+            statusPay:
+              event.transaction.status == "charge_pending" ||
+              event.transaction.status == "in_progress"
+                ? "pending"
+                : event.transaction.status == "completed"
+                ? "paid"
+                : event.transaction.status == "failed"
+                ? "rejected"
+                : event.transaction.status == "cancelled"
+                ? "cancelled"
+                : event.transaction.status == "refunded"
+                ? "refunded"
+                : event.transaction.status == "chargedback"
+                ? "charged_back"
+                : "rejected",
+            statusShip: "procesando",
+          });
+        });
+      }
+      return res.sendStatus(200);
     }
 
-    return res.sendStatus(200);
+    // return res.sendStatus(200);
   } catch (error: any) {
     console.error("Webhook OpenPay error:", error.message);
     return res.sendStatus(200); // OpenPay NO debe reintentar
@@ -780,4 +883,263 @@ export const cancelledPaymantOpenPay = async (req: Request, res: Response) => {
       error: error.message,
     });
   }
+};
+
+export const linkPayOnline = async (req: Request, res: Response) => {
+  try {
+    const { name, lastname, email, phone, monto, products } = req.body;
+
+    // Validación básica
+    if (!name || !email || !phone || !monto || !products) {
+      return res.status(400).json({
+        ok: false,
+        message: "Faltan campos por enviar",
+      });
+    }
+
+    /* ============================
+       1. CREAR CARGO A NIVEL COMERCIO (CHECKOUT)
+    ============================ */
+    const referencia = `ORD-${Date.now()}`;
+
+    const respCharge = await ApiOpenPay.post(
+      `/${process.env.MERCHANT_ID_OPENPAY}/checkouts`,
+      {
+        amount: Number(monto),
+        currency: "MXN",
+        description: `Pago de orden ${referencia}`,
+        order_id: String(referencia),
+        send_email: true,
+
+        customer: {
+          name: name,
+          last_name: lastname ?? null,
+          phone_number: phone,
+          email: email,
+        },
+        redirect_url: `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/views/estatusPay`,
+        // redirect_url: `${process.env.BASE_URL_APP_CLIENT}/estatusPay`,
+      }
+    );
+
+    const linkPago = respCharge.data.checkout_link;
+
+    /* ============================
+       2. GUARDAR EN BD
+    ============================ */
+    const insertRow = await prisma.link_pagos.create({
+      data: {
+        monto: Number(monto),
+        chargeId: respCharge.data.id,
+        customerId: null, // no es necesario
+        description: `Pago de orden ${referencia}`,
+        email,
+        lastname,
+        name,
+        referencia,
+        status: "payment_pending",
+        statusShip: "procesando",
+        linkPago,
+        products,
+        pay_method: "esperando",
+        phone,
+        expiredAt: new Date(calcularExpiracion(12)!),
+      },
+    });
+
+    /* ============================
+       3. GENERAR HTML
+    ============================ */
+    const pathHtml = path.resolve(
+      __dirname,
+      "../../src/views/linkPayOnline.ejs"
+    );
+    if (!fs.existsSync(pathHtml)) {
+      throw new Error(`No se encontró la plantilla en: ${pathHtml}`);
+    }
+
+    const total = Array.isArray(products)
+      ? products.reduce((sum: number, p: any) => sum + p.price * p.quantity, 0)
+      : 0;
+
+    const html = await ejs.renderFile(pathHtml, {
+      expiratedAt: insertRow?.expiredAt!.toLocaleString(),
+      name: `${insertRow.name} ${insertRow.lastname ?? ""}`,
+      email: insertRow.email,
+      phone: insertRow.phone,
+      referencia: insertRow.referencia,
+      products: insertRow.products,
+      total: total.toLocaleString("es-MX", {
+        style: "currency",
+        currency: "MXN",
+      }),
+      link: insertRow?.linkPago,
+      createdAt: insertRow?.createdAt!.toLocaleString(),
+    });
+
+    /* ============================
+       4. GENERAR PDF EN MEMORIA
+    ============================ */
+    const browser = await puppeteer.launch({ headless: true });
+    const page = await browser.newPage();
+    await page.setContent(html, { waitUntil: "networkidle0" });
+    const pdfBuffer = await page.pdf({
+      format: "A4",
+      printBackground: true,
+      preferCSSPageSize: true,
+    });
+    await browser.close();
+
+    /* ============================
+       5. ENVIAR PDF AL NAVEGADOR
+    ============================ */
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename=factura-${insertRow.referencia}.pdf`,
+      "Content-Length": pdfBuffer.length,
+    });
+
+    emitEvent("newOrderInvitacion", {
+      id: insertRow?.idLinkPago,
+      idOrder: referencia,
+      referencia: insertRow?.referencia,
+      dataUser: [
+        {
+          name: insertRow?.name,
+          email: insertRow?.email,
+          phone1: insertRow?.phone,
+          lastName: insertRow?.lastname || "",
+        },
+      ],
+      products: insertRow?.products,
+      monto: insertRow?.monto,
+      pay_method: "esperando",
+
+      statusPay: "payment_pending",
+      statusShip: "procesando",
+      updatedAt: "",
+    });
+
+    return res.send(pdfBuffer);
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
+  }
+};
+
+export const retryLinkPayOnline = async (req: Request, res: Response) => {
+  try {
+    const { idOrder } = req.body;
+
+    if (!idOrder) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "Se requiere el id de la orden" });
+    }
+
+    const slcOrder = await prisma.link_pagos.findFirst({
+      where: {
+        referencia: idOrder,
+      },
+    });
+
+    if (!slcOrder) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "Orden no encontrada" });
+    }
+
+    const timestamp = Date.now();
+
+    await prisma.link_pagos.updateMany({
+      where: {
+        referencia: idOrder,
+      },
+      data: {
+        newReferencia: `${idOrder}${timestamp}`,
+      },
+    });
+
+    const response = await ApiOpenPay.post(
+      `/${process.env.MERCHANT_ID_OPENPAY}/checkouts`,
+      {
+        amount: Number(slcOrder?.monto),
+        currency: "MXN",
+        description: `Reintento de pago ${idOrder}`,
+        order_id: `${idOrder}${timestamp}`,
+        customer: {
+          name: slcOrder?.name,
+          last_name: slcOrder?.lastname ?? null,
+          phone_number: slcOrder?.phone,
+          email: slcOrder?.email,
+        },
+
+        redirect_url: `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/views/estatusPay`,
+      }
+    );
+
+    return res.json({
+      payment_url: response.data.checkout_link,
+    });
+  } catch (error: any) {
+    // console.log(error);
+    return res.status(500).json({
+      ok: false,
+      error: error.message,
+      message: "Error interno del servidor",
+    });
+  }
+};
+
+export const changeStatusShipOrdenInvitado = async (
+  req: Request,
+  res: Response
+) => {
+  try {
+    const { idLinkPago, statusShip } = req.body;
+
+    if (!idLinkPago || !statusShip) {
+      return res.status(400).json({
+        ok: false,
+        message: "Falta por agregar el idLinkPago",
+      });
+    }
+
+    const slcLinkPago = await prisma.link_pagos.findFirst({
+      where: {
+        idLinkPago: idLinkPago,
+      },
+    });
+
+    if (slcLinkPago) {
+      await prisma.link_pagos.updateMany({
+        where: {
+          idLinkPago: idLinkPago,
+        },
+        data: {
+          statusShip: statusShip,
+        },
+      });
+
+      return res.status(200).json({
+        ok: true,
+        message: "Status ship actualizado",
+      });
+    }
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
+  }
+};
+
+const calcularExpiracion = (horas: number) => {
+  const date = new Date();
+  date.setHours(date.getHours() + horas);
+  return date.toISOString().split(".")[0];
 };
