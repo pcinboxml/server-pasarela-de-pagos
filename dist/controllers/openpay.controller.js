@@ -13,7 +13,8 @@ const utils_1 = require("../services/utils");
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
 const ejs_1 = __importDefault(require("ejs"));
-const puppeteer_1 = __importDefault(require("puppeteer"));
+const puppeteer_core_1 = __importDefault(require("puppeteer-core"));
+const chrome_aws_lambda_1 = __importDefault(require("chrome-aws-lambda"));
 dotenv_1.default.config({ path: ".env.prod" });
 const generateLinkOpenPay = async (req, res) => {
     try {
@@ -837,19 +838,16 @@ const linkPayOnline = async (req, res) => {
         /* ============================
            4. GENERAR PDF EN MEMORIA
         ============================ */
-        const browser = await puppeteer_1.default.launch({
-            headless: true,
-            args: [
-                "--no-sandbox",
-                "--disable-setuid-sandbox",
-                "--disable-dev-shm-usage",
-            ],
-            executablePath: process.env.CHROME_BIN || "/app/.apt/usr/bin/google-chrome",
+        const browser = await puppeteer_core_1.default.launch({
+            args: chrome_aws_lambda_1.default.args,
+            defaultViewport: chrome_aws_lambda_1.default.defaultViewport,
+            executablePath: await chrome_aws_lambda_1.default.executablePath,
+            headless: chrome_aws_lambda_1.default.headless,
         });
         const page = await browser.newPage();
         await page.setContent(html, { waitUntil: "networkidle0" });
         const pdfBuffer = await page.pdf({
-            format: "A4",
+            format: "a4",
             printBackground: true,
             preferCSSPageSize: true,
         });
