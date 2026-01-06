@@ -11,6 +11,7 @@ import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import { weebHook } from "./controllers/stripe.controller";
 import path from "path";
+import { webHookMP } from "./controllers/mercadopago.controller";
 
 dotenv.config({ path: ".env.prod" });
 
@@ -38,11 +39,11 @@ app.use(
 );
 
 // ⚠️ express.raw() para Stripe webhook (antes de express.json)
-app.post(
-  "/api/v1/stripe/webhookOxxo",
-  express.raw({ type: "application/json" }),
-  weebHook
-);
+// app.post(
+//   "/api/v1/stripe/webhookOxxo",
+//   express.raw({ type: "application/json" }),
+//   weebHook
+// );
 
 // ⚙️ Otros middlewares
 app.use(express.urlencoded({ extended: true }));
@@ -62,6 +63,12 @@ const io = new Server(server, {
 });
 app.set("socketio", io);
 setupSocket(io);
+
+app.post(
+  "/api/v1/mercadopago/webHookMP",
+  express.raw({ type: "application/json" }),
+  webHookMP
+);
 
 // 🚀 Rutas
 app.use("/api/v1/stripe", routesStripe);
