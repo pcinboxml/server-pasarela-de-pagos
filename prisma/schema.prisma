@@ -133,6 +133,7 @@ model order {
   idOrder               BigInt                 @id @default(autoincrement())
   userId                BigInt
   totalAmount           Decimal                @db.Decimal(10, 2)
+  idMP                  String?                @db.Text
   stripePaymentIntentId String?                @db.VarChar(255)
   status                order_status?
   paidAtOxxo            Int?

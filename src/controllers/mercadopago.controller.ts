@@ -6,15 +6,22 @@ import { DateTime } from "luxon";
 import { emitEvent } from "./../socket/socket.handler";
 import { sdkMp } from "../config/mercadopago";
 import crypto from "crypto";
+import { PreferenceI } from "../interface/mp.interface";
 
 dotenv.config({ path: ".env.prod" });
-const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
 export const preferencePago = async (req: Request, res: Response) => {
-  //const { products } = req.body;
+  const { products, userId, amount, optionEnvio, requiredFactura, idAddress } =
+    req.body;
+
+  if (!products || !userId || !amount || !optionEnvio) {
+    return res
+      .status(400)
+      .json({ ok: false, message: "Faltan campos por enviar" });
+  }
 
   try {
-    const response: any = await new Preference(sdkMp).create({
+    const response = await new Preference(sdkMp).create({
       body: {
         items: [
           {
@@ -47,6 +54,40 @@ export const preferencePago = async (req: Request, res: Response) => {
         auto_return: "approved",
       },
     });
+
+    if (response) {
+      const order = await prisma.order.create({
+        data: {
+          userId: Number(userId),
+          totalAmount: amount,
+          status: "payment_pending",
+          shipping_method: optionEnvio,
+          pay_method: "esperando",
+          createdAt: new Date(),
+          paidAtOxxo: null,
+          requiredFactura: requiredFactura == true ? 1 : 0,
+          idMP: response?.id || "",
+        },
+      });
+      await prisma.sales.createMany({
+        data: products.map((item: any) => ({
+          productId: Number(item.idProduct),
+          orderId: Number(order.idOrder),
+          userId: Number(order.userId),
+          quantity: Number(item.quantity),
+          total: Number(item.price) * Number(item.quantity),
+          status: "pending",
+        })),
+      });
+      await prisma.shipments.create({
+        data: {
+          orderId: Number(order.idOrder),
+          status: "procesando",
+          createdAt: new Date(),
+          addressId: idAddress == 0 ? null : Number(idAddress),
+        },
+      });
+    }
 
     return res.status(200).json(response);
   } catch (error: any) {
