@@ -27,6 +27,7 @@ const allowedOrigins = [
   "https://pcinbox-client.vercel.app",
   "https://www.pcinbox.com.mx",
   "https://pcinbox-admin.vercel.app",
+  "https://22c0209a8f30.ngrok-free.app",
 ];
 
 // ✅ SOLO UN app.use(cors()), antes de todo
@@ -37,13 +38,6 @@ app.use(
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   })
 );
-
-// ⚠️ express.raw() para Stripe webhook (antes de express.json)
-// app.post(
-//   "/api/v1/stripe/webhookOxxo",
-//   express.raw({ type: "application/json" }),
-//   weebHook
-// );
 
 // ⚙️ Otros middlewares
 app.use(express.urlencoded({ extended: true }));

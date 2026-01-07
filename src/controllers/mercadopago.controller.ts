@@ -11,10 +11,16 @@ import { PreferenceI } from "../interface/mp.interface";
 dotenv.config({ path: ".env.prod" });
 
 export const preferencePago = async (req: Request, res: Response) => {
-  const { products, userId, amount, optionEnvio, requiredFactura, idAddress } =
-    req.body;
+  const {
+    dataProduct,
+    userId,
+    totalAmount,
+    shipping_method,
+    requiredFactura,
+    idAddress,
+  } = req.body;
 
-  if (!products || !userId || !amount || !optionEnvio) {
+  if (!dataProduct || !userId || !totalAmount || !shipping_method) {
     return res
       .status(400)
       .json({ ok: false, message: "Faltan campos por enviar" });
@@ -23,14 +29,12 @@ export const preferencePago = async (req: Request, res: Response) => {
   try {
     const response = await new Preference(sdkMp).create({
       body: {
-        items: [
-          {
-            id: "1",
-            title: "Producto de ejemplo",
-            quantity: 1,
-            unit_price: 100,
-          },
-        ],
+        items: dataProduct.map((product: any) => ({
+          id: String(product?.idProduct),
+          title: product?.name,
+          quantity: Number(product?.quantity),
+          unit_price: Number(product?.price),
+        })),
 
         payment_methods: {
           excluded_payment_types: [
@@ -39,19 +43,21 @@ export const preferencePago = async (req: Request, res: Response) => {
             { id: "atm" }, // ❌ cajeros
             { id: "debit_card" }, // ❌ débito
           ],
-          // excluded_payment_methods: [
-          //   // aquí puedes excluir métodos específicos si quieres
-          // ],
-          installments: 6,
+          installments: 6, // solo aplica a tarjetas de crédito
+          // no definimos excluded_payment_methods para que saldo funcione
         },
 
-        back_urls: {
-          success: `https://b5057537c708.ngrok-free.app/api/v1/views/estatusPay`,
-          failure: `https://b5057537c708.ngrok-free.app/api/v1/views/estatusPay`,
-          pending: `https://b5057537c708.ngrok-free.app/api/v1/views/estatusPay`,
-        },
+        // back_urls: {
+        //   success: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
+        //   failure: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
+        //   pending: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
+        // },
 
-        auto_return: "approved",
+        redirect_urls: {
+          success: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
+          failure: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
+          pending: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
+        },
       },
     });
 
@@ -59,18 +65,20 @@ export const preferencePago = async (req: Request, res: Response) => {
       const order = await prisma.order.create({
         data: {
           userId: Number(userId),
-          totalAmount: amount,
+          totalAmount: totalAmount,
           status: "payment_pending",
-          shipping_method: optionEnvio,
+          shipping_method: shipping_method,
+          //shipping_method: "sucursal",
           pay_method: "esperando",
           createdAt: new Date(),
           paidAtOxxo: null,
+          //requiredFactura: 0,
           requiredFactura: requiredFactura == true ? 1 : 0,
           idMP: response?.id || "",
         },
       });
       await prisma.sales.createMany({
-        data: products.map((item: any) => ({
+        data: dataProduct.map((item: any) => ({
           productId: Number(item.idProduct),
           orderId: Number(order.idOrder),
           userId: Number(order.userId),
@@ -87,9 +95,11 @@ export const preferencePago = async (req: Request, res: Response) => {
           addressId: idAddress == 0 ? null : Number(idAddress),
         },
       });
-    }
 
-    return res.status(200).json(response);
+      return res.status(200).json({
+        data: response,
+      });
+    }
   } catch (error: any) {
     return res.status(500).json({
       ok: false,
@@ -138,23 +148,23 @@ export const webHookMP = async (req: Request, res: Response) => {
     //   return res.status(400).send('Invalid signature')
     // }
 
-    // console.log(event);
+    console.log(event);
 
-    const payment = new Payment(sdkMp);
-    const merchantOrder = new MerchantOrder(sdkMp);
+    // const payment = new Payment(sdkMp);
+    // const merchantOrder = new MerchantOrder(sdkMp);
 
-    const respMerchantOrder = await merchantOrder.get({
-      merchantOrderId: event.id,
-    });
-    if (respMerchantOrder) {
-      const listPayments = respMerchantOrder.payments;
+    // const respMerchantOrder = await merchantOrder.get({
+    //   merchantOrderId: event.id,
+    // });
+    // if (respMerchantOrder) {
+    //   const listPayments = respMerchantOrder.payments;
 
-      if (listPayments && listPayments.length > 0) {
-        const respPayment = await payment.get({ id: listPayments[0]?.id! });
-        console.log(respPayment);
-      }
-    }
-    //const respPayment = await payment.get({id: event.id});
+    //   if (listPayments && listPayments.length > 0) {
+    //     const respPayment = await payment.get({ id: listPayments[0]?.id! });
+    //     console.log(respPayment);
+    //   }
+    // }
+    // const respPayment = await payment.get({id: event.id});
     //  console.log(respPayment)
     // if (event.type == "payment") {
     //   try {
@@ -178,6 +188,42 @@ export const webHookMP = async (req: Request, res: Response) => {
   } catch (error: any) {
     console.error(error);
     res.status(500).send("Error interno");
+  }
+};
+
+export const getPaymentById = async (req: Request, res: Response) => {
+  try {
+    const { idPayment, preferenceId } = req.query;
+
+    if (!idPayment || !preferenceId) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "Falta la prop idPayment" });
+    }
+
+    const payment = new Payment(sdkMp);
+
+    const respPayment = await payment.get({ id: idPayment.toString() });
+
+    const slcOrden = await prisma.order.findFirst({
+      where: {
+        idMP: preferenceId.toString() || "",
+      },
+    });
+
+    if (respPayment && slcOrden) {
+      return res.status(200).json({
+        idOrden: Number(slcOrden.idOrder),
+        ...respPayment,
+      });
+    }
+  } catch (error: any) {
+    console.log(error);
+    return res.status(500).json({
+      ok: false,
+      message: "Error interno del servidor",
+      error: error.message,
+    });
   }
 };
 
