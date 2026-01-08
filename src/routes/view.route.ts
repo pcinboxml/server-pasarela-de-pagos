@@ -1,9 +1,16 @@
 import { Router } from "express";
-import { estatusPay, estatusMP } from "../controllers/view.controller";
+import {
+  estatusPay,
+  failedMP,
+  pendingMP,
+  successMP,
+} from "../controllers/view.controller";
 
 const router = Router();
 
 router.get("/estatusPay", estatusPay);
-router.get("/estatusMP", estatusMP);
+router.get("/successMP", successMP);
+router.get("/failedMP", failedMP);
+router.get("/pendingMP", pendingMP);
 
 export default router;

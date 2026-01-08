@@ -26,6 +26,21 @@ export const preferencePago = async (req: Request, res: Response) => {
       .json({ ok: false, message: "Faltan campos por enviar" });
   }
 
+  const order = await prisma.order.create({
+    data: {
+      userId: Number(userId),
+      totalAmount: totalAmount,
+      status: "payment_pending",
+      shipping_method: shipping_method,
+      //shipping_method: "sucursal",
+      pay_method: "esperando",
+      createdAt: new Date(),
+      paidAtOxxo: null,
+      //requiredFactura: 0,
+      requiredFactura: requiredFactura == true ? 1 : 0,
+    },
+  });
+
   try {
     const response = await new Preference(sdkMp).create({
       body: {
@@ -47,36 +62,33 @@ export const preferencePago = async (req: Request, res: Response) => {
           // no definimos excluded_payment_methods para que saldo funcione
         },
 
-        // back_urls: {
-        //   success: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
-        //   failure: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
-        //   pending: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
-        // },
-
-        redirect_urls: {
-          success: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
-          failure: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
-          pending: `${`https://58d674bf5d2d.ngrok-free.app`}/api/v1/views/estatusMP`,
+        metadata: {
+          idOrder: Number(order.idOrder),
+          idUser: Number(userId),
         },
+
+        notification_url:
+          "https://5bd023fd18cc.ngrok-free.app/api/v1/mercadopago/webHookMP",
+
+        back_urls: {
+          success: `https://colt-fierce-eugena.ngrok-free.dev/statusMP`,
+          failure: `https://colt-fierce-eugena.ngrok-free.dev/statusMP`,
+          pending: `https://colt-fierce-eugena.ngrok-free.dev/statusMP`,
+        },
+        auto_return: "approved",
       },
     });
 
     if (response) {
-      const order = await prisma.order.create({
+      await prisma.order.updateMany({
+        where: {
+          idOrder: order.idOrder,
+        },
         data: {
-          userId: Number(userId),
-          totalAmount: totalAmount,
-          status: "payment_pending",
-          shipping_method: shipping_method,
-          //shipping_method: "sucursal",
-          pay_method: "esperando",
-          createdAt: new Date(),
-          paidAtOxxo: null,
-          //requiredFactura: 0,
-          requiredFactura: requiredFactura == true ? 1 : 0,
-          idMP: response?.id || "",
+          idMP: response.id!,
         },
       });
+
       await prisma.sales.createMany({
         data: dataProduct.map((item: any) => ({
           productId: Number(item.idProduct),
@@ -87,13 +99,105 @@ export const preferencePago = async (req: Request, res: Response) => {
           status: "pending",
         })),
       });
-      await prisma.shipments.create({
+      const createShipment = await prisma.shipments.create({
         data: {
           orderId: Number(order.idOrder),
           status: "procesando",
           createdAt: new Date(),
           addressId: idAddress == 0 ? null : Number(idAddress),
         },
+      });
+
+      const slcUser = await prisma.users.findFirst({
+        where: {
+          idUser: Number(userId),
+        },
+        include: {
+          billing: true,
+        },
+      });
+      if (!slcUser) {
+        return res
+          .status(400)
+          .json({ ok: false, message: `Usuario ${userId} no encontrado` });
+      }
+
+      const slcAddress = await prisma.addresses.findFirst({
+        where: {
+          idAddress: Number(idAddress),
+        },
+      });
+
+      emitEvent("newOrder", {
+        idUser: Number(userId),
+        idShipment: Number(createShipment?.idShipment),
+        idOrder: Number(order.idOrder),
+        name: `${slcUser?.name} ${
+          slcUser?.lastname == null ? "" : slcUser.lastname
+        }`,
+        dataUser: [
+          {
+            name: slcUser?.name,
+            lastName: slcUser?.lastname,
+            email: slcUser?.email,
+            phone1: slcAddress?.phone1 || 0,
+            phone2: slcAddress?.phone2 || 0,
+          },
+        ],
+        method_pay: "esperando",
+        products: dataProduct?.map((item: any) => ({
+          quantity: Number(item.quantity ?? 1),
+          description: item.description,
+          productName: item.name,
+        })),
+        totalAmount: totalAmount,
+        address:
+          idAddress == 0
+            ? ""
+            : [
+                {
+                  city: slcAddress?.city,
+                  noExt: slcAddress?.noExt,
+                  noInt: slcAddress?.noInt,
+                  state: slcAddress?.state,
+                  street: slcAddress?.street,
+                  cologne: slcAddress?.cologne,
+                  country: "México",
+                },
+              ],
+        statusPay: "pending",
+        statusShip: "procesando",
+        requiredFactura:
+          order.requiredFactura && order.requiredFactura == 1 ? 1 : 0,
+        createdAt: new Date(),
+        billing:
+          slcUser?.billing && slcUser?.billing?.length > 0
+            ? [
+                {
+                  userId: Number(slcUser?.billing?.[0]?.userId),
+                  orden: Number(order.idOrder),
+                  email: slcUser.email || "",
+                  correo: slcUser.email || "",
+                  street: slcUser?.billing?.[0]?.street || "",
+                  noExt: slcUser?.billing?.[0]?.noExt || "",
+                  noInt: slcUser?.billing?.[0]?.noInt || "",
+                  cologne: slcUser?.billing?.[0]?.cologne || "",
+                  city: slcUser?.billing?.[0]?.city || "",
+                  state: slcUser?.billing?.[0]?.state || "",
+                  country: "México",
+                  createdAt:
+                    slcUser?.billing?.[0]?.createdAt?.toLocaleString() || "",
+                  idBilling: Number(slcUser?.billing?.[0]?.idBilling),
+                  companyName: slcUser?.billing?.[0]?.companyName || "",
+                  rfc: slcUser?.billing?.[0]?.rfc || "",
+                  cfdi: slcUser?.billing?.[0]?.cfdi || "",
+                  taxRegimen: slcUser?.billing?.[0]?.taxRegimen || "",
+                  methodPay: slcUser?.billing?.[0]?.methodPay,
+                  codePostal: slcUser?.billing?.[0]?.codePostal || "",
+                  observations: slcUser?.billing?.[0]?.observations || "",
+                },
+              ]
+            : [],
       });
 
       return res.status(200).json({
@@ -148,43 +252,181 @@ export const webHookMP = async (req: Request, res: Response) => {
     //   return res.status(400).send('Invalid signature')
     // }
 
-    console.log(event);
+    // console.log(event);
+    const payment = new Payment(sdkMp);
 
-    // const payment = new Payment(sdkMp);
-    // const merchantOrder = new MerchantOrder(sdkMp);
+    try {
+      if (event?.type !== "payment") {
+        return res.sendStatus(200);
+      }
 
-    // const respMerchantOrder = await merchantOrder.get({
-    //   merchantOrderId: event.id,
-    // });
-    // if (respMerchantOrder) {
-    //   const listPayments = respMerchantOrder.payments;
+      // 2️⃣ event.data.id ES el payment_id
+      const respPayment = await payment.get({
+        id: event.data.id,
+      });
 
-    //   if (listPayments && listPayments.length > 0) {
-    //     const respPayment = await payment.get({ id: listPayments[0]?.id! });
-    //     console.log(respPayment);
-    //   }
-    // }
-    // const respPayment = await payment.get({id: event.id});
-    //  console.log(respPayment)
-    // if (event.type == "payment") {
-    //   try {
-    //     const respPayment = await payment.get({ id: event.data.id });
-    //     if (respPayment.payment_method_id == "account_money") {
-    //       //Saldo de la cuenta
-    //     } else if (respPayment.payment_method_id == "credit_card") {
-    //       //Tarjetas de credito
-    //     }
+      const metadata = respPayment?.metadata;
 
-    //    // console.log(respPayment);
-    //   } catch (errorPayment: any) {
-    //     console.log("error en el proceso de pago");
-    //     console.log(errorPayment.message);
-    //   }
-    // }
+      let dataNewStock: any[] = [];
+
+      await prisma.$transaction(async (tx) => {
+        const slcOrder = await prisma.order.findFirst({
+          where: { idOrder: Number(metadata?.id_order) },
+        });
+
+        const slcSales = await prisma.sales.findMany({
+          where: { orderId: Number(metadata?.id_order) },
+        });
+
+        if (slcSales.length === 0) {
+          return res.sendStatus(200);
+        }
+        // 1️⃣ Orden
+        await tx.order.update({
+          where: { idOrder: Number(metadata?.id_order) },
+          data: {
+            pay_method: "mercadopago",
+            status:
+              respPayment.status == "rejected"
+                ? "rejected"
+                : respPayment.status == "paid" ||
+                  respPayment.status == "approved"
+                ? "paid"
+                : respPayment.status == "cancelled"
+                ? "cancelled"
+                : respPayment.status == "charged_back"
+                ? "charged_back"
+                : respPayment.status == "pending" ||
+                  respPayment.status == "payment_status" ||
+                  respPayment.status == "in_process"
+                ? "payment_pending"
+                : respPayment.status == "refunded"
+                ? "refunded"
+                : "rejected",
+            payment_plan: respPayment?.installments || null,
+          },
+        });
+
+        // 2️⃣ Ventas
+        await tx.sales.updateMany({
+          where: {
+            userId: Number(metadata?.id_user),
+            orderId: Number(metadata?.id_order),
+          },
+          data: {
+            status:
+              respPayment.status == "rejected"
+                ? "failed"
+                : respPayment.status == "paid" ||
+                  respPayment.status == "approved"
+                ? "paid"
+                : respPayment.status == "cancelled"
+                ? "cancelled"
+                : respPayment.status == "charged_back"
+                ? "failed"
+                : respPayment.status == "pending" ||
+                  respPayment.status == "payment_status" ||
+                  respPayment.status == "in_process"
+                ? "pending"
+                : respPayment.status == "refunded"
+                ? "failed"
+                : "failed",
+          },
+        });
+
+        // 3️⃣ Stock (CRÍTICO)
+        for (const sale of slcSales) {
+          await tx.products.updateMany({
+            where: {
+              idProduct: Number(sale.productId),
+              stock: { gte: Number(sale.quantity) },
+            },
+            data: {
+              stock: { decrement: Number(sale.quantity) },
+            },
+          });
+
+          dataNewStock.push({
+            idProduct: Number(sale.productId),
+            stock: Number(sale.quantity),
+          });
+
+          // if (result.count === 0) {
+          //   throw new Error(
+          //     `Stock insuficiente para el producto ${sale.productId}`
+          //   );
+          // }
+        }
+
+        // 4️⃣ Carrito
+        const slcCart = await tx.carts.findFirst({
+          where: { userId: Number(metadata?.id_user) },
+        });
+
+        if (slcCart) {
+          await tx.cart_items.updateMany({
+            where: {
+              carId: slcCart.idCart,
+              productId: {
+                in: slcSales.map((s) => Number(s.productId)),
+              },
+            },
+            data: { active: 0, quantity: 0 },
+          });
+        }
+
+        // 5️⃣ Envío
+        const slcShipment = await tx.shipments.findFirst({
+          where: { orderId: Number(metadata?.id_order) },
+        });
+
+        await tx.shipments.update({
+          where: { idShipment: slcShipment?.idShipment! },
+          data: { status: "procesando" },
+        });
+
+        emitEvent("updateOrder", {
+          idUser: Number(metadata?.id_user),
+          idShipment: Number(slcShipment?.idShipment),
+          idOrder: Number(metadata?.id_order),
+
+          method_pay: "mercadopago",
+
+          totalAmount: slcOrder?.totalAmount,
+
+          statusPay:
+            respPayment.status == "rejected"
+              ? "rejected"
+              : respPayment.status == "paid" || respPayment.status == "approved"
+              ? "paid"
+              : respPayment.status == "cancelled"
+              ? "cancelled"
+              : respPayment.status == "charged_back"
+              ? "charged_back"
+              : respPayment.status == "pending" ||
+                respPayment.status == "payment_status" ||
+                respPayment.status == "in_process"
+              ? "payment_pending"
+              : respPayment.status == "refunded"
+              ? "refunded"
+              : "rejected",
+          statusShip: "procesando",
+        });
+
+        emitEvent("updatedStock", dataNewStock);
+        emitEvent("removeProgressPay", {
+          idUser: Number(slcOrder?.userId),
+        });
+        dataNewStock = [];
+      });
+
+      return res.status(200).send("OK");
+    } catch (error) {
+      console.error(error);
+      return res.status(500).send("Error en el proceso de pago");
+    }
 
     // console.log("Evento recibido de Mercado Pago:", req.body);
-
-    res.status(200).send("OK");
   } catch (error: any) {
     console.error(error);
     res.status(500).send("Error interno");
@@ -193,30 +435,54 @@ export const webHookMP = async (req: Request, res: Response) => {
 
 export const getPaymentById = async (req: Request, res: Response) => {
   try {
-    const { idPayment, preferenceId } = req.query;
+    const { idUser, paymentId, preferenceId } = req.body;
 
-    if (!idPayment || !preferenceId) {
+    if (!idUser || !paymentId || !preferenceId) {
       return res
         .status(400)
-        .json({ ok: false, message: "Falta la prop idPayment" });
+        .json({ ok: false, message: "Faltan campos por enviar" });
+    }
+
+    //Buscar si la preferenceId corresponde al usuario
+
+    const slcPreference = await prisma.order.findFirst({
+      where: {
+        userId: Number(idUser),
+        idMP: preferenceId.toString()!,
+      },
+    });
+
+    if (!slcPreference) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "Preferencia no encontrada" });
     }
 
     const payment = new Payment(sdkMp);
 
-    const respPayment = await payment.get({ id: idPayment.toString() });
+    const respPayment = await payment.get({ id: paymentId.toString()! });
 
-    const slcOrden = await prisma.order.findFirst({
-      where: {
-        idMP: preferenceId.toString() || "",
-      },
-    });
-
-    if (respPayment && slcOrden) {
+    if (respPayment) {
       return res.status(200).json({
-        idOrden: Number(slcOrden.idOrder),
-        ...respPayment,
+        ok: true,
+        data: {
+          data: respPayment,
+        },
       });
     }
+
+    // const slcOrden = await prisma.order.findFirst({
+    //   where: {
+    //     idMP: preferenceId.toString() || "",
+    //   },
+    // });
+
+    // if (respPayment && slcOrden) {
+    //   return res.status(200).json({
+    //     idOrden: Number(slcOrden.idOrder),
+    //     ...respPayment,
+    //   });
+    // }
   } catch (error: any) {
     console.log(error);
     return res.status(500).json({

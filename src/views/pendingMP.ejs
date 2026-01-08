@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mercado Pago - Pago Pendiente</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+        overflow-x: hidden;
+      }
+
+      .bg-circle {
+        position: absolute;
+        background: white;
+        opacity: 0.08;
+        border-radius: 50%;
+        filter: blur(60px);
+      }
+
+      .bg-circle-1 {
+        top: 80px;
+        left: 40px;
+        width: 256px;
+        height: 256px;
+      }
+
+      .bg-circle-2 {
+        bottom: 80px;
+        right: 40px;
+        width: 384px;
+        height: 384px;
+      }
+
+      .container {
+        max-width: 512px;
+        width: 100%;
+        position: relative;
+        z-index: 10;
+      }
+
+      .card {
+        background: white;
+        border-radius: 24px;
+        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.3);
+        padding: 40px;
+        animation: slideUp 0.5s ease;
+      }
+
+      .icon-container {
+        display: flex;
+        justify-content: center;
+        margin-bottom: 32px;
+      }
+
+      .icon-wrapper {
+        position: relative;
+        width: 112px;
+        height: 112px;
+      }
+
+      .pulse-circle {
+        position: absolute;
+        inset: 0;
+        background: #f59e0b;
+        border-radius: 50%;
+        opacity: 0.2;
+        animation: pulse 2s ease infinite;
+      }
+
+      .main-circle {
+        position: absolute;
+        inset: 0;
+        background: #f59e0b;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .clock-icon {
+        width: 56px;
+        height: 56px;
+      }
+
+      .clock-icon circle {
+        fill: none;
+        stroke: white;
+        stroke-width: 3;
+      }
+
+      .clock-hand {
+        fill: none;
+        stroke: white;
+        stroke-width: 3;
+        stroke-linecap: round;
+        transform-origin: center;
+        animation: rotate 2s linear infinite;
+      }
+
+      .title {
+        text-align: center;
+        margin-bottom: 32px;
+      }
+
+      .title h1 {
+        font-size: 30px;
+        font-weight: bold;
+        color: #f59e0b;
+        margin-bottom: 8px;
+      }
+
+      .title p {
+        font-size: 16px;
+        color: #6b7280;
+      }
+
+      .status-box {
+        background: linear-gradient(to bottom right, #fef3c7, #fde68a);
+        border-radius: 16px;
+        padding: 24px;
+        margin-bottom: 24px;
+        text-align: center;
+        border: 2px solid #fcd34d;
+      }
+
+      .status-label {
+        font-size: 14px;
+        color: #92400e;
+        font-weight: 500;
+        margin-bottom: 8px;
+      }
+
+      .status-message {
+        font-size: 18px;
+        font-weight: 600;
+        color: #d97706;
+        margin-bottom: 8px;
+      }
+
+      .status-detail {
+        font-size: 14px;
+        color: #78350f;
+      }
+
+      .amount-box {
+        background: #f9fafb;
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 24px;
+        text-align: center;
+      }
+
+      .amount-label {
+        font-size: 14px;
+        color: #6b7280;
+        margin-bottom: 4px;
+      }
+
+      .amount-value {
+        font-size: 28px;
+        font-weight: bold;
+        color: #374151;
+      }
+
+      .payment-method-box {
+        background: linear-gradient(to bottom right, #fef3c7, #fde68a);
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 24px;
+        border: 1px solid #fcd34d;
+      }
+
+      .payment-method-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #92400e;
+        margin-bottom: 12px;
+      }
+
+      .payment-instructions {
+        font-size: 14px;
+        color: #78350f;
+        line-height: 1.6;
+      }
+
+      .barcode-container {
+        background: white;
+        border-radius: 8px;
+        padding: 16px;
+        margin-top: 12px;
+        text-align: center;
+      }
+
+      .barcode-label {
+        font-size: 12px;
+        color: #6b7280;
+        margin-bottom: 8px;
+      }
+
+      .barcode-number {
+        font-family: "Courier New", monospace;
+        font-size: 16px;
+        font-weight: bold;
+        color: #111827;
+        margin-bottom: 12px;
+        letter-spacing: 1px;
+      }
+
+      #barcode {
+        max-width: 100%;
+        height: auto;
+      }
+
+      .details-box {
+        background: #f9fafb;
+        border-radius: 16px;
+        padding: 20px;
+        margin-bottom: 24px;
+      }
+
+      .detail-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 0;
+        border-bottom: 1px solid #e5e7eb;
+      }
+
+      .detail-row:last-child {
+        border-bottom: none;
+      }
+
+      .detail-label {
+        font-size: 14px;
+        color: #4b5563;
+      }
+
+      .detail-value {
+        font-size: 14px;
+        font-weight: 600;
+        color: #111827;
+      }
+
+      .detail-value.mono {
+        font-family: "Courier New", monospace;
+      }
+
+      .timeline-box {
+        background: #eff6ff;
+        border-radius: 12px;
+        padding: 20px;
+        margin-bottom: 24px;
+        border: 1px solid #bfdbfe;
+      }
+
+      .timeline-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #1e40af;
+        margin-bottom: 16px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .timeline-icon {
+        width: 20px;
+        height: 20px;
+      }
+
+      .timeline-steps {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .timeline-step {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+      }
+
+      .step-number {
+        min-width: 28px;
+        height: 28px;
+        background: #3b82f6;
+        color: white;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .step-content {
+        flex: 1;
+        padding-top: 4px;
+      }
+
+      .step-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #1e3a8a;
+        margin-bottom: 2px;
+      }
+
+      .step-description {
+        font-size: 13px;
+        color: #475569;
+      }
+
+      .info-box {
+        background: #fef3c7;
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 24px;
+        border: 1px solid #fcd34d;
+      }
+
+      .info-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #92400e;
+        margin-bottom: 8px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .info-icon {
+        width: 20px;
+        height: 20px;
+      }
+
+      .info-list {
+        list-style: none;
+        padding-left: 0;
+      }
+
+      .info-list li {
+        font-size: 14px;
+        color: #78350f;
+        margin-bottom: 6px;
+        padding-left: 20px;
+        position: relative;
+      }
+
+      .info-list li:before {
+        content: "•";
+        position: absolute;
+        left: 8px;
+        color: #f59e0b;
+      }
+
+      .info-list li:last-child {
+        margin-bottom: 0;
+      }
+
+      .button-group {
+        display: flex;
+        gap: 12px;
+        flex-direction: column;
+      }
+
+      .btn {
+        width: 100%;
+        padding: 14px 16px;
+        font-weight: 600;
+        border-radius: 8px;
+        border: none;
+        cursor: pointer;
+        font-size: 16px;
+        transition: all 0.3s ease;
+      }
+
+      .btn-primary {
+        background: #f59e0b;
+        color: white;
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: #d97706;
+        transform: translateY(-1px);
+        box-shadow: 0 4px 12px rgba(245, 158, 11, 0.3);
+      }
+
+      .btn-secondary {
+        background: #f3f4f6;
+        color: #374151;
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        background: #e5e7eb;
+        transform: translateY(-1px);
+      }
+
+      .btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      @keyframes slideUp {
+        from {
+          opacity: 0;
+          transform: translateY(30px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          transform: scale(1);
+          opacity: 0.2;
+        }
+        50% {
+          transform: scale(1.1);
+          opacity: 0.1;
+        }
+      }
+
+      @keyframes rotate {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (max-width: 640px) {
+        .card {
+          padding: 24px;
+        }
+
+        .title h1 {
+          font-size: 24px;
+        }
+
+        .amount-value {
+          font-size: 24px;
+        }
+
+        .barcode-number {
+          font-size: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body id="body">
+    <div class="bg-circle bg-circle-1"></div>
+    <div class="bg-circle bg-circle-2"></div>
+
+    <div class="container">
+      <div class="card">
+        <div class="icon-container">
+          <div class="icon-wrapper">
+            <div class="pulse-circle"></div>
+            <div class="main-circle">
+              <svg class="clock-icon" viewBox="0 0 52 52">
+                <circle cx="26" cy="26" r="22" />
+                <path class="clock-hand" d="M26 26 L26 12" />
+                <path
+                  d="M26 26 L34 26"
+                  stroke="white"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="title">
+          <h1 id="mainTitle">Pago Pendiente</h1>
+          <p id="mainSubtitle">Tu pago está siendo procesado</p>
+        </div>
+
+        <div class="status-box">
+          <p class="status-label">Estado del pago</p>
+          <p class="status-message" id="statusMessage">
+            Esperando confirmación
+          </p>
+          <p class="status-detail" id="statusDetail">
+            Recibirás una notificación cuando se complete
+          </p>
+        </div>
+
+        <div class="amount-box">
+          <p class="amount-label">Monto</p>
+          <p class="amount-value" id="amount">$0.00</p>
+        </div>
+
+        <!-- Sección de método de pago (se mostrará condicionalmente) -->
+        <div
+          class="payment-method-box"
+          id="paymentMethodBox"
+          style="display: none"
+        >
+          <p class="payment-method-title" id="paymentMethodTitle">
+            Completa tu pago
+          </p>
+          <p class="payment-instructions" id="paymentInstructions"></p>
+
+          <!-- Código de barras para pagos en efectivo -->
+          <div
+            class="barcode-container"
+            id="barcodeContainer"
+            style="display: none"
+          >
+            <p class="barcode-label">Código de barras</p>
+            <svg id="barcode"></svg>
+            <p class="barcode-number" id="barcodeNumber"></p>
+          </div>
+        </div>
+
+        <div class="details-box">
+          <div class="detail-row">
+            <span class="detail-label">Número de orden</span>
+            <span id="orderId" class="detail-value">-</span>
+          </div>
+
+          <div class="detail-row">
+            <span class="detail-label">ID de transacción</span>
+            <span id="transactionId" class="detail-value mono">-</span>
+          </div>
+
+          <div class="detail-row">
+            <span class="detail-label">Fecha y hora</span>
+            <span id="creationDate" class="detail-value">-</span>
+          </div>
+
+          <div class="detail-row">
+            <span class="detail-label">Estado</span>
+            <span class="detail-value" id="estado">-</span>
+          </div>
+
+          <div class="detail-row" id="expirationRow" style="display: none">
+            <span class="detail-label">Vence el</span>
+            <span id="expirationDate" class="detail-value">-</span>
+          </div>
+        </div>
+
+        <div class="timeline-box" id="timelineBox">
+          <div class="timeline-title">
+            <svg class="timeline-icon" fill="currentColor" viewBox="0 0 20 20">
+              <path
+                fill-rule="evenodd"
+                d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z"
+                clip-rule="evenodd"
+              />
+            </svg>
+            ¿Qué sigue?
+          </div>
+          <div class="timeline-steps" id="timelineSteps">
+            <!-- Los pasos se agregarán dinámicamente -->
+          </div>
+        </div>
+
+        <div class="info-box">
+          <div class="info-title">
+            <svg class="info-icon" fill="currentColor" viewBox="0 0 20 20">
+              <path
+                fill-rule="evenodd"
+                d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
+                clip-rule="evenodd"
+              />
+            </svg>
+            Información importante
+          </div>
+          <ul class="info-list" id="infoList">
+            <li>Te enviaremos un email cuando se confirme el pago</li>
+            <li>No realices un nuevo pago mientras este está pendiente</li>
+            <li>Guarda tu número de orden para seguimiento</li>
+          </ul>
+        </div>
+
+        <div class="button-group">
+          <button class="btn btn-primary" onclick="handleCheckStatus()">
+            Verificar Estado
+          </button>
+          <button class="btn btn-secondary" onclick="handleGoBack()">
+            Volver al inicio
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+
+    <script>
+      const body = document.getElementById("body");
+      const mainTitle = document.getElementById("mainTitle");
+      const mainSubtitle = document.getElementById("mainSubtitle");
+      const orderId = document.getElementById("orderId");
+      const transactionId = document.getElementById("transactionId");
+      const creationDate = document.getElementById("creationDate");
+      const estado = document.getElementById("estado");
+      const amount = document.getElementById("amount");
+      const statusMessage = document.getElementById("statusMessage");
+      const statusDetail = document.getElementById("statusDetail");
+      const paymentMethodBox = document.getElementById("paymentMethodBox");
+      const paymentMethodTitle = document.getElementById("paymentMethodTitle");
+      const paymentInstructions = document.getElementById(
+        "paymentInstructions"
+      );
+      const barcodeContainer = document.getElementById("barcodeContainer");
+      const barcodeNumber = document.getElementById("barcodeNumber");
+      const expirationRow = document.getElementById("expirationRow");
+      const expirationDate = document.getElementById("expirationDate");
+      const timelineSteps = document.getElementById("timelineSteps");
+      const infoList = document.getElementById("infoList");
+
+      const formatCurrency = (value) => {
+        return new Intl.NumberFormat("es-MX", {
+          style: "currency",
+          currency: "MXN",
+          minimumFractionDigits: 2,
+        }).format(value);
+      };
+
+      const getPendingInfo = (statusDetail, paymentTypeId) => {
+        const configs = {
+          pending_contingency: {
+            message: "Verificando Pago",
+            detail: "Estamos verificando tu pago con la entidad emisora",
+            timeline: [
+              {
+                title: "Verificación en proceso",
+                description: "Validando la transacción con tu banco",
+              },
+              {
+                title: "Confirmación",
+                description: "Recibirás un email cuando se confirme",
+              },
+              { title: "Completado", description: "Tu pedido será procesado" },
+            ],
+            info: [
+              "Este proceso puede tardar hasta 48 horas",
+              "Te notificaremos por email cualquier novedad",
+              "No es necesario realizar ninguna acción adicional",
+            ],
+          },
+          pending_review_manual: {
+            message: "Revisión Manual",
+            detail: "Tu pago está siendo revisado por nuestro equipo",
+            timeline: [
+              {
+                title: "Revisión en curso",
+                description: "Nuestro equipo está validando la información",
+              },
+              {
+                title: "Aprobación",
+                description: "Te contactaremos si necesitamos algo",
+              },
+              {
+                title: "Confirmación",
+                description: "Recibirás confirmación por email",
+              },
+            ],
+            info: [
+              "La revisión puede tardar de 1 a 3 días hábiles",
+              "Te contactaremos si necesitamos información adicional",
+              "Mantén tu email actualizado",
+            ],
+          },
+          pending_waiting_payment: {
+            message: "Esperando Pago",
+            detail: "Complete el pago según las instrucciones",
+            showPaymentMethod: true,
+            timeline: [
+              {
+                title: "Realiza el pago",
+                description: "Completa el pago en el punto autorizado",
+              },
+              {
+                title: "Procesamiento",
+                description: "El sistema procesará tu pago automáticamente",
+              },
+              {
+                title: "Confirmación",
+                description: "Recibirás tu comprobante por email",
+              },
+            ],
+            info: [
+              "Conserva tu comprobante de pago",
+              "El pago puede tardar hasta 24 horas en acreditarse",
+              "Paga antes de la fecha de vencimiento",
+            ],
+          },
+          pending_waiting_transfer: {
+            message: "Esperando Transferencia",
+            detail: "Realiza la transferencia según las instrucciones",
+            showPaymentMethod: true,
+            timeline: [
+              {
+                title: "Realiza la transferencia",
+                description: "Usa los datos bancarios proporcionados",
+              },
+              {
+                title: "Validación",
+                description: "Verificaremos el pago en 1-2 días hábiles",
+              },
+              {
+                title: "Confirmación",
+                description: "Te notificaremos cuando se confirme",
+              },
+            ],
+            info: [
+              "Guarda el comprobante de transferencia",
+              "Usa exactamente el monto indicado",
+              "Incluye el número de referencia en la transferencia",
+            ],
+          },
+          default: {
+            message: "Procesando Pago",
+            detail: "Tu pago está siendo procesado",
+            timeline: [
+              {
+                title: "Validación",
+                description: "Verificando la información del pago",
+              },
+              {
+                title: "Procesamiento",
+                description: "Procesando con la entidad financiera",
+              },
+              {
+                title: "Confirmación",
+                description: "Recibirás confirmación por email",
+              },
+            ],
+            info: [
+              "Este proceso puede tardar unos minutos",
+              "Recibirás un email de confirmación",
+              "No es necesario realizar ninguna acción",
+            ],
+          },
+        };
+
+        const config = configs[statusDetail] || configs.default;
+
+        // Configurar instrucciones de pago según el método
+        if (config.showPaymentMethod) {
+          if (paymentTypeId === "ticket" || paymentTypeId === "atm") {
+            config.paymentInstructions =
+              "Acude a cualquier punto autorizado y proporciona el código de barras para completar tu pago.";
+            config.paymentMethodTitle = "Paga en efectivo";
+            config.showBarcode = true;
+          } else if (paymentTypeId === "bank_transfer") {
+            config.paymentInstructions =
+              "Realiza una transferencia bancaria usando los datos proporcionados en tu email.";
+            config.paymentMethodTitle = "Transferencia bancaria";
+          } else {
+            config.paymentInstructions =
+              "Sigue las instrucciones enviadas a tu email para completar el pago.";
+            config.paymentMethodTitle = "Completa tu pago";
+          }
+        }
+
+        return config;
+      };
+
+      function updateTimeline(steps) {
+        timelineSteps.innerHTML = steps
+          .map(
+            (step, index) => `
+          <div class="timeline-step">
+            <div class="step-number">${index + 1}</div>
+            <div class="step-content">
+              <div class="step-title">${step.title}</div>
+              <div class="step-description">${step.description}</div>
+            </div>
+          </div>
+        `
+          )
+          .join("");
+      }
+
+      function updateInfoList(items) {
+        infoList.innerHTML = items.map((item) => `<li>${item}</li>`).join("");
+      }
+
+      function handleCheckStatus() {
+        console.log("Verificando estado del pago");
+        window.location.reload();
+      }
+
+      function handleGoBack() {
+        console.log("Volver al inicio");
+        window.location.href = "/";
+      }
+
+      document.addEventListener("DOMContentLoaded", async () => {
+        const params = new URLSearchParams(window.location.search);
+        const preferenceId = params.get("preference_id");
+        const paymentId = params.get("payment_id");
+
+        if (!preferenceId && !paymentId) {
+          alert("Id de pago no encontrado");
+          body.style.display = "none";
+          return;
+        }
+
+        body.style.display = "block";
+
+        try {
+          const response = await fetch(
+            `https://977b168e0530.ngrok-free.app/api/v1/mercadopago/getPaymentById?idPayment=${paymentId}&preferenceId=${preferenceId}`,
+            {
+              headers: {
+                Authorization: `Bearer ${localStorage.getItem("token") || ""}`,
+              },
+            }
+          );
+
+          if (response.status == 200) {
+            const data = await response.json();
+            const pendingInfo = getPendingInfo(
+              data.status_detail,
+              data.payment_type_id
+            );
+
+            // Actualizar información de estado
+            statusMessage.textContent = pendingInfo.message;
+            statusDetail.textContent = pendingInfo.detail;
+
+            // Actualizar detalles
+            orderId.innerHTML = `<span style="font-weight:bold">#${
+              data.idOrden || "-"
+            }</span>`;
+            transactionId.textContent = data.id || "-";
+            creationDate.textContent = data.date_created
+              ? new Date(data.date_created).toLocaleString()
+              : "-";
+            estado.textContent = "Pendiente";
+            estado.style.color = "#f59e0b";
+            amount.textContent = formatCurrency(data.transaction_amount || 0);
+
+            // Mostrar fecha de expiración si existe
+            if (data.date_of_expiration) {
+              expirationRow.style.display = "flex";
+              expirationDate.textContent = new Date(
+                data.date_of_expiration
+              ).toLocaleString();
+            }
+
+            // Mostrar método de pago si es necesario
+            if (pendingInfo.showPaymentMethod) {
+              paymentMethodBox.style.display = "block";
+              paymentMethodTitle.textContent = pendingInfo.paymentMethodTitle;
+              paymentInstructions.textContent = pendingInfo.paymentInstructions;
+
+              // Mostrar código de barras si existe
+              if (pendingInfo.showBarcode && data.barcode) {
+                barcodeContainer.style.display = "block";
+                barcodeNumber.textContent = data.barcode.content;
+
+                // Generar código de barras
+                try {
+                  JsBarcode("#barcode", data.barcode.content, {
+                    format: "CODE128",
+                    width: 2,
+                    height: 60,
+                    displayValue: false,
+                  });
+                } catch (error) {
+                  console.log("Error generando código de barras:", error);
+                }
+              }
+            }
+
+            // Actualizar timeline
+            if (pendingInfo.timeline) {
+              updateTimeline(pendingInfo.timeline);
+            }
+
+            // Actualizar información
+            if (pendingInfo.info) {
+              updateInfoList(pendingInfo.info);
+            }
+          }
+        } catch (error) {
+          console.log(error);
+          statusMessage.textContent = "Error al cargar la información";
+          statusDetail.textContent = "Por favor intenta nuevamente más tarde";
+        }
+      });
+    </script>
+  </body>
+</html>
