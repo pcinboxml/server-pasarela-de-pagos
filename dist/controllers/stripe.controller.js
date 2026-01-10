@@ -971,11 +971,24 @@ const cancelledCompra = async (req, res) => {
 exports.cancelledCompra = cancelledCompra;
 const updateStatusShipByOrden = async (req, res) => {
     try {
-        const { idShipment, status, idUser } = req.body;
-        if (!idShipment) {
+        const { idOrder, status, idUser } = req.body;
+        if (!idOrder) {
             return res.status(400).json({
                 ok: false,
                 message: "Falta la prop de idOrder en el body json",
+            });
+        }
+        const slcShipment = await prismaClient_1.prisma.shipments.findFirst({
+            where: {
+                orderId: Number(idOrder),
+            },
+        });
+        if (!slcShipment) {
+            return res
+                .status(400)
+                .json({
+                ok: false,
+                message: "Shipment no encontrado por orden " + idOrder,
             });
         }
         await prismaClient_1.prisma.shipments.update({
@@ -984,11 +997,11 @@ const updateStatusShipByOrden = async (req, res) => {
                 createdAt: new Date(),
             },
             where: {
-                idShipment: idShipment,
+                idShipment: Number(slcShipment?.idShipment),
             },
         });
         (0, socket_handler_1.emitToEvent)(String(idUser), "changeStatusShipment", {
-            idShipment,
+            idShipment: Number(slcShipment?.idShipment),
             status,
         });
         return res.status(200).json({
@@ -996,7 +1009,7 @@ const updateStatusShipByOrden = async (req, res) => {
             message: "Estatus actualizado",
             data: {
                 data: {
-                    idShipment,
+                    idShipment: Number(slcShipment?.idShipment),
                 },
             },
         });
@@ -1037,7 +1050,19 @@ const updateStatusPayByOrden = async (req, res) => {
                 userId: idUser,
             },
             data: {
-                status,
+                status: status == "failed"
+                    ? "rejected"
+                    : status == "paid"
+                        ? "paid"
+                        : status == "payment_pending" || status == "pending"
+                            ? "payment_pending"
+                            : status == "charged_back"
+                                ? "charged_back"
+                                : status == "cancelled"
+                                    ? "cancelled"
+                                    : status == "refunded"
+                                        ? "refunded"
+                                        : "rejected",
                 updatedAt: new Date(),
             },
         });
