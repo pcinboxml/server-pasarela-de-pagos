@@ -1131,26 +1131,42 @@ export const cancelledCompra = async (req: Request, res: Response) => {
 
 export const updateStatusShipByOrden = async (req: Request, res: Response) => {
   try {
-    const { idShipment, status, idUser } = req.body;
+    const { idOrder, status, idUser } = req.body;
 
-    if (!idShipment) {
+    if (!idOrder) {
       return res.status(400).json({
         ok: false,
         message: "Falta la prop de idOrder en el body json",
       });
     }
+
+    const slcShipment = await prisma.shipments.findFirst({
+      where: {
+        orderId: Number(idOrder),
+      },
+    });
+
+    if (!slcShipment) {
+      return res
+        .status(400)
+        .json({
+          ok: false,
+          message: "Shipment no encontrado por orden " + idOrder,
+        });
+    }
+
     await prisma.shipments.update({
       data: {
         status,
         createdAt: new Date(),
       },
       where: {
-        idShipment: idShipment,
+        idShipment: Number(slcShipment?.idShipment),
       },
     });
 
     emitToEvent(String(idUser), "changeStatusShipment", {
-      idShipment,
+      idShipment: Number(slcShipment?.idShipment),
       status,
     });
 
@@ -1159,7 +1175,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       message: "Estatus actualizado",
       data: {
         data: {
-          idShipment,
+          idShipment: Number(slcShipment?.idShipment),
         },
       },
     });
@@ -1203,7 +1219,20 @@ export const updateStatusPayByOrden = async (req: Request, res: Response) => {
         userId: idUser,
       },
       data: {
-        status,
+        status:
+          status == "failed"
+            ? "rejected"
+            : status == "paid"
+            ? "paid"
+            : status == "payment_pending" || status == "pending"
+            ? "payment_pending"
+            : status == "charged_back"
+            ? "charged_back"
+            : status == "cancelled"
+            ? "cancelled"
+            : status == "refunded"
+            ? "refunded"
+            : "rejected",
         updatedAt: new Date(),
       },
     });
