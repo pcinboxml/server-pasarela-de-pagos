@@ -68,12 +68,10 @@ export const preferencePago = async (req: Request, res: Response) => {
         },
 
         notification_url:
-          "https://colt-fierce-eugena.ngrok-free.dev/api/v1/mercadopago/webHookMP",
+          "https://53680b45b57c.ngrok-free.app/api/v1/mercadopago/webHookMP",
 
         back_urls: {
-          success: `https://8dd4c121bbde.ngrok-free.app/estatusMP`,
-          failure: `https://8dd4c121bbde.ngrok-free.app/estatusMP`,
-          pending: `https://8dd4c121bbde.ngrok-free.app/estatusMP`,
+          success: `https://colt-fierce-eugena.ngrok-free.dev/estatusMP`,
         },
         auto_return: "approved",
       },
@@ -85,7 +83,7 @@ export const preferencePago = async (req: Request, res: Response) => {
           idOrder: order.idOrder,
         },
         data: {
-          idPreferenceMP: response.id!,
+          idPreferenceMP: response.id!.toString(),
         },
       });
 
@@ -170,6 +168,8 @@ export const preferencePago = async (req: Request, res: Response) => {
         requiredFactura:
           order.requiredFactura && order.requiredFactura == 1 ? 1 : 0,
         createdAt: new Date(),
+        updatedAt: "",
+
         billing:
           slcUser?.billing && slcUser?.billing?.length > 0
             ? [
@@ -215,44 +215,46 @@ export const preferencePago = async (req: Request, res: Response) => {
 
 export const webHookMP = async (req: Request, res: Response) => {
   try {
-    //  const xSignature = req.headers['x-signature']
-    // const xRequestId = req.headers['x-request-id']
     const event = req.body;
+    const xSignature = req.headers["x-signature"];
+    const xRequestId = req.headers["x-request-id"];
+    const dataID = event?.id;
 
-    // const dataID = req.body.data?.id || req.query['data.id'] // ID del pago, de la orden comercial o del reclamo.
+    if (!xSignature || !xRequestId || !dataID) {
+      return res.status(400).send("Invalid request");
+    }
 
-    // if (!xSignature || !xRequestId || !dataID) {
-    //   console.warn('Incomplete webhook data', {
-    //     hasSignature: !!xSignature,
-    //     hasRequestId: !!xRequestId,
-    //     hasDataId: !!dataID,
-    //   })
+    const parts = !Array.isArray(xSignature)
+      ? xSignature.split(",").map((p: any) => p.trim())
+      : xSignature.map((p: any) => p.trim());
 
-    //   return res.status(400).send('Invalid request')
-    // }
+    let ts = "";
+    let hash = "";
 
-    // const secret = process.env.MP_CLIENT_SECRET_WEBHOOK || ""
+    for (const part of parts) {
+      const [key, value] = part.split("=");
+      if (key === "ts") ts = value;
+      if (key === "v1") hash = value;
+    }
 
-    // // Generate the manifest string
-    // const manifest = `id:${dataID};request-id:${xRequestId};ts:${ts};`
+    const secret = process.env.MP_CLIENT_SECRET!;
 
-    // // Create an HMAC signature
-    // const hmac = crypto.createHmac('sha256', secret)
-    // hmac.update(manifest)
+    const manifest = `id:${dataID};request-id:${xRequestId};ts:${ts};`;
 
-    // // Obtain the hash result as a hexadecimal string
-    // const calculatedHash = hmac.digest('hex')
+    const calculatedHash = crypto
+      .createHmac("sha256", secret)
+      .update(manifest)
+      .digest("hex");
 
-    // if (calculatedHash !== hash) {
-    //   console.warn('HMAC verification failed', {
-    //     calculatedHash,
-    //     receivedHash: hash,
-    //   })
+    if (calculatedHash !== hash) {
+      console.error("HMAC verification failed", {
+        calculatedHash,
+        hash,
+        manifest,
+      });
+      return res.status(400).send("Invalid signature");
+    }
 
-    //   return res.status(400).send('Invalid signature')
-    // }
-
-    console.log(event);
     const payment = new Payment(sdkMp);
 
     try {
@@ -395,6 +397,7 @@ export const webHookMP = async (req: Request, res: Response) => {
           method_pay: "mercadopago",
 
           totalAmount: slcOrder?.totalAmount,
+          updatedAt: slcOrder?.updatedAt || "",
 
           statusPay:
             respPayment.status == "rejected"
@@ -416,9 +419,9 @@ export const webHookMP = async (req: Request, res: Response) => {
         });
 
         emitEvent("updatedStock", dataNewStock);
-        emitEvent("removeProgressPay", {
-          idUser: Number(slcOrder?.userId),
-        });
+        // emitEvent("removeProgressPay", {
+        //   idUser: Number(slcOrder?.userId),
+        // });
         dataNewStock = [];
       });
 
@@ -464,29 +467,17 @@ export const getPaymentById = async (req: Request, res: Response) => {
 
     const respPayment = await payment.get({ id: paymentId.toString()! });
 
-    if (respPayment) {
-      return res.status(200).json({
-        ok: true,
-        data: {
-          data: respPayment,
-        },
-      });
+    if (!respPayment) {
+      return res.status(400).json({ ok: false, message: "Pago no encontrado" });
     }
 
-    // const slcOrden = await prisma.order.findFirst({
-    //   where: {
-    //     idMP: preferenceId.toString() || "",
-    //   },
-    // });
-
-    // if (respPayment && slcOrden) {
-    //   return res.status(200).json({
-    //     idOrden: Number(slcOrden.idOrder),
-    //     ...respPayment,
-    //   });
-    // }
+    return res.status(200).json({
+      ok: true,
+      data: {
+        data: respPayment,
+      },
+    });
   } catch (error: any) {
-    console.log(error);
     return res.status(500).json({
       ok: false,
       message: "Error interno del servidor",

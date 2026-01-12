@@ -149,6 +149,7 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
           requiredFactura:
             order.requiredFactura && order.requiredFactura == 1 ? 1 : 0,
           createdAt: new Date(),
+          updatedAt: "",
           billing:
             slcUser?.billing && slcUser?.billing?.length > 0
               ? [
@@ -210,36 +211,51 @@ export const getDataOrderOpenPay = async (req: Request, res: Response) => {
       });
     }
 
-    //Validar si es de Mercado Pago
-    if (idOrder) {
-      const slcOrder = await prisma.order.findFirst({
-        where: {
-          idOrder: Number(idOrder),
-        },
-      });
-
-      if (!slcOrder) {
-        return res
-          .status(400)
-          .json({ ok: false, message: `Orden ${idOrder} no encontrada` });
-      }
-
-      if (slcOrder.idPreferenceMP) {
-        //Pag[o] con Mercado Pago
-
-        const payment = new Payment(sdkMp);
-
-        const respPayment = await payment.get({
-          id: idTransaction.toString()!,
+    if (idTransaction) {
+      if (idOrder) {
+        const slcOrder = await prisma.order.findFirst({
+          where: {
+            idOrder: Number(idOrder),
+          },
         });
 
-        if (respPayment) {
-          return res.status(200).json({
-            ok: true,
-            data: {
-              data: respPayment,
-            },
+        if (!slcOrder) {
+          return res
+            .status(400)
+            .json({ ok: false, message: `Orden ${idOrder} no encontrada` });
+        }
+
+        if (slcOrder?.idPreferenceMP) {
+          //Pag[o] con Mercado Pago
+
+          const payment = new Payment(sdkMp);
+
+          const respPayment = await payment.get({
+            id: idTransaction.toString()!,
           });
+
+          if (respPayment) {
+            return res.status(200).json({
+              ok: true,
+              data: {
+                data: respPayment,
+              },
+            });
+          }
+        } else {
+          const resp = await ApiOpenPay.get(
+            `/${process.env.MERCHANT_ID_OPENPAY || ""}/charges/${idTransaction}`
+          );
+
+          if (resp.status == 200) {
+            return res.status(200).json({
+              ok: true,
+              message: "OK!",
+              data: {
+                data: resp.data,
+              },
+            });
+          }
         }
       } else {
         const resp = await ApiOpenPay.get(
@@ -256,11 +272,16 @@ export const getDataOrderOpenPay = async (req: Request, res: Response) => {
           });
         }
       }
+
+      //else {
+
+      //}
     } else {
-      return res.status(400).json({ ok: false, message: "Orden no detectada" });
+      return res
+        .status(400)
+        .json({ ok: false, message: "Transaccion no detectada" });
     }
   } catch (error: any) {
-    console.log(error);
     if (error.response.status == 404) {
       return res.status(404).json({
         ok: false,
@@ -438,6 +459,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
                 ? "transferencia_bancaria"
                 : "oxxo",
               status: "paid",
+              updatedAt: event?.transaction?.creation_date,
               payment_plan: event?.transaction?.payment_plan?.payments ?? null,
             },
           });
@@ -517,6 +539,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
               : "oxxo",
 
             totalAmount: slcOrder.totalAmount,
+            updatedAt: slcOrder?.updatedAt || "",
 
             statusPay:
               event.transaction.status == "charge_pending" ||
@@ -537,9 +560,9 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
           });
 
           emitEvent("updatedStock", dataNewStock);
-          emitEvent("removeProgressPay", {
-            idUser: Number(slcOrder?.userId),
-          });
+          // emitEvent("removeProgressPay", {
+          //   idUser: Number(slcOrder?.userId),
+          // });
           dataNewStock = [];
         });
       }
@@ -565,7 +588,10 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
 
           await tx.order.update({
             where: { idOrder: orderId },
-            data: { status: statusPay },
+            data: {
+              status: statusPay,
+              updatedAt: event?.transaction?.creation_date,
+            },
           });
 
           await tx.sales.updateMany({
@@ -580,29 +606,31 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
             },
           });
 
-          if (
-            event?.transaction?.status == "charge_pending" ||
-            event?.transaction?.status == "in_progress"
-          ) {
-            const slcCart = await tx.carts.findFirst({
-              where: { userId: slcOrder.userId },
-            });
+          const slcCart = await tx.carts.findFirst({
+            where: { userId: slcOrder.userId },
+          });
 
-            if (slcCart) {
-              await tx.cart_items.updateMany({
-                where: {
-                  carId: slcCart.idCart,
-                  productId: {
-                    in: slcSales.map((s) => Number(s.productId)),
-                  },
+          if (slcCart) {
+            await tx.cart_items.updateMany({
+              where: {
+                carId: slcCart.idCart,
+                productId: {
+                  in: slcSales.map((s) => Number(s.productId)),
                 },
-                data: { active: 0, quantity: 0 },
-              });
-              emitEvent("removeProgressPay", {
-                idUser: Number(slcOrder?.userId),
-              });
-            }
+              },
+              data: { active: 0, quantity: 0 },
+            });
+            // emitEvent("removeProgressPay", {
+            //   idUser: Number(slcOrder?.userId),
+            // });
           }
+
+          // if (
+          //   event?.transaction?.status == "charge_pending" ||
+          //   event?.transaction?.status == "in_progress"
+          // ) {
+
+          //  }
 
           const slcShipment = await tx.shipments.findFirst({
             where: { orderId },
@@ -631,6 +659,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
                 : "oxxo",
 
             totalAmount: slcOrder.totalAmount,
+            updatedAt: slcOrder?.updatedAt || "",
 
             statusPay:
               event.transaction.status == "charge_pending" ||
@@ -742,7 +771,6 @@ export const retryPaymentOpenPay = async (req: Request, res: Response) => {
       });
     }
   } catch (error: any) {
-    console.log(error);
     return res.status(500).json({
       ok: false,
       message: "Error al reintentar el pago",
