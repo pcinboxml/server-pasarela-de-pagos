@@ -68,10 +68,10 @@ export const preferencePago = async (req: Request, res: Response) => {
         },
 
         notification_url:
-          "https://53680b45b57c.ngrok-free.app/api/v1/mercadopago/webHookMP",
+          "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/mercadopago/webHookMP",
 
         back_urls: {
-          success: `https://colt-fierce-eugena.ngrok-free.dev/estatusMP`,
+          success: `${process.env.BASE_URL_APP_CLIENT || ""}/estatusMP`,
         },
         auto_return: "approved",
       },
