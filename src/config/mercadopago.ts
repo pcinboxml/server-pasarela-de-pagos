@@ -5,12 +5,12 @@ import { MercadoPagoConfig } from "mercadopago";
 dotenv.config({ path: ".env.prod" });
 
 export const sdkMp = new MercadoPagoConfig({
-  accessToken: process.env.MERCADOPAGO_ACCESS_TOKEN || "",
+  accessToken: process.env.MP_ACCESS_TOKEN || "",
 });
 
 export const clientMp = axios.create({
   baseURL: "https://api.mercadopago.com",
   headers: {
-    Authorization: `Bearer ${process.env.MERCADOPAGO_ACCESS_TOKEN || ""}`,
+    Authorization: `Bearer ${process.env.MP_ACCESS_TOKEN || ""}`,
   },
 });

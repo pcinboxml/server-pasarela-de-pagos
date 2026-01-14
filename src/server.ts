@@ -11,6 +11,7 @@ import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import { weebHook } from "./controllers/stripe.controller";
 import path from "path";
+import { webHookMP } from "./controllers/mercadopago.controller";
 
 dotenv.config({ path: ".env.prod" });
 
@@ -26,6 +27,7 @@ const allowedOrigins = [
   "https://pcinbox-client.vercel.app",
   "https://www.pcinbox.com.mx",
   "https://pcinbox-admin.vercel.app",
+  "https://22c0209a8f30.ngrok-free.app",
 ];
 
 // ✅ SOLO UN app.use(cors()), antes de todo
@@ -35,13 +37,6 @@ app.use(
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   })
-);
-
-// ⚠️ express.raw() para Stripe webhook (antes de express.json)
-app.post(
-  "/api/v1/stripe/webhookOxxo",
-  express.raw({ type: "application/json" }),
-  weebHook
 );
 
 // ⚙️ Otros middlewares
@@ -62,6 +57,12 @@ const io = new Server(server, {
 });
 app.set("socketio", io);
 setupSocket(io);
+
+app.post(
+  "/api/v1/mercadopago/webHookMP",
+  express.raw({ type: "application/json" }),
+  webHookMP
+);
 
 // 🚀 Rutas
 app.use("/api/v1/stripe", routesStripe);
