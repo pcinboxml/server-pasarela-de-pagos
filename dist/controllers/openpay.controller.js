@@ -8,11 +8,11 @@ const prismaClient_1 = require("../db/prismaClient");
 const openpay_1 = __importDefault(require("../config/openpay"));
 const socket_handler_1 = require("./../socket/socket.handler");
 const dotenv_1 = __importDefault(require("dotenv"));
-const sales_query_1 = require("../query/sales.query");
-const utils_1 = require("../services/utils");
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
 const ejs_1 = __importDefault(require("ejs"));
+const mercadopago_1 = require("../config/mercadopago");
+const mercadopago_2 = require("mercadopago");
 dotenv_1.default.config({ path: ".env.prod" });
 const generateLinkOpenPay = async (req, res) => {
     try {
@@ -124,6 +124,7 @@ const generateLinkOpenPay = async (req, res) => {
                     statusShip: "procesando",
                     requiredFactura: order.requiredFactura && order.requiredFactura == 1 ? 1 : 0,
                     createdAt: new Date(),
+                    updatedAt: "",
                     billing: slcUser?.billing && slcUser?.billing?.length > 0
                         ? [
                             {
@@ -174,22 +175,72 @@ const generateLinkOpenPay = async (req, res) => {
 exports.generateLinkOpenPay = generateLinkOpenPay;
 const getDataOrderOpenPay = async (req, res) => {
     try {
-        const { idTransaction } = req.body;
+        const { idTransaction, idOrder } = req.body;
         if (!idTransaction) {
             return res.status(400).json({
                 ok: false,
                 message: "Faltan campos por enviar en el body json",
             });
         }
-        const resp = await openpay_1.default.get(`/${process.env.MERCHANT_ID_OPENPAY || ""}/charges/${idTransaction}`);
-        if (resp.status == 200) {
-            return res.status(200).json({
-                ok: true,
-                message: "OK!",
-                data: {
-                    data: resp.data,
-                },
-            });
+        if (idTransaction) {
+            if (idOrder) {
+                const slcOrder = await prismaClient_1.prisma.order.findFirst({
+                    where: {
+                        idOrder: Number(idOrder),
+                    },
+                });
+                if (!slcOrder) {
+                    return res
+                        .status(400)
+                        .json({ ok: false, message: `Orden ${idOrder} no encontrada` });
+                }
+                if (slcOrder?.idPreferenceMP) {
+                    //Pag[o] con Mercado Pago
+                    const payment = new mercadopago_2.Payment(mercadopago_1.sdkMp);
+                    const respPayment = await payment.get({
+                        id: idTransaction.toString(),
+                    });
+                    if (respPayment) {
+                        return res.status(200).json({
+                            ok: true,
+                            data: {
+                                data: respPayment,
+                            },
+                        });
+                    }
+                }
+                else {
+                    const resp = await openpay_1.default.get(`/${process.env.MERCHANT_ID_OPENPAY || ""}/charges/${idTransaction}`);
+                    if (resp.status == 200) {
+                        return res.status(200).json({
+                            ok: true,
+                            message: "OK!",
+                            data: {
+                                data: resp.data,
+                            },
+                        });
+                    }
+                }
+            }
+            else {
+                const resp = await openpay_1.default.get(`/${process.env.MERCHANT_ID_OPENPAY || ""}/charges/${idTransaction}`);
+                if (resp.status == 200) {
+                    return res.status(200).json({
+                        ok: true,
+                        message: "OK!",
+                        data: {
+                            data: resp.data,
+                        },
+                    });
+                }
+            }
+            //else {
+            //}
+        }
+        else {
+            return res
+                .status(400)
+                .json({ ok: false, message: "Transaccion no detectada" });
         }
     }
     catch (error) {
@@ -344,6 +395,7 @@ const WebhookOpenPay = async (req, res) => {
                                     ? "transferencia_bancaria"
                                     : "oxxo",
                             status: "paid",
+                            updatedAt: event?.transaction?.creation_date,
                             payment_plan: event?.transaction?.payment_plan?.payments ?? null,
                         },
                     });
@@ -412,6 +464,7 @@ const WebhookOpenPay = async (req, res) => {
                                 ? "transferencia_bancaria"
                                 : "oxxo",
                         totalAmount: slcOrder.totalAmount,
+                        updatedAt: slcOrder?.updatedAt || "",
                         statusPay: event.transaction.status == "charge_pending" ||
                             event.transaction.status == "in_progress"
                             ? "payment_pending"
@@ -429,9 +482,9 @@ const WebhookOpenPay = async (req, res) => {
                         statusShip: "procesando",
                     });
                     (0, socket_handler_1.emitEvent)("updatedStock", dataNewStock);
-                    (0, socket_handler_1.emitEvent)("removeProgressPay", {
-                        idUser: Number(slcOrder?.userId),
-                    });
+                    // emitEvent("removeProgressPay", {
+                    //   idUser: Number(slcOrder?.userId),
+                    // });
                     dataNewStock = [];
                 });
             }
@@ -452,7 +505,10 @@ const WebhookOpenPay = async (req, res) => {
                                 : "rejected";
                     await tx.order.update({
                         where: { idOrder: orderId },
-                        data: { status: statusPay },
+                        data: {
+                            status: statusPay,
+                            updatedAt: event?.transaction?.creation_date,
+                        },
                     });
                     await tx.sales.updateMany({
                         where: { orderId },
@@ -464,26 +520,28 @@ const WebhookOpenPay = async (req, res) => {
                                     : "failed",
                         },
                     });
-                    if (event?.transaction?.status == "charge_pending" ||
-                        event?.transaction?.status == "in_progress") {
-                        const slcCart = await tx.carts.findFirst({
-                            where: { userId: slcOrder.userId },
-                        });
-                        if (slcCart) {
-                            await tx.cart_items.updateMany({
-                                where: {
-                                    carId: slcCart.idCart,
-                                    productId: {
-                                        in: slcSales.map((s) => Number(s.productId)),
-                                    },
+                    const slcCart = await tx.carts.findFirst({
+                        where: { userId: slcOrder.userId },
+                    });
+                    if (slcCart) {
+                        await tx.cart_items.updateMany({
+                            where: {
+                                carId: slcCart.idCart,
+                                productId: {
+                                    in: slcSales.map((s) => Number(s.productId)),
                                 },
-                                data: { active: 0, quantity: 0 },
-                            });
-                            (0, socket_handler_1.emitEvent)("removeProgressPay", {
-                                idUser: Number(slcOrder?.userId),
-                            });
-                        }
+                            },
+                            data: { active: 0, quantity: 0 },
+                        });
+                        // emitEvent("removeProgressPay", {
+                        //   idUser: Number(slcOrder?.userId),
+                        // });
                     }
+                    // if (
+                    //   event?.transaction?.status == "charge_pending" ||
+                    //   event?.transaction?.status == "in_progress"
+                    // ) {
+                    //  }
                     const slcShipment = await tx.shipments.findFirst({
                         where: { orderId },
                     });
@@ -505,6 +563,7 @@ const WebhookOpenPay = async (req, res) => {
                                 ? "transferencia_bancaria"
                                 : "oxxo",
                         totalAmount: slcOrder.totalAmount,
+                        updatedAt: slcOrder?.updatedAt || "",
                         statusPay: event.transaction.status == "charge_pending" ||
                             event.transaction.status == "in_progress"
                             ? "pending"
@@ -604,7 +663,6 @@ const retryPaymentOpenPay = async (req, res) => {
         }
     }
     catch (error) {
-        console.log(error);
         return res.status(500).json({
             ok: false,
             message: "Error al reintentar el pago",
@@ -633,69 +691,26 @@ const cancelledPaymantOpenPay = async (req, res) => {
                 message: `Orden ${idOrder} no encontrada`,
             });
         }
-        if (slcOrder.pay_method == "tarjeta_de_credito" ||
-            slcOrder.pay_method == "tarjeta_de_debito") {
-            const resp = await openpay_1.default.get(`/${process.env.MERCHANT_ID_OPENPAY}/charges?order_id=${idOrder}`);
-            if (resp.status == 200) {
-                const transactionId = resp.data[0]?.id;
-                const refund = await openpay_1.default.post(`/${process.env.MERCHANT_ID_OPENPAY}/charges/${transactionId}/refund`, {
-                    description: "Reembolso solicitado por el cliente",
-                });
-                if (refund.status == 200) {
-                    const slcSales = await prismaClient_1.prisma.sales.findMany({
-                        where: {
-                            orderId: idOrder,
-                        },
-                    });
-                    await prismaClient_1.prisma.order.update({
-                        where: { idOrder: Number(idOrder) },
-                        data: {
-                            status: "cancelled",
-                            updatedAt: new Date(),
-                        },
-                    });
-                    await prismaClient_1.prisma.sales.updateMany({
-                        data: {
-                            status: "cancelled",
-                        },
-                        where: {
-                            userId: Number(userId),
-                            orderId: Number(idOrder),
-                            idSale: { in: slcSales.map((s) => Number(s.idSale)) },
-                        },
-                    });
-                    const slcShipment = await prismaClient_1.prisma.shipments.findMany({
-                        where: {
-                            orderId: Number(idOrder),
-                        },
-                    });
-                    await prismaClient_1.prisma.shipments.updateMany({
-                        data: {
-                            status: "cancelado",
-                            createdAt: new Date(),
-                        },
-                        where: {
-                            idShipment: { in: slcShipment.map((s) => Number(s.idShipment)) },
-                            orderId: Number(idOrder),
-                        },
-                    });
-                    const history = await prismaClient_1.prisma.$queryRawUnsafe((0, sales_query_1.querySalesWithStatus)(userId));
-                    (0, socket_handler_1.emitEvent)("cancelledCompra", {
-                        idOrder: Number(idOrder),
-                        idUser: Number(userId),
-                        status: "cancelado",
-                    });
-                    return res.status(200).json({
-                        ok: true,
-                        message: "Compra cancelada correctamente",
-                        data: {
-                            data: history ? (0, utils_1.parseBigInts)(history) : [],
-                        },
-                    });
-                }
+        if (slcOrder.idPayMP) {
+            //Cancelar compra de mercado pago
+            const payment = new mercadopago_2.Payment(mercadopago_1.sdkMp);
+            const result = await payment.get({ id: slcOrder?.idPayMP?.toString() });
+            if (!result) {
+                return res
+                    .status(400)
+                    .json({ ok: false, message: "Pago no encontrado" });
             }
-        }
-        else {
+            const paymentId = slcOrder?.idPayMP?.toString();
+            const refunded = new mercadopago_2.PaymentRefund(mercadopago_1.sdkMp);
+            const refundedMP = await refunded.create({
+                payment_id: paymentId?.toString(),
+            });
+            if (!refundedMP) {
+                return res.status(400).json({
+                    ok: false,
+                    message: "No se pudo procesar la cancelación del pago, comuniquese con PCinBOX",
+                });
+            }
             const slcSales = await prismaClient_1.prisma.sales.findMany({
                 where: {
                     orderId: idOrder,
@@ -729,11 +744,12 @@ const cancelledPaymantOpenPay = async (req, res) => {
                     createdAt: new Date(),
                 },
                 where: {
-                    idShipment: { in: slcShipment.map((s) => Number(s.idShipment)) },
+                    idShipment: {
+                        in: slcShipment.map((s) => Number(s.idShipment)),
+                    },
                     orderId: Number(idOrder),
                 },
             });
-            const history = await prismaClient_1.prisma.$queryRawUnsafe((0, sales_query_1.querySalesWithStatus)(userId));
             (0, socket_handler_1.emitEvent)("cancelledCompra", {
                 idOrder: Number(idOrder),
                 idUser: Number(userId),
@@ -743,9 +759,143 @@ const cancelledPaymantOpenPay = async (req, res) => {
                 ok: true,
                 message: "Compra cancelada correctamente",
                 data: {
-                    data: history ? (0, utils_1.parseBigInts)(history) : [],
+                    data: {
+                        idOrder: Number(idOrder),
+                        idUser: Number(userId),
+                        status: "cancelado",
+                    },
                 },
             });
+        }
+        else {
+            if (slcOrder.pay_method == "tarjeta_de_credito" ||
+                slcOrder.pay_method == "tarjeta_de_debito") {
+                const resp = await openpay_1.default.get(`/${process.env.MERCHANT_ID_OPENPAY}/charges?order_id=${idOrder}`);
+                if (resp.status == 200) {
+                    const transactionId = resp.data[0]?.id;
+                    const refund = await openpay_1.default.post(`/${process.env.MERCHANT_ID_OPENPAY}/charges/${transactionId}/refund`, {
+                        description: "Reembolso solicitado por el cliente",
+                    });
+                    if (refund.status == 200) {
+                        const slcSales = await prismaClient_1.prisma.sales.findMany({
+                            where: {
+                                orderId: idOrder,
+                            },
+                        });
+                        await prismaClient_1.prisma.order.update({
+                            where: { idOrder: Number(idOrder) },
+                            data: {
+                                status: "cancelled",
+                                updatedAt: new Date(),
+                            },
+                        });
+                        await prismaClient_1.prisma.sales.updateMany({
+                            data: {
+                                status: "cancelled",
+                            },
+                            where: {
+                                userId: Number(userId),
+                                orderId: Number(idOrder),
+                                idSale: { in: slcSales.map((s) => Number(s.idSale)) },
+                            },
+                        });
+                        const slcShipment = await prismaClient_1.prisma.shipments.findMany({
+                            where: {
+                                orderId: Number(idOrder),
+                            },
+                        });
+                        await prismaClient_1.prisma.shipments.updateMany({
+                            data: {
+                                status: "cancelado",
+                                createdAt: new Date(),
+                            },
+                            where: {
+                                idShipment: {
+                                    in: slcShipment.map((s) => Number(s.idShipment)),
+                                },
+                                orderId: Number(idOrder),
+                            },
+                        });
+                        // const history = await prisma.$queryRawUnsafe(
+                        //   querySalesWithStatus(userId)
+                        // );
+                        (0, socket_handler_1.emitEvent)("cancelledCompra", {
+                            idOrder: Number(idOrder),
+                            idUser: Number(userId),
+                            status: "cancelado",
+                        });
+                        return res.status(200).json({
+                            ok: true,
+                            message: "Compra cancelada correctamente",
+                            data: {
+                                data: {
+                                    idOrder: Number(idOrder),
+                                    idUser: Number(userId),
+                                    status: "cancelado",
+                                },
+                            },
+                        });
+                    }
+                }
+            }
+            else {
+                const slcSales = await prismaClient_1.prisma.sales.findMany({
+                    where: {
+                        orderId: idOrder,
+                    },
+                });
+                await prismaClient_1.prisma.order.update({
+                    where: { idOrder: Number(idOrder) },
+                    data: {
+                        status: "cancelled",
+                        updatedAt: new Date(),
+                    },
+                });
+                await prismaClient_1.prisma.sales.updateMany({
+                    data: {
+                        status: "cancelled",
+                    },
+                    where: {
+                        userId: Number(userId),
+                        orderId: Number(idOrder),
+                        idSale: { in: slcSales.map((s) => Number(s.idSale)) },
+                    },
+                });
+                const slcShipment = await prismaClient_1.prisma.shipments.findMany({
+                    where: {
+                        orderId: Number(idOrder),
+                    },
+                });
+                await prismaClient_1.prisma.shipments.updateMany({
+                    data: {
+                        status: "cancelado",
+                        createdAt: new Date(),
+                    },
+                    where: {
+                        idShipment: { in: slcShipment.map((s) => Number(s.idShipment)) },
+                        orderId: Number(idOrder),
+                    },
+                });
+                // const history = await prisma.$queryRawUnsafe(
+                //   querySalesWithStatus(userId)
+                // );
+                (0, socket_handler_1.emitEvent)("cancelledCompra", {
+                    idOrder: Number(idOrder),
+                    idUser: Number(userId),
+                    status: "cancelado",
+                });
+                return res.status(200).json({
+                    ok: true,
+                    message: "Compra cancelada correctamente",
+                    data: {
+                        data: {
+                            idOrder: Number(idOrder),
+                            idUser: Number(userId),
+                            status: "cancelado",
+                        },
+                    },
+                });
+            }
         }
     }
     catch (error) {

@@ -14,8 +14,8 @@ const view_route_1 = __importDefault(require("./routes/view.route"));
 const openpay_route_1 = __importDefault(require("./routes/openpay.route"));
 const socket_io_1 = require("socket.io");
 const socket_handler_1 = require("./socket/socket.handler");
-const stripe_controller_1 = require("./controllers/stripe.controller");
 const path_1 = __importDefault(require("path"));
+const mercadopago_controller_1 = require("./controllers/mercadopago.controller");
 dotenv_1.default.config({ path: ".env.prod" });
 const app = (0, express_1.default)();
 const server = http_1.default.createServer(app);
@@ -28,6 +28,7 @@ const allowedOrigins = [
     "https://pcinbox-client.vercel.app",
     "https://www.pcinbox.com.mx",
     "https://pcinbox-admin.vercel.app",
+    "https://22c0209a8f30.ngrok-free.app",
 ];
 // ✅ SOLO UN app.use(cors()), antes de todo
 app.use((0, cors_1.default)({
@@ -35,8 +36,6 @@ app.use((0, cors_1.default)({
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
 }));
-// ⚠️ express.raw() para Stripe webhook (antes de express.json)
-app.post("/api/v1/stripe/webhookOxxo", express_1.default.raw({ type: "application/json" }), stripe_controller_1.weebHook);
 // ⚙️ Otros middlewares
 app.use(express_1.default.urlencoded({ extended: true }));
 app.use(express_1.default.json());
@@ -53,6 +52,7 @@ const io = new socket_io_1.Server(server, {
 });
 app.set("socketio", io);
 (0, socket_handler_1.setupSocket)(io);
+app.post("/api/v1/mercadopago/webHookMP", express_1.default.raw({ type: "application/json" }), mercadopago_controller_1.webHookMP);
 // 🚀 Rutas
 app.use("/api/v1/stripe", stripe_route_1.default);
 app.use("/api/v1/codeOxxo", codeOxxo_route_1.default);
