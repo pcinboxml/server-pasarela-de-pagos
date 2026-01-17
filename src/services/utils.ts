@@ -22,8 +22,8 @@ export function mapBrandToPaymentMethodId(brand: string): string | null {
 export function parseBigInts(obj: any) {
   return JSON.parse(
     JSON.stringify(obj, (key, value) =>
-      typeof value === "bigint" ? Number(value) : value
-    )
+      typeof value === "bigint" ? Number(value) : value,
+    ),
   );
 }
 
@@ -43,3 +43,7 @@ export const sendEmail = async (subject: string, text: string) => {
     throw error;
   }
 };
+
+export function calcularVolumen(product: any) {
+  return product.width * product.height * product.length;
+}

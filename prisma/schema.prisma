@@ -147,7 +147,9 @@ model order {
   updatedAt             DateTime?              @db.DateTime(0)
   requiredFactura       Int?                   @db.TinyInt
   active                Int?                   @default(1) @db.TinyInt
+  storeId               Int?
   users                 users                  @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "fk_userId_order")
+  purchases             purchases[]
   refunds               refunds[]
   sales                 sales[]
   shipments             shipments[]
@@ -414,6 +416,19 @@ model shippingbyzone {
   name             String @db.VarChar(255)
   price            Float
   active           Int?   @default(1) @db.TinyInt
+}
+
+model purchases {
+  idPurchases Int       @id @default(autoincrement())
+  idOrder     BigInt?
+  storeId     Int?
+  products    Json?
+  purchaseId  Int?
+  invoiceId   Int?
+  createdAt   DateTime? @default(now()) @db.DateTime(0)
+  order       order?    @relation(fields: [idOrder], references: [idOrder], onDelete: NoAction, onUpdate: NoAction, map: "fk_purchases_idOrder")
+
+  @@index([idOrder], map: "fk_purchases_idOrder_idx")
 }
 
 enum carts_status {
