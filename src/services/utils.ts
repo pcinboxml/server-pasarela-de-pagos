@@ -1,6 +1,8 @@
 import dotenv from "dotenv";
-
+import { v4 as uuidv4 } from "uuid";
 import sgMail from "@sendgrid/mail";
+import { customAlphabet } from "nanoid";
+
 sgMail.setApiKey(process.env.KEY_SENDGRID || "");
 
 dotenv.config({ path: ".env.prod" });
@@ -47,3 +49,18 @@ export const sendEmail = async (subject: string, text: string) => {
 export function calcularVolumen(product: any) {
   return product.width * product.height * product.length;
 }
+
+// Función que genera un número de guía a partir de UUID
+export function generateNumberFromUUID(length = 10) {
+  const uuid = uuidv4(); // ej: '3b12f1df-5232-4c75-b2e1-5f3a1c4d3f87'
+  const numbersOnly = uuid.replace(/\D/g, ""); // elimina letras
+  return numbersOnly.slice(0, length); // recortamos a la longitud deseada
+}
+
+export const normalizeStoreId = (storeId: any): number | null => {
+  if (storeId === null || storeId === "null" || storeId === undefined) {
+    return null;
+  }
+  const n = Number(storeId);
+  return isNaN(n) ? null : n;
+};

@@ -25,8 +25,8 @@ router.post("/paymentWithCard", paymentWithCard);
 router.post("/paymentInSucursal", paymentInSucursal);
 // router.post("/refundPayment", refundPayment);
 router.post("/cancelledCompra", cancelledCompra);
-router.post("/updateStatusShipByOrden", updateStatusShipByOrden);
-router.post("/updateStatusPayByOrden", updateStatusPayByOrden);
+// router.post("/updateStatusShipByOrden", updateStatusShipByOrden);
+// router.post("/updateStatusPayByOrden", updateStatusPayByOrden);
 router.post("/removeCardByUser", removeCardByUser);
 
 export default router;

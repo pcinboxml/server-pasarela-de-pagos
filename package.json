@@ -54,10 +54,12 @@
     "luxon": "^3.7.2",
     "mercadopago": "^2.9.0",
     "mysql2": "^3.14.5",
+    "nanoid": "^5.1.6",
     "openpay": "^1.0.5",
     "puppeteer": "^24.34.0",
     "puppeteer-core": "^10.4.0",
     "socket.io": "^4.8.1",
-    "stripe": "^18.5.0"
+    "stripe": "^18.5.0",
+    "uuid": "^13.0.0"
   }
 }

@@ -3,32 +3,35 @@ import dotenv from "dotenv";
 
 dotenv.config({ path: ".env.prod" });
 
-const clientDico = axios.create({
+export const clientDico = axios.create({
   baseURL: process.env?.BASE_URL_API_DICOTECH || "",
   headers: {
     "Content-Type": "application/json",
   },
 });
 
-clientDico.interceptors.request.use(
-  (config) => {
-    if (config.data) {
-      config.data = {
-        headers: {
-          auth: {
-            user_key: process.env.CLAVE_DICOTECH || "",
-            password: process.env.PASSWORD_DICOTECH || "",
-          },
-          ...config.data.headers,
+clientDico.interceptors.request.use((config) => {
+  if (config.data) {
+    config.data = {
+      headers: {
+        auth: {
+          user_key: Number(process.env.CLAVE_DICOTECH),
+          password: process.env.PASSWORD_DICOTECH,
         },
-        ...config.data.request,
-      };
-    }
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  },
-);
+      },
+      request: config.data,
+    };
+  }
+  return config;
+});
 
-export default clientDico;
+export const BRANCHES_DICO: { id: number; name: string }[] = [
+  { id: 4, name: "Arboledas" },
+  { id: 1, name: "dicotech" },
+  { id: 3, name: "Zacatecas" },
+  { id: 16, name: "gdl" },
+  { id: 26, name: "dicoags2" },
+  { id: 7, name: "leon" },
+  { id: 22, name: "talentland" },
+  { id: 35, name: "pn" },
+];

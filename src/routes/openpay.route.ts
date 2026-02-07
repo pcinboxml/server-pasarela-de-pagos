@@ -9,6 +9,8 @@ import {
   retryLinkPayOnline,
   changeStatusShipOrdenInvitado,
   linkHtmlOnline,
+  updateStatusShipByOrden,
+  updateStatusPayByOrden,
 } from "../controllers/openpay.controller";
 
 import { MiddleAuthRoute } from "../middleware/index.middleware";
@@ -24,14 +26,21 @@ router.post("/retryPaymentOpenPay", MiddleAuthRoute, retryPaymentOpenPay);
 router.post(
   "/cancelledPaymantOpenPay",
   MiddleAuthRoute,
-  cancelledPaymantOpenPay
+  cancelledPaymantOpenPay,
 );
 
 router.post(
   "/changeStatusShipOrdenInvitado",
   MiddleAuthRoute,
-  changeStatusShipOrdenInvitado
+  changeStatusShipOrdenInvitado,
 );
+
+router.post(
+  "/updateStatusShipByOrden",
+  MiddleAuthRoute,
+  updateStatusShipByOrden,
+);
+router.post("/updateStatusPayByOrden", MiddleAuthRoute, updateStatusPayByOrden);
 
 //Sin Middleware
 router.post("/linkPayOnline", linkPayOnline);
