@@ -552,6 +552,15 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
       return res.sendStatus(200);
     }
 
+    const pay_method: any = resolvePayMethod(event);
+
+    await prisma.order.update({
+      where: { idOrder: Number(orderId) },
+      data: {
+        pay_method: pay_method,
+      },
+    });
+
     const slcSales = await prisma.sales.findMany({
       where: { orderId: Number(orderId) },
       include: { products: true, shipments: true },
@@ -598,6 +607,21 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
         event.type === "charge.succeeded" &&
         event.transaction.status !== "refunded"
       ) {
+        // -------- CARRITO --------
+        const slcCart = await prisma.carts.findFirst({
+          where: { userId: slcOrder.userId },
+        });
+
+        if (slcCart) {
+          await prisma.cart_items.updateMany({
+            where: {
+              carId: slcCart.idCart,
+              productId: { in: slcSales.map((s) => Number(s.productId)) },
+            },
+            data: { active: 0, quantity: 0 },
+          });
+        }
+
         // OPTIMIZACIÓN: Actualizar todo el stock de productos en una sola consulta
         const productUpdates = slcSales.map((sale) => ({
           where: { idProduct: Number(sale.productId) },
@@ -656,6 +680,11 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
           idProduct: Number(sale.productId),
           stock: Number(sale.quantity),
         }));
+        emitToEvent(
+          `user-${slcOrder.userId}`,
+          "removeStorageProgressPay2",
+          true,
+        );
       }
 
       // -------- CARRITO --------
