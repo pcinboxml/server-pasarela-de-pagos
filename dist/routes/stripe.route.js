@@ -12,8 +12,8 @@ router.post("/paymentWithCard", stripe_controller_1.paymentWithCard);
 router.post("/paymentInSucursal", stripe_controller_1.paymentInSucursal);
 // router.post("/refundPayment", refundPayment);
 router.post("/cancelledCompra", stripe_controller_1.cancelledCompra);
-router.post("/updateStatusShipByOrden", stripe_controller_1.updateStatusShipByOrden);
-router.post("/updateStatusPayByOrden", stripe_controller_1.updateStatusPayByOrden);
+// router.post("/updateStatusShipByOrden", updateStatusShipByOrden);
+// router.post("/updateStatusPayByOrden", updateStatusPayByOrden);
 router.post("/removeCardByUser", stripe_controller_1.removeCardByUser);
 exports.default = router;
 //# sourceMappingURL=stripe.route.js.map

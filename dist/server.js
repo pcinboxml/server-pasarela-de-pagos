@@ -29,6 +29,9 @@ const allowedOrigins = [
     "https://www.pcinbox.com.mx",
     "https://pcinbox-admin.vercel.app",
     "https://22c0209a8f30.ngrok-free.app",
+    "http://192.168.0.107:3000",
+    "https://colt-fierce-eugena.ngrok-free.dev",
+    "https://interpervasive-unbotanical-kinsley.ngrok-free.dev",
 ];
 // ✅ SOLO UN app.use(cors()), antes de todo
 app.use((0, cors_1.default)({
@@ -59,6 +62,21 @@ app.use("/api/v1/codeOxxo", codeOxxo_route_1.default);
 app.use("/api/v1/mercadopago", mercadopago_route_1.default);
 app.use("/api/v1/views", view_route_1.default);
 app.use("/api/v1/openpay", openpay_route_1.default);
+// app.post("/api/v1/testNodeMailer", async (req, res) => {
+//   try {
+//     await sendEmailMailer("Intento de envio de correo", "prueba");
+//     return res.status(200).json({
+//       ok: true,
+//       message: "Correo gratis enviado.",
+//     });
+//   } catch (error: any) {
+//     console.log(error);
+//     return res.status(500).json({
+//       ok: false,
+//       message: "Error " + error.message,
+//     });
+//   }
+// });
 // 🔊 Start server
 server.listen(process.env.PORT, () => {
     console.log(`Server running in the port ${process.env.PORT} pasarela de pagos`);
