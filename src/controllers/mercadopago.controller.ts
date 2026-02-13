@@ -74,14 +74,14 @@ export const preferencePago = async (req: Request, res: Response) => {
           idUser: Number(userId),
         },
 
-        // notification_url:
-        //   "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/mercadopago/webHookMP",
         notification_url:
-          "https://bbb4-177-245-254-110.ngrok-free.app/api/v1/mercadopago/webHookMP",
+          "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/mercadopago/webHookMP",
+        // notification_url:
+        //   "https://bbb4-177-245-254-110.ngrok-free.app/api/v1/mercadopago/webHookMP", //Pruebas
 
         back_urls: {
-          success: "https://colt-fierce-eugena.ngrok-free.dev/estatusMP",
-          //  success: `${process.env.BASE_URL_APP_CLIENT || ""}/estatusMP`,
+          // success: "https://colt-fierce-eugena.ngrok-free.dev/estatusMP", //Pruebas
+          success: `${process.env.BASE_URL_APP_CLIENT || ""}/estatusMP`,
         },
         auto_return: "approved",
       },
