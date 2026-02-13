@@ -8,7 +8,7 @@ export const setupSocket = (
     DefaultEventsMap,
     DefaultEventsMap,
     any
-  >
+  >,
 ) => {
   // Asignamos la instancia de socket.io globalmente
   io = socketServer;

@@ -16,6 +16,7 @@ import { link_pagos_status } from "@prisma/client";
 import { sdkMp } from "../config/mercadopago";
 import { Payment, PaymentRefund } from "mercadopago";
 import { clientDico, BRANCHES_DICO } from "./../config/dicotech";
+import { sendEmailMailer } from "./../config/nodemailer";
 
 dotenv.config({ path: ".env.prod" });
 
@@ -681,7 +682,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
           stock: Number(sale.quantity),
         }));
         emitToEvent(
-          `user-${slcOrder.userId}`,
+          `user-${Number(slcOrder.userId)}`,
           "removeStorageProgressPay2",
           true,
         );
@@ -731,8 +732,8 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
                 .some((sb) => sb?.name === bd?.name),
             );
             return {
-              code: "MTLEDLG19M38A-B",
-              // code: s.products?.idProductExt?.toString(),
+              //code: "MTLEDLG19M38A-B" //Pruebas,
+              code: s.products?.idProductExt?.toString(),
               quantity: Number(s.quantity),
               price: Number(s.products?.price),
               sucursal: getNameBranche?.name || null,
@@ -746,8 +747,8 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
             clientDico.post("/services/create-purchase", {
               order: {
                 id: String(slcOrder.idOrder),
-                store: 4,
-                //   store: item?.storeId,
+                //store: 4 //Pruebas,
+                store: Number(item?.storeId),
                 items: [item],
               },
             }),
@@ -766,9 +767,9 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
                   productId: Number(itemsProviderDicotech[index]?.idProduct),
                 },
                 data: {
-                  // shipmentId: slcShipment[index]?.idShipment
-                  //   ? Number(slcShipment[index]?.idShipment)
-                  //   : 0,
+                  shipmentId: slcShipment[index]?.idShipment
+                    ? Number(slcShipment[index]?.idShipment)
+                    : 0,
                   purchaseId:
                     dataRes.data?.response?.data?.purchase_id.toString(),
                   invoiceNumber:
@@ -821,26 +822,33 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
                         data: { trackingNumber: uniqueGuia },
                       });
 
-                      console.log(`Tracking actualizado: ${uniqueGuia}`);
-                    } else {
-                      console.warn(
-                        `No se pudo actualizar tracking: ${uniqueGuia}`,
-                      );
+                      /// console.log(`Tracking actualizado: ${uniqueGuia}`);
                     }
+                    // else {
+                    //   console.warn(
+                    //     `No se pudo actualizar tracking: ${uniqueGuia}`,
+                    //   );
+                    // }
                   } catch (error) {
-                    console.error(
-                      "Error al enviar tracking a cliente externo:",
-                      error,
+                    await sendEmailMailer(
+                      JSON.stringify(error),
+                      "Ha ocurrido un error en el endpoint de services/create-purchase",
                     );
+
                     // Aquí podrías usar una cola de retrabajo (queue) para reintentar más tarde.
                   }
                 }
               }
+            } else {
+              await sendEmailMailer(
+                JSON.stringify(dataRes),
+                "Ha ocurrido un error en el endpoint de services/create-purchase",
+              );
             }
           });
 
           emitToEvent(
-            `user-${slcOrder.userId}`,
+            `user-${Number(slcOrder.userId)}`,
             "removeStorageProgressPay2",
             true,
           );
@@ -1018,11 +1026,11 @@ export const cancelledPaymantOpenPay = async (req: Request, res: Response) => {
         });
       }
 
-      const slcSales = await prisma.sales.findMany({
-        where: {
-          orderId: idOrder,
-        },
-      });
+      // const slcSales = await prisma.sales.findMany({
+      //   where: {
+      //     orderId: idOrder,
+      //   },
+      // });
 
       await prisma.order.update({
         where: { idOrder: Number(idOrder) },
@@ -1039,15 +1047,15 @@ export const cancelledPaymantOpenPay = async (req: Request, res: Response) => {
         where: {
           userId: Number(userId),
           orderId: Number(idOrder),
-          idSale: { in: slcSales.map((s) => Number(s.idSale)) },
+          //  idSale: { in: slcSales.map((s) => Number(s.idSale)) },
         },
       });
 
-      const slcShipment = await prisma.shipments.findMany({
-        where: {
-          orderId: Number(idOrder),
-        },
-      });
+      // const slcShipment = await prisma.shipments.findMany({
+      //   where: {
+      //     orderId: Number(idOrder),
+      //   },
+      // });
 
       await prisma.shipments.updateMany({
         data: {
@@ -1055,9 +1063,9 @@ export const cancelledPaymantOpenPay = async (req: Request, res: Response) => {
           createdAt: new Date(),
         },
         where: {
-          idShipment: {
-            in: slcShipment.map((s) => Number(s.idShipment)),
-          },
+          // idShipment: {
+          //   in: slcShipment.map((s) => Number(s.idShipment)),
+          // },
           orderId: Number(idOrder),
         },
       });
@@ -1107,21 +1115,17 @@ export const cancelledPaymantOpenPay = async (req: Request, res: Response) => {
             data: { status: "cancelled", updatedAt: new Date() },
           });
 
-          console.log("orderUpdate", orderUpdate);
-
           // Actualiza sales
           const salesUpdate = await prisma.sales.updateMany({
             where: { orderId: idOrder },
             data: { status: "cancelled" },
           });
-          console.log("salesUpdate", salesUpdate);
 
           // Actualiza shipments
           const shipmentsUpdate = await prisma.shipments.updateMany({
             where: { orderId: Number(idOrder) },
             data: { status: "cancelado" },
           });
-          console.log("shipmentsUpdate", shipmentsUpdate);
 
           emitEvent("cancelledCompra", {
             idOrder: Number(idOrder),
@@ -1143,11 +1147,11 @@ export const cancelledPaymantOpenPay = async (req: Request, res: Response) => {
           //}
         }
       } else {
-        const slcSales = await prisma.sales.findMany({
-          where: {
-            orderId: idOrder,
-          },
-        });
+        // const slcSales = await prisma.sales.findMany({
+        //   where: {
+        //     orderId: idOrder,
+        //   },
+        // });
 
         await prisma.order.update({
           where: { idOrder: Number(idOrder) },
@@ -1164,15 +1168,15 @@ export const cancelledPaymantOpenPay = async (req: Request, res: Response) => {
           where: {
             userId: Number(userId),
             orderId: Number(idOrder),
-            idSale: { in: slcSales.map((s) => Number(s.idSale)) },
+            //  idSale: { in: slcSales.map((s) => Number(s.idSale)) },
           },
         });
 
-        const slcShipment = await prisma.shipments.findMany({
-          where: {
-            orderId: Number(idOrder),
-          },
-        });
+        // const slcShipment = await prisma.shipments.findMany({
+        //   where: {
+        //     orderId: Number(idOrder),
+        //   },
+        // });
 
         await prisma.shipments.updateMany({
           data: {
@@ -1180,7 +1184,7 @@ export const cancelledPaymantOpenPay = async (req: Request, res: Response) => {
             createdAt: new Date(),
           },
           where: {
-            idShipment: { in: slcShipment.map((s) => Number(s.idShipment)) },
+            //  idShipment: { in: slcShipment.map((s) => Number(s.idShipment)) },
             orderId: Number(idOrder),
           },
         });
@@ -1552,7 +1556,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       },
     });
 
-    emitToEvent(`user-${idUser}`, "changeStatusShipment", {
+    emitToEvent(`user-${Number(idUser)}`, "changeStatusShipment", {
       idShipment: Number(slcShipment?.idShipment),
       idOrder: Number(slcShipment?.orderId),
       status,
