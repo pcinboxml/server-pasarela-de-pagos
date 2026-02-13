@@ -12,6 +12,7 @@ import { setupSocket } from "./socket/socket.handler";
 import { weebHook } from "./controllers/stripe.controller";
 import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
+import { sendEmailMailer } from "./config/nodemailer";
 
 dotenv.config({ path: ".env.prod" });
 
@@ -28,6 +29,9 @@ const allowedOrigins = [
   "https://www.pcinbox.com.mx",
   "https://pcinbox-admin.vercel.app",
   "https://22c0209a8f30.ngrok-free.app",
+  "http://192.168.0.107:3000",
+  "https://colt-fierce-eugena.ngrok-free.dev",
+  "https://interpervasive-unbotanical-kinsley.ngrok-free.dev",
 ];
 
 // ✅ SOLO UN app.use(cors()), antes de todo
@@ -36,7 +40,7 @@ app.use(
     origin: allowedOrigins,
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-  })
+  }),
 );
 
 // ⚙️ Otros middlewares
@@ -61,7 +65,7 @@ setupSocket(io);
 app.post(
   "/api/v1/mercadopago/webHookMP",
   express.raw({ type: "application/json" }),
-  webHookMP
+  webHookMP,
 );
 
 // 🚀 Rutas
@@ -71,9 +75,26 @@ app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
 app.use("/api/v1/openpay", routesOpenPay);
 
+// app.post("/api/v1/testNodeMailer", async (req, res) => {
+//   try {
+//     await sendEmailMailer("Intento de envio de correo", "prueba");
+
+//     return res.status(200).json({
+//       ok: true,
+//       message: "Correo gratis enviado.",
+//     });
+//   } catch (error: any) {
+//     console.log(error);
+//     return res.status(500).json({
+//       ok: false,
+//       message: "Error " + error.message,
+//     });
+//   }
+// });
+
 // 🔊 Start server
 server.listen(process.env.PORT, () => {
   console.log(
-    `Server running in the port ${process.env.PORT} pasarela de pagos`
+    `Server running in the port ${process.env.PORT} pasarela de pagos`,
   );
 });
