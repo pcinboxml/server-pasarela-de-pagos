@@ -11,6 +11,8 @@ router.post("/generateLinkOpenPay", index_middleware_1.MiddleAuthRoute, openpay_
 router.post("/retryPaymentOpenPay", index_middleware_1.MiddleAuthRoute, openpay_controller_1.retryPaymentOpenPay);
 router.post("/cancelledPaymantOpenPay", index_middleware_1.MiddleAuthRoute, openpay_controller_1.cancelledPaymantOpenPay);
 router.post("/changeStatusShipOrdenInvitado", index_middleware_1.MiddleAuthRoute, openpay_controller_1.changeStatusShipOrdenInvitado);
+router.post("/updateStatusShipByOrden", index_middleware_1.MiddleAuthRoute, openpay_controller_1.updateStatusShipByOrden);
+router.post("/updateStatusPayByOrden", index_middleware_1.MiddleAuthRoute, openpay_controller_1.updateStatusPayByOrden);
 //Sin Middleware
 router.post("/linkPayOnline", openpay_controller_1.linkPayOnline);
 router.get("/linkHtmlOnline", openpay_controller_1.linkHtmlOnline);

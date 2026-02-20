@@ -8,4 +8,6 @@ export declare const linkPayOnline: (req: Request, res: Response) => Promise<Res
 export declare const linkHtmlOnline: (req: Request, res: Response) => Promise<Response<any, Record<string, any>>>;
 export declare const retryLinkPayOnline: (req: Request, res: Response) => Promise<Response<any, Record<string, any>>>;
 export declare const changeStatusShipOrdenInvitado: (req: Request, res: Response) => Promise<Response<any, Record<string, any>> | undefined>;
+export declare const updateStatusShipByOrden: (req: Request, res: Response) => Promise<Response<any, Record<string, any>>>;
+export declare const updateStatusPayByOrden: (req: Request, res: Response) => Promise<Response<any, Record<string, any>>>;
 //# sourceMappingURL=openpay.controller.d.ts.map
