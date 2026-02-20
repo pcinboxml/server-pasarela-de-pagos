@@ -453,7 +453,11 @@ const webHookMP = async (req, res) => {
                             quantity: Number(s.quantity),
                             price: Number(s.products?.price),
                             sucursal: getNameBranche?.name || null,
-                            storeId: getNameBranche?.id,
+                            storeId: getNameBranche?.id === 6
+                                ? 34
+                                : getNameBranche?.id === 5
+                                    ? 30
+                                    : 0,
                             idProduct: Number(s?.productId),
                         };
                     });
