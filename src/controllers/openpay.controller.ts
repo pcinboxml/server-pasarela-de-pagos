@@ -45,6 +45,8 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
       };
     });
 
+    //Primero validar si disponibilidad de x producto de x sucursal
+
     const order = await prisma.order.create({
       data: {
         userId: Number(userId),
