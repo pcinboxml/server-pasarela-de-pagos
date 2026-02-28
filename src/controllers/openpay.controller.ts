@@ -45,6 +45,8 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
       };
     });
 
+    //Validar si existe stock de x product de su x sucursal.
+
     const order = await prisma.order.create({
       data: {
         userId: Number(userId),
@@ -86,6 +88,7 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
           storeId: normalizeStoreId(findStoreId?.storeId),
 
           shipping_method: findStoreId?.data?.shipping_method ?? null,
+          createdAt: new Date(),
 
           requireInsurance:
             findStoreId?.data?.costoSeguroEnvio &&
