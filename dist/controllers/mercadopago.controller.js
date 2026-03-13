@@ -105,6 +105,7 @@ const preferencePago = async (req, res) => {
                         status: "procesando",
                         storeId: (0, utils_1.normalizeStoreId)(findStoreId?.storeId),
                         shipping_method: findStoreId?.data?.shipping_method ?? null,
+                        createdAt: new Date(),
                         requireInsurance: findStoreId?.data?.costoSeguroEnvio &&
                             Number(findStoreId.data.costoSeguroEnvio) > 0
                             ? 1
@@ -441,26 +442,40 @@ const webHookMP = async (req, res) => {
                     });
                 }
                 try {
-                    const itemsProviderDicotech = slcSales
+                    const providerBranches = slcBranches
+                        ?.filter((b) => Number(b?.providerId) === 3)
+                        .reduce((acc, branch) => {
+                        acc[branch.name] = branch;
+                        return acc;
+                    }, {});
+                    // Mapeo de nombres a storeId
+                    const storeIdMap = {
+                        santafe: 34,
+                        leon2: 30,
+                    };
+                    const itemsProviderDicotech = await Promise.all(slcSales
                         .filter((s) => Number(s.products?.providerId) === 3)
-                        .map((s) => {
-                        const getNameBranche = dicotech_1.BRANCHES_DICO?.find((bd) => slcBranches
-                            ?.filter((branchesF) => Number(branchesF?.providerId) === 3)
-                            .some((sb) => sb?.name === bd?.name));
+                        .map(async (s) => {
+                        // Buscar branch correspondiente
+                        const getNameBranche = dicotech_1.BRANCHES_DICO?.find((bd) => providerBranches[bd.name]);
+                        // Obtener precio de origen
+                        const findPriceOrigin = await prismaClient_1.prisma?.products_providers?.findFirst({
+                            where: {
+                                idProductExt: s.products?.idProductExt?.toString(),
+                                providerId: 3,
+                            },
+                        });
                         return {
-                            // code: "MTLEDLG19M38A-B" //Pruebas,
                             code: s.products?.idProductExt?.toString(),
                             quantity: Number(s.quantity),
-                            price: Number(s.products?.price),
+                            price: findPriceOrigin
+                                ? Number(findPriceOrigin.price)
+                                : Number(s.products?.price),
                             sucursal: getNameBranche?.name || null,
-                            storeId: getNameBranche?.id === 6
-                                ? 34
-                                : getNameBranche?.id === 5
-                                    ? 30
-                                    : 0,
+                            storeId: storeIdMap[getNameBranche?.name || ""] || 0,
                             idProduct: Number(s?.productId),
                         };
-                    });
+                    }));
                     if (itemsProviderDicotech.length > 0) {
                         const requests = itemsProviderDicotech.map((item) => dicotech_1.clientDico.post("/services/create-purchase", {
                             order: {
