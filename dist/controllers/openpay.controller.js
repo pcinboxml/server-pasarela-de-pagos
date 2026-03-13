@@ -36,7 +36,6 @@ const generateLinkOpenPay = async (req, res) => {
                 data: objData,
             };
         });
-        //Primero validar si disponibilidad de x producto de x sucursal
         const order = await prismaClient_1.prisma.order.create({
             data: {
                 userId: Number(userId),

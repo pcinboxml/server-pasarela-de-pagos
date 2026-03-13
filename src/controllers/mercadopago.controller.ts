@@ -127,6 +127,7 @@ export const preferencePago = async (req: Request, res: Response) => {
             storeId: normalizeStoreId(findStoreId?.storeId),
 
             shipping_method: findStoreId?.data?.shipping_method ?? null,
+            createdAt: new Date(),
 
             requireInsurance:
               findStoreId?.data?.costoSeguroEnvio &&
@@ -501,29 +502,52 @@ export const webHookMP = async (req: Request, res: Response) => {
           });
         }
         try {
-          const itemsProviderDicotech = slcSales
-            .filter((s) => Number(s.products?.providerId) === 3)
-            .map((s) => {
-              const getNameBranche = BRANCHES_DICO?.find((bd) =>
-                slcBranches
-                  ?.filter((branchesF) => Number(branchesF?.providerId) === 3)
-                  .some((sb) => sb?.name === bd?.name),
-              );
-              return {
-                // code: "MTLEDLG19M38A-B" //Pruebas,
-                code: s.products?.idProductExt?.toString(),
-                quantity: Number(s.quantity),
-                price: Number(s.products?.price),
-                sucursal: getNameBranche?.name || null,
-                storeId:
-                  getNameBranche?.id === 6
-                    ? 34
-                    : getNameBranche?.id === 5
-                      ? 30
-                      : 0,
-                idProduct: Number(s?.productId),
-              };
-            });
+          const providerBranches = slcBranches
+            ?.filter((b) => Number(b?.providerId) === 3)
+            .reduce(
+              (acc, branch) => {
+                acc[branch.name!] = branch;
+                return acc;
+              },
+              {} as Record<string, (typeof slcBranches)[0]>,
+            );
+
+          // Mapeo de nombres a storeId
+          const storeIdMap: Record<string, number> = {
+            santafe: 34,
+            leon2: 30,
+          };
+
+          const itemsProviderDicotech = await Promise.all(
+            slcSales
+              .filter((s) => Number(s.products?.providerId) === 3)
+              .map(async (s) => {
+                // Buscar branch correspondiente
+                const getNameBranche = BRANCHES_DICO?.find(
+                  (bd) => providerBranches[bd.name],
+                );
+
+                // Obtener precio de origen
+                const findPriceOrigin =
+                  await prisma?.products_providers?.findFirst({
+                    where: {
+                      idProductExt: s.products?.idProductExt!?.toString(),
+                      providerId: 3,
+                    },
+                  });
+
+                return {
+                  code: s.products?.idProductExt?.toString(),
+                  quantity: Number(s.quantity),
+                  price: findPriceOrigin
+                    ? Number(findPriceOrigin.price)
+                    : Number(s.products?.price),
+                  sucursal: getNameBranche?.name || null,
+                  storeId: storeIdMap[getNameBranche?.name || ""] || 0,
+                  idProduct: Number(s?.productId),
+                };
+              }),
+          );
 
           if (itemsProviderDicotech.length > 0) {
             const requests = itemsProviderDicotech.map((item) =>
