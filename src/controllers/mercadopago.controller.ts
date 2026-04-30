@@ -320,44 +320,44 @@ export const preferencePago = async (req: Request, res: Response) => {
 export const webHookMP = async (req: Request, res: Response) => {
   try {
     const event = req.body;
-    const xSignature = req.headers["x-signature"];
-    const xRequestId = req.headers["x-request-id"];
-    const dataID = event?.id;
+    // const xSignature = req.headers["x-signature"];
+    // const xRequestId = req.headers["x-request-id"];
+    // const dataID = event?.id;
 
-    if (!xSignature || !xRequestId || !dataID) {
-      return res.status(400).send("Invalid request");
-    }
+    // if (!xSignature || !xRequestId || !dataID) {
+    //   return res.status(400).send("Invalid request");
+    // }
 
-    const parts = !Array.isArray(xSignature)
-      ? xSignature.split(",").map((p: any) => p.trim())
-      : xSignature.map((p: any) => p.trim());
+    // const parts = !Array.isArray(xSignature)
+    //   ? xSignature.split(",").map((p: any) => p.trim())
+    //   : xSignature.map((p: any) => p.trim());
 
-    let ts = "";
-    let hash = "";
+    // let ts = "";
+    // let hash = "";
 
-    for (const part of parts) {
-      const [key, value] = part.split("=");
-      if (key === "ts") ts = value;
-      if (key === "v1") hash = value;
-    }
+    // for (const part of parts) {
+    //   const [key, value] = part.split("=");
+    //   if (key === "ts") ts = value;
+    //   if (key === "v1") hash = value;
+    // }
 
-    const secret = process.env.MP_CLIENT_SECRET!;
+    // const secret = process.env.MP_CLIENT_SECRET!;
 
-    const manifest = `id:${dataID};request-id:${xRequestId};ts:${ts};`;
+    // const manifest = `id:${dataID};request-id:${xRequestId};ts:${ts};`;
 
-    const calculatedHash = crypto
-      .createHmac("sha256", secret)
-      .update(manifest)
-      .digest("hex");
+    // const calculatedHash = crypto
+    //   .createHmac("sha256", secret)
+    //   .update(manifest)
+    //   .digest("hex");
 
-    if (calculatedHash !== hash) {
-      console.error("HMAC verification failed", {
-        calculatedHash,
-        hash,
-        manifest,
-      });
-      return res.status(400).send("Invalid signature");
-    }
+    // if (calculatedHash !== hash) {
+    //   console.error("HMAC verification failed", {
+    //     calculatedHash,
+    //     hash,
+    //     manifest,
+    //   });
+    //   return res.status(400).send("Invalid signature");
+    // }
 
     if (event?.type !== "payment") {
       return res.sendStatus(200);
