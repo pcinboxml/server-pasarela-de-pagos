@@ -9,7 +9,6 @@ const prismaClient_1 = require("../db/prismaClient");
 const dotenv_1 = __importDefault(require("dotenv"));
 const socket_handler_1 = require("./../socket/socket.handler");
 const mercadopago_2 = require("../config/mercadopago");
-const crypto_1 = __importDefault(require("crypto"));
 const dicotech_1 = require("./../config/dicotech");
 const utils_1 = require("../services/utils");
 dotenv_1.default.config({ path: ".env.prod" });
@@ -285,38 +284,36 @@ exports.preferencePago = preferencePago;
 const webHookMP = async (req, res) => {
     try {
         const event = req.body;
-        const xSignature = req.headers["x-signature"];
-        const xRequestId = req.headers["x-request-id"];
-        const dataID = event?.id;
-        if (!xSignature || !xRequestId || !dataID) {
-            return res.status(400).send("Invalid request");
-        }
-        const parts = !Array.isArray(xSignature)
-            ? xSignature.split(",").map((p) => p.trim())
-            : xSignature.map((p) => p.trim());
-        let ts = "";
-        let hash = "";
-        for (const part of parts) {
-            const [key, value] = part.split("=");
-            if (key === "ts")
-                ts = value;
-            if (key === "v1")
-                hash = value;
-        }
-        const secret = process.env.MP_CLIENT_SECRET;
-        const manifest = `id:${dataID};request-id:${xRequestId};ts:${ts};`;
-        const calculatedHash = crypto_1.default
-            .createHmac("sha256", secret)
-            .update(manifest)
-            .digest("hex");
-        if (calculatedHash !== hash) {
-            console.error("HMAC verification failed", {
-                calculatedHash,
-                hash,
-                manifest,
-            });
-            return res.status(400).send("Invalid signature");
-        }
+        // const xSignature = req.headers["x-signature"];
+        // const xRequestId = req.headers["x-request-id"];
+        // const dataID = event?.id;
+        // if (!xSignature || !xRequestId || !dataID) {
+        //   return res.status(400).send("Invalid request");
+        // }
+        // const parts = !Array.isArray(xSignature)
+        //   ? xSignature.split(",").map((p: any) => p.trim())
+        //   : xSignature.map((p: any) => p.trim());
+        // let ts = "";
+        // let hash = "";
+        // for (const part of parts) {
+        //   const [key, value] = part.split("=");
+        //   if (key === "ts") ts = value;
+        //   if (key === "v1") hash = value;
+        // }
+        // const secret = process.env.MP_CLIENT_SECRET!;
+        // const manifest = `id:${dataID};request-id:${xRequestId};ts:${ts};`;
+        // const calculatedHash = crypto
+        //   .createHmac("sha256", secret)
+        //   .update(manifest)
+        //   .digest("hex");
+        // if (calculatedHash !== hash) {
+        //   console.error("HMAC verification failed", {
+        //     calculatedHash,
+        //     hash,
+        //     manifest,
+        //   });
+        //   return res.status(400).send("Invalid signature");
+        // }
         if (event?.type !== "payment") {
             return res.sendStatus(200);
         }
