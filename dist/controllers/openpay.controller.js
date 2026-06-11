@@ -1175,7 +1175,7 @@ const linkPayOnline = async (req, res) => {
         const insertRow = await prismaClient_1.prisma.link_pagos.create({
             data: {
                 monto: Number(monto),
-                chargeId: respCharge.data.id,
+                // chargeId: respCharge.data.id,
                 customerId: null, // no es necesario
                 description: `Pago de orden ${referencia}`,
                 email,
@@ -1184,7 +1184,7 @@ const linkPayOnline = async (req, res) => {
                 referencia,
                 status: "payment_pending",
                 statusShip: "procesando",
-                linkPago,
+                // linkPago,
                 products,
                 pay_method: "esperando",
                 phone,
@@ -1291,7 +1291,7 @@ const linkHtmlOnline = async (req, res) => {
                 style: "currency",
                 currency: "MXN",
             }),
-            link: order?.linkPago,
+            //link: order?.linkPago,
             createdAt: order?.createdAt.toLocaleString(),
         });
         return res.status(200).send(html);
@@ -1324,14 +1324,14 @@ const retryLinkPayOnline = async (req, res) => {
                 .json({ ok: false, message: "Orden no encontrada" });
         }
         const timestamp = Date.now();
-        await prismaClient_1.prisma.link_pagos.updateMany({
-            where: {
-                referencia: idOrder,
-            },
-            data: {
-                newReferencia: `${idOrder}${timestamp}`,
-            },
-        });
+        // await prisma.link_pagos.updateMany({
+        //   where: {
+        //     referencia: idOrder,
+        //   },
+        //   data: {
+        //     newReferencia: `${idOrder}${timestamp}`,
+        //   },
+        // });
         const response = await openpay_1.default.post(`/${process.env.MERCHANT_ID_OPENPAY}/checkouts`, {
             amount: Number(slcOrder?.monto),
             currency: "MXN",
