@@ -135,7 +135,7 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
 
           requireInsurance:
             findStoreId?.data?.costoSeguroEnvio &&
-            Number(findStoreId.data.costoSeguroEnvio) > 0
+              Number(findStoreId.data.costoSeguroEnvio) > 0
               ? 1
               : 0,
         };
@@ -230,9 +230,8 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
             idUser: Number(userId),
             // idShipment: Number(createShipment?.idShipment),
             idOrder: Number(order.idOrder),
-            name: `${slcUser?.name} ${
-              slcUser?.lastname == null ? "" : slcUser.lastname
-            }`,
+            name: `${slcUser?.name} ${slcUser?.lastname == null ? "" : slcUser.lastname
+              }`,
             dataUser: {
               name: slcUser?.name,
               lastName: slcUser?.lastname,
@@ -251,14 +250,14 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
             address: !slcAddress
               ? ""
               : {
-                  city: slcAddress?.addresses?.city,
-                  noExt: slcAddress?.addresses?.noExt,
-                  noInt: slcAddress?.addresses?.noInt,
-                  state: slcAddress?.addresses?.state,
-                  street: slcAddress?.addresses?.street,
-                  cologne: slcAddress?.addresses?.cologne,
-                  country: "México",
-                },
+                city: slcAddress?.addresses?.city,
+                noExt: slcAddress?.addresses?.noExt,
+                noInt: slcAddress?.addresses?.noInt,
+                state: slcAddress?.addresses?.state,
+                street: slcAddress?.addresses?.street,
+                cologne: slcAddress?.addresses?.cologne,
+                country: "México",
+              },
 
             statusPay: "pending",
             statusShip: "procesando",
@@ -269,31 +268,31 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
             billing:
               slcUser?.billing && slcUser?.billing?.length > 0
                 ? [
-                    {
-                      userId: Number(slcUser?.billing?.[0]?.userId),
-                      orden: Number(order.idOrder),
-                      email: slcUser.email || "",
-                      correo: slcUser.email || "",
-                      street: slcUser?.billing?.[0]?.street || "",
-                      noExt: slcUser?.billing?.[0]?.noExt || "",
-                      noInt: slcUser?.billing?.[0]?.noInt || "",
-                      cologne: slcUser?.billing?.[0]?.cologne || "",
-                      city: slcUser?.billing?.[0]?.city || "",
-                      state: slcUser?.billing?.[0]?.state || "",
-                      country: "México",
-                      createdAt:
-                        slcUser?.billing?.[0]?.createdAt?.toLocaleString() ||
-                        "",
-                      idBilling: Number(slcUser?.billing?.[0]?.idBilling),
-                      companyName: slcUser?.billing?.[0]?.companyName || "",
-                      rfc: slcUser?.billing?.[0]?.rfc || "",
-                      cfdi: slcUser?.billing?.[0]?.cfdi || "",
-                      taxRegimen: slcUser?.billing?.[0]?.taxRegimen || "",
-                      methodPay: slcUser?.billing?.[0]?.methodPay,
-                      codePostal: slcUser?.billing?.[0]?.codePostal || "",
-                      observations: slcUser?.billing?.[0]?.observations || "",
-                    },
-                  ]
+                  {
+                    userId: Number(slcUser?.billing?.[0]?.userId),
+                    orden: Number(order.idOrder),
+                    email: slcUser.email || "",
+                    correo: slcUser.email || "",
+                    street: slcUser?.billing?.[0]?.street || "",
+                    noExt: slcUser?.billing?.[0]?.noExt || "",
+                    noInt: slcUser?.billing?.[0]?.noInt || "",
+                    cologne: slcUser?.billing?.[0]?.cologne || "",
+                    city: slcUser?.billing?.[0]?.city || "",
+                    state: slcUser?.billing?.[0]?.state || "",
+                    country: "México",
+                    createdAt:
+                      slcUser?.billing?.[0]?.createdAt?.toLocaleString() ||
+                      "",
+                    idBilling: Number(slcUser?.billing?.[0]?.idBilling),
+                    companyName: slcUser?.billing?.[0]?.companyName || "",
+                    rfc: slcUser?.billing?.[0]?.rfc || "",
+                    cfdi: slcUser?.billing?.[0]?.cfdi || "",
+                    taxRegimen: slcUser?.billing?.[0]?.taxRegimen || "",
+                    methodPay: slcUser?.billing?.[0]?.methodPay,
+                    codePostal: slcUser?.billing?.[0]?.codePostal || "",
+                    observations: slcUser?.billing?.[0]?.observations || "",
+                  },
+                ]
                 : [],
           });
 
@@ -1399,7 +1398,7 @@ export const linkPayOnline = async (req: Request, res: Response) => {
     const insertRow = await prisma.link_pagos.create({
       data: {
         monto: Number(monto),
-        chargeId: respCharge.data.id,
+        // chargeId: respCharge.data.id,
         customerId: null, // no es necesario
         description: `Pago de orden ${referencia}`,
         email,
@@ -1408,7 +1407,7 @@ export const linkPayOnline = async (req: Request, res: Response) => {
         referencia,
         status: "payment_pending",
         statusShip: "procesando",
-        linkPago,
+        // linkPago,
         products,
         pay_method: "esperando",
         phone,
@@ -1517,9 +1516,9 @@ export const linkHtmlOnline = async (req: Request, res: Response) => {
 
     const total = Array.isArray(order.products)
       ? order.products.reduce(
-          (sum: number, p: any) => sum + p.price * p.quantity,
-          0,
-        )
+        (sum: number, p: any) => sum + p.price * p.quantity,
+        0,
+      )
       : 0;
 
     const html = await ejs.renderFile(pathHtml, {
@@ -1533,7 +1532,7 @@ export const linkHtmlOnline = async (req: Request, res: Response) => {
         style: "currency",
         currency: "MXN",
       }),
-      link: order?.linkPago,
+      //link: order?.linkPago,
       createdAt: order?.createdAt!.toLocaleString(),
     });
 
@@ -1571,14 +1570,14 @@ export const retryLinkPayOnline = async (req: Request, res: Response) => {
 
     const timestamp = Date.now();
 
-    await prisma.link_pagos.updateMany({
-      where: {
-        referencia: idOrder,
-      },
-      data: {
-        newReferencia: `${idOrder}${timestamp}`,
-      },
-    });
+    // await prisma.link_pagos.updateMany({
+    //   where: {
+    //     referencia: idOrder,
+    //   },
+    //   data: {
+    //     newReferencia: `${idOrder}${timestamp}`,
+    //   },
+    // });
 
     const response = await ApiOpenPay.post(
       `/${process.env.MERCHANT_ID_OPENPAY}/checkouts`,
