@@ -64,7 +64,6 @@ setupSocket(io);
 
 app.post(
   "/api/v1/mercadopago/webHookMP",
-  express.raw({ type: "application/json" }),
   webHookMP,
 );
 

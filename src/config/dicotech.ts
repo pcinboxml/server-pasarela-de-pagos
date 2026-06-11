@@ -34,6 +34,6 @@ export const BRANCHES_DICO: { id: number; name: string }[] = [
   { id: 7, name: "leon" },
   { id: 22, name: "talentland" },
   { id: 35, name: "pn" },
-  { id: 34, name: "santafe" },
-  { id: 30, name: "leon2" },
+  { id: process.env.NODE_ENV === "local" ? 26 : 34, name: "santafe" },
+  { id: process.env.NODE_ENV === "local" ? 7 : 30, name: "leon2" },
 ];

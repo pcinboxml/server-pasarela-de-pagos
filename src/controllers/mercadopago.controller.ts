@@ -9,6 +9,7 @@ import crypto from "crypto";
 import { PreferenceI } from "../interface/mp.interface";
 import { clientDico, BRANCHES_DICO } from "./../config/dicotech";
 import { generateNumberFromUUID, normalizeStoreId } from "../services/utils";
+import { calculateOrderTotal } from "../services/paymentValidation";
 
 dotenv.config({ path: ".env.prod" });
 
@@ -23,7 +24,17 @@ export const preferencePago = async (req: Request, res: Response) => {
     });
   }
 
-  const roundedAmount = Math.round(Number(amount) * 100) / 100;
+  let calculated;
+  try {
+    calculated = await calculateOrderTotal(Number(userId), dataProduct, dataPurchase);
+  } catch (error: any) {
+    return res.status(400).json({
+      ok: false,
+      message: error.message,
+    });
+  }
+
+  const roundedAmount = calculated.grandTotal;
 
   let newDataPurchase = Object.entries(dataPurchase).map((d: any) => {
     let key = d[0].toString().split("-");
@@ -49,14 +60,48 @@ export const preferencePago = async (req: Request, res: Response) => {
   });
 
   try {
+    const productIds = dataProduct.map((p: any) => Number(p.idProduct));
+    const dbProducts = await prisma.products.findMany({
+      where: { idProduct: { in: productIds } },
+    });
+    const productMap = new Map<number, any>();
+    for (const p of dbProducts) {
+      productMap.set(Number(p.idProduct), p);
+    }
+
     const response = await new Preference(sdkMp).create({
       body: {
-        items: dataProduct.map((product: any) => ({
-          id: String(product?.idProduct),
-          title: product?.name,
-          quantity: Number(product?.quantity),
-          unit_price: Number(product?.price),
-        })),
+        items: [
+          ...dataProduct.map((product: any) => {
+            const dbProd = productMap.get(Number(product.idProduct));
+            return {
+              id: String(product?.idProduct),
+              title: dbProd?.name || product?.name,
+              quantity: Number(product?.quantity),
+              unit_price: Number(dbProd?.price || product?.price),
+            };
+          }),
+          ...(calculated.shippingTotal > 0
+            ? [
+              {
+                id: "shipping_cost",
+                title: "Costo de Envío",
+                quantity: 1,
+                unit_price: calculated.shippingTotal,
+              },
+            ]
+            : []),
+          ...(calculated.insuranceTotal > 0
+            ? [
+              {
+                id: "insurance_cost",
+                title: "Seguro de Envío",
+                quantity: 1,
+                unit_price: calculated.insuranceTotal,
+              },
+            ]
+            : []),
+        ],
 
         payment_methods: {
           excluded_payment_types: [
@@ -98,14 +143,17 @@ export const preferencePago = async (req: Request, res: Response) => {
       });
 
       await prisma.sales.createMany({
-        data: dataProduct.map((item: any) => ({
-          productId: Number(item.idProduct),
-          orderId: Number(order.idOrder),
-          userId: Number(order.userId),
-          quantity: Number(item.quantity),
-          total: Number(item.price) * Number(item.quantity),
-          status: "pending",
-        })),
+        data: dataProduct.map((item: any) => {
+          const dbProd = productMap.get(Number(item.idProduct));
+          return {
+            productId: Number(item.idProduct),
+            orderId: Number(order.idOrder),
+            userId: Number(order.userId),
+            quantity: Number(item.quantity),
+            total: Number(dbProd?.price || item.price) * Number(item.quantity),
+            status: "pending",
+          };
+        }),
       });
 
       await prisma?.shipments?.createMany({
@@ -131,7 +179,7 @@ export const preferencePago = async (req: Request, res: Response) => {
 
             requireInsurance:
               findStoreId?.data?.costoSeguroEnvio &&
-              Number(findStoreId.data.costoSeguroEnvio) > 0
+                Number(findStoreId.data.costoSeguroEnvio) > 0
                 ? 1
                 : 0,
           };
@@ -160,87 +208,13 @@ export const preferencePago = async (req: Request, res: Response) => {
           addresses: true,
         },
       });
-      // emitEvent("newOrder", {
-      //   idUser: Number(userId),
-      //   idShipment: Number(createShipment?.idShipment),
-      //   idOrder: Number(order.idOrder),
-      //   name: `${slcUser?.name} ${
-      //     slcUser?.lastname == null ? "" : slcUser.lastname
-      //   }`,
-      //   dataUser: [
-      //     {
-      //       name: slcUser?.name,
-      //       lastName: slcUser?.lastname,
-      //       email: slcUser?.email,
-      //       phone1: slcAddress?.phone1 || 0,
-      //       phone2: slcAddress?.phone2 || 0,
-      //     },
-      //   ],
-      //   method_pay: "esperando",
-      //   products: dataProduct?.map((item: any) => ({
-      //     quantity: Number(item.quantity ?? 1),
-      //     description: item.description,
-      //     productName: item.name,
-      //   })),
-      //   totalAmount: totalAmount,
-      //   address:
-      //     idAddress == 0
-      //       ? ""
-      //       : [
-      //           {
-      //             city: slcAddress?.city,
-      //             noExt: slcAddress?.noExt,
-      //             noInt: slcAddress?.noInt,
-      //             state: slcAddress?.state,
-      //             street: slcAddress?.street,
-      //             cologne: slcAddress?.cologne,
-      //             country: "México",
-      //           },
-      //         ],
-      //   statusPay: "pending",
-      //   statusShip: "procesando",
-      //   requiredFactura:
-      //     order.requiredFactura && order.requiredFactura == 1 ? 1 : 0,
-      //   createdAt: new Date(),
-      //   updatedAt: "",
-
-      //   billing:
-      //     slcUser?.billing && slcUser?.billing?.length > 0
-      //       ? [
-      //           {
-      //             userId: Number(slcUser?.billing?.[0]?.userId),
-      //             orden: Number(order.idOrder),
-      //             email: slcUser.email || "",
-      //             correo: slcUser.email || "",
-      //             street: slcUser?.billing?.[0]?.street || "",
-      //             noExt: slcUser?.billing?.[0]?.noExt || "",
-      //             noInt: slcUser?.billing?.[0]?.noInt || "",
-      //             cologne: slcUser?.billing?.[0]?.cologne || "",
-      //             city: slcUser?.billing?.[0]?.city || "",
-      //             state: slcUser?.billing?.[0]?.state || "",
-      //             country: "México",
-      //             createdAt:
-      //               slcUser?.billing?.[0]?.createdAt?.toLocaleString() || "",
-      //             idBilling: Number(slcUser?.billing?.[0]?.idBilling),
-      //             companyName: slcUser?.billing?.[0]?.companyName || "",
-      //             rfc: slcUser?.billing?.[0]?.rfc || "",
-      //             cfdi: slcUser?.billing?.[0]?.cfdi || "",
-      //             taxRegimen: slcUser?.billing?.[0]?.taxRegimen || "",
-      //             methodPay: slcUser?.billing?.[0]?.methodPay,
-      //             codePostal: slcUser?.billing?.[0]?.codePostal || "",
-      //             observations: slcUser?.billing?.[0]?.observations || "",
-      //           },
-      //         ]
-      //       : [],
-      // });
 
       emitEvent("newOrder", {
         idUser: Number(userId),
         // idShipment: Number(createShipment?.idShipment),
         idOrder: Number(order.idOrder),
-        name: `${slcUser?.name} ${
-          slcUser?.lastname == null ? "" : slcUser.lastname
-        }`,
+        name: `${slcUser?.name} ${slcUser?.lastname == null ? "" : slcUser.lastname
+          }`,
         dataUser: {
           name: slcUser?.name,
           lastName: slcUser?.lastname,
@@ -255,18 +229,18 @@ export const preferencePago = async (req: Request, res: Response) => {
           description: item.description,
           productName: item.name,
         })),
-        totalAmount: amount,
+        totalAmount: roundedAmount,
         address: !slcAddress
           ? ""
           : {
-              city: slcAddress?.addresses?.city,
-              noExt: slcAddress?.addresses?.noExt,
-              noInt: slcAddress?.addresses?.noInt,
-              state: slcAddress?.addresses?.state,
-              street: slcAddress?.addresses?.street,
-              cologne: slcAddress?.addresses?.cologne,
-              country: "México",
-            },
+            city: slcAddress?.addresses?.city,
+            noExt: slcAddress?.addresses?.noExt,
+            noInt: slcAddress?.addresses?.noInt,
+            state: slcAddress?.addresses?.state,
+            street: slcAddress?.addresses?.street,
+            cologne: slcAddress?.addresses?.cologne,
+            country: "México",
+          },
 
         statusPay: "pending",
         statusShip: "procesando",
@@ -277,30 +251,30 @@ export const preferencePago = async (req: Request, res: Response) => {
         billing:
           slcUser?.billing && slcUser?.billing?.length > 0
             ? [
-                {
-                  userId: Number(slcUser?.billing?.[0]?.userId),
-                  orden: Number(order.idOrder),
-                  email: slcUser.email || "",
-                  correo: slcUser.email || "",
-                  street: slcUser?.billing?.[0]?.street || "",
-                  noExt: slcUser?.billing?.[0]?.noExt || "",
-                  noInt: slcUser?.billing?.[0]?.noInt || "",
-                  cologne: slcUser?.billing?.[0]?.cologne || "",
-                  city: slcUser?.billing?.[0]?.city || "",
-                  state: slcUser?.billing?.[0]?.state || "",
-                  country: "México",
-                  createdAt:
-                    slcUser?.billing?.[0]?.createdAt?.toLocaleString() || "",
-                  idBilling: Number(slcUser?.billing?.[0]?.idBilling),
-                  companyName: slcUser?.billing?.[0]?.companyName || "",
-                  rfc: slcUser?.billing?.[0]?.rfc || "",
-                  cfdi: slcUser?.billing?.[0]?.cfdi || "",
-                  taxRegimen: slcUser?.billing?.[0]?.taxRegimen || "",
-                  methodPay: slcUser?.billing?.[0]?.methodPay,
-                  codePostal: slcUser?.billing?.[0]?.codePostal || "",
-                  observations: slcUser?.billing?.[0]?.observations || "",
-                },
-              ]
+              {
+                userId: Number(slcUser?.billing?.[0]?.userId),
+                orden: Number(order.idOrder),
+                email: slcUser.email || "",
+                correo: slcUser.email || "",
+                street: slcUser?.billing?.[0]?.street || "",
+                noExt: slcUser?.billing?.[0]?.noExt || "",
+                noInt: slcUser?.billing?.[0]?.noInt || "",
+                cologne: slcUser?.billing?.[0]?.cologne || "",
+                city: slcUser?.billing?.[0]?.city || "",
+                state: slcUser?.billing?.[0]?.state || "",
+                country: "México",
+                createdAt:
+                  slcUser?.billing?.[0]?.createdAt?.toLocaleString() || "",
+                idBilling: Number(slcUser?.billing?.[0]?.idBilling),
+                companyName: slcUser?.billing?.[0]?.companyName || "",
+                rfc: slcUser?.billing?.[0]?.rfc || "",
+                cfdi: slcUser?.billing?.[0]?.cfdi || "",
+                taxRegimen: slcUser?.billing?.[0]?.taxRegimen || "",
+                methodPay: slcUser?.billing?.[0]?.methodPay,
+                codePostal: slcUser?.billing?.[0]?.codePostal || "",
+                observations: slcUser?.billing?.[0]?.observations || "",
+              },
+            ]
             : [],
       });
 
@@ -406,8 +380,8 @@ export const webHookMP = async (req: Request, res: Response) => {
                   : respPayment.status == "charged_back"
                     ? "charged_back"
                     : respPayment.status == "pending" ||
-                        respPayment.status == "payment_status" ||
-                        respPayment.status == "in_process"
+                      respPayment.status == "payment_status" ||
+                      respPayment.status == "in_process"
                       ? "payment_pending"
                       : respPayment.status == "refunded"
                         ? "refunded"
@@ -433,6 +407,7 @@ export const webHookMP = async (req: Request, res: Response) => {
         where: { orderId: Number(metadata?.id_order) },
         include: {
           products: true,
+          shipments: true,
         },
       });
 
@@ -453,8 +428,8 @@ export const webHookMP = async (req: Request, res: Response) => {
                   : respPayment.status == "charged_back"
                     ? "failed"
                     : respPayment.status == "pending" ||
-                        respPayment.status == "payment_status" ||
-                        respPayment.status == "in_process"
+                      respPayment.status == "payment_status" ||
+                      respPayment.status == "in_process"
                       ? "pending"
                       : respPayment.status == "refunded"
                         ? "failed"
@@ -514,18 +489,30 @@ export const webHookMP = async (req: Request, res: Response) => {
 
           // Mapeo de nombres a storeId
           const storeIdMap: Record<string, number> = {
-            santafe: 34,
-            leon2: 30,
+            santafe: process.env.NODE_ENV === "local" ? 26 : 34,
+            leon2: process.env.NODE_ENV === "local" ? 7 : 30,
           };
 
           const itemsProviderDicotech = await Promise.all(
             slcSales
               .filter((s) => Number(s.products?.providerId) === 3)
               .map(async (s) => {
-                // Buscar branch correspondiente
-                const getNameBranche = BRANCHES_DICO?.find(
-                  (bd) => providerBranches[bd.name],
+                // Buscar branch correspondiente por storeId de la venta/envío (priorizando santafe/leon2 en local para evitar colisiones)
+                let getNameBranche = BRANCHES_DICO?.find(
+                  (bd) => Number(bd.id) === Number(s.shipments?.storeId) && ["santafe", "leon2"].includes(bd.name)
                 );
+
+                if (!getNameBranche) {
+                  getNameBranche = BRANCHES_DICO?.find(
+                    (bd) => Number(bd.id) === Number(s.shipments?.storeId)
+                  );
+                }
+
+                if (!getNameBranche) {
+                  getNameBranche = BRANCHES_DICO?.find(
+                    (bd) => providerBranches[bd.name]
+                  );
+                }
 
                 // Obtener precio de origen
                 const findPriceOrigin =
@@ -543,7 +530,7 @@ export const webHookMP = async (req: Request, res: Response) => {
                     ? Number(findPriceOrigin.price)
                     : Number(s.products?.price),
                   sucursal: getNameBranche?.name || null,
-                  storeId: storeIdMap[getNameBranche?.name || ""] || 0,
+                  storeId: storeIdMap[getNameBranche?.name || ""] || getNameBranche?.id || 0,
                   idProduct: Number(s?.productId),
                 };
               }),
@@ -677,8 +664,8 @@ export const webHookMP = async (req: Request, res: Response) => {
                 : respPayment.status == "charged_back"
                   ? "charged_back"
                   : respPayment.status == "pending" ||
-                      respPayment.status == "payment_status" ||
-                      respPayment.status == "in_process"
+                    respPayment.status == "payment_status" ||
+                    respPayment.status == "in_process"
                     ? "payment_pending"
                     : respPayment.status == "refunded"
                       ? "refunded"
