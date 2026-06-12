@@ -115,6 +115,8 @@ export const preferencePago = async (req: Request, res: Response) => {
         },
 
         metadata: {
+          id_order: Number(order.idOrder),
+          id_user: Number(userId),
           idOrder: Number(order.idOrder),
           idUser: Number(userId),
         },
@@ -346,13 +348,17 @@ export const webHookMP = async (req: Request, res: Response) => {
     const paymentId = event.data.id.toString();
     const status = respPayment.status;
     const metadata = respPayment.metadata;
+    const idOrderMeta = Number(
+      metadata?.id_order ?? metadata?.idOrder ?? 0,
+    );
+    const idUserMeta = Number(metadata?.id_user ?? metadata?.idUser ?? 0);
 
     // 🔕 Ignorar todo lo que no sea pago final
     if (!["approved", "paid"].includes(status!)) {
       return res.sendStatus(200);
     }
 
-    if (!metadata?.id_order || !metadata?.id_user) {
+    if (!idOrderMeta || !idUserMeta) {
       console.error("Metadata incompleta", metadata);
       return res.sendStatus(200);
     }
@@ -364,7 +370,7 @@ export const webHookMP = async (req: Request, res: Response) => {
       // 🔐 CANDADO REAL (ANTI DUPLICADOS)
       const updatedOrder = await tx.order.updateMany({
         where: {
-          idOrder: Number(metadata.id_order),
+          idOrder: idOrderMeta,
           OR: [{ status: { not: "paid" } }, { idPayMP: null }],
         },
         data: {
@@ -399,12 +405,12 @@ export const webHookMP = async (req: Request, res: Response) => {
 
       const slcOrder = await prisma.order.findFirst({
         where: {
-          idOrder: Number(metadata?.id_order),
+          idOrder: idOrderMeta,
         },
       });
 
       const slcSales = await prisma.sales.findMany({
-        where: { orderId: Number(metadata?.id_order) },
+        where: { orderId: idOrderMeta },
         include: {
           products: true,
           shipments: true,
@@ -414,8 +420,8 @@ export const webHookMP = async (req: Request, res: Response) => {
       // 2️⃣ Ventas
       await tx.sales.updateMany({
         where: {
-          userId: Number(metadata?.id_user),
-          orderId: Number(metadata?.id_order),
+          userId: idUserMeta,
+          orderId: idOrderMeta,
         },
         data: {
           status:
@@ -439,7 +445,7 @@ export const webHookMP = async (req: Request, res: Response) => {
 
       // 5️⃣ Envío
       const slcShipment = await tx.shipments.findMany({
-        where: { orderId: Number(metadata?.id_order) },
+        where: { orderId: idOrderMeta },
       });
 
       if (respPayment.status == "paid" || respPayment.status == "approved") {
@@ -488,9 +494,12 @@ export const webHookMP = async (req: Request, res: Response) => {
             );
 
           // Mapeo de nombres a storeId
-          const storeIdMap: Record<string, number> = {
-            santafe: process.env.NODE_ENV === "local" ? 26 : 34,
-            leon2: process.env.NODE_ENV === "local" ? 7 : 30,
+          const storeIdMap: Record<string, number> = process.env.NODE_ENV !== "local" ? {
+            santafe: 34,
+            leon2: 30,
+          } : {
+            dicoags2 : 26,
+            Arboledas: 4,
           };
 
           const itemsProviderDicotech = await Promise.all(
@@ -499,7 +508,7 @@ export const webHookMP = async (req: Request, res: Response) => {
               .map(async (s) => {
                 // Buscar branch correspondiente por storeId de la venta/envío (priorizando santafe/leon2 en local para evitar colisiones)
                 let getNameBranche = BRANCHES_DICO?.find(
-                  (bd) => Number(bd.id) === Number(s.shipments?.storeId) && ["santafe", "leon2"].includes(bd.name)
+                  (bd) => Number(bd.id) === Number(s.shipments?.storeId) && (process.env.NODE_ENV !== "local" ? ["santafe", "leon2"].includes(bd.name) : ["dicoags2", "Arboledas"].includes(bd.name))
                 );
 
                 if (!getNameBranche) {
@@ -697,40 +706,78 @@ export const getPaymentById = async (req: Request, res: Response) => {
   try {
     const { idUser, paymentId, preferenceId } = req.body;
 
-    if (!idUser || !paymentId || !preferenceId) {
+    if (!idUser || !preferenceId) {
       return res
         .status(400)
         .json({ ok: false, message: "Faltan campos por enviar" });
     }
 
-    //Buscar si la preferenceId corresponde al usuario
-
-    const slcPreference = await prisma.order.findFirst({
+    const slcOrder = await prisma.order.findFirst({
       where: {
         userId: Number(idUser),
-        idPreferenceMP: preferenceId.toString()!,
+        idPreferenceMP: preferenceId.toString(),
       },
     });
 
-    if (!slcPreference) {
+    if (!slcOrder) {
       return res
         .status(400)
         .json({ ok: false, message: "Preferencia no encontrada" });
     }
 
-    const payment = new Payment(sdkMp);
+    if (!paymentId) {
+      const syntheticStatus =
+        slcOrder.status === "paid"
+          ? "approved"
+          : slcOrder.status === "rejected"
+            ? "rejected"
+            : "pending";
 
-    const respPayment = await payment.get({ id: paymentId.toString()! });
+      return res.status(200).json({
+        ok: true,
+        data: {
+          data: {
+            id: slcOrder.idPayMP || "",
+            status: syntheticStatus,
+            transaction_amount: Number(slcOrder.totalAmount),
+            metadata: {
+              id_order: Number(slcOrder.idOrder),
+              id_user: Number(slcOrder.userId),
+              idOrder: Number(slcOrder.idOrder),
+              idUser: Number(slcOrder.userId),
+            },
+          },
+        },
+      });
+    }
+
+    const payment = new Payment(sdkMp);
+    const respPayment = await payment.get({ id: paymentId.toString() });
 
     if (!respPayment) {
       return res.status(400).json({ ok: false, message: "Pago no encontrado" });
     }
 
+    const enriched = {
+      ...respPayment,
+      metadata: {
+        id_order:
+          respPayment.metadata?.id_order ??
+          respPayment.metadata?.idOrder ??
+          slcOrder.idOrder,
+        id_user:
+          respPayment.metadata?.id_user ??
+          respPayment.metadata?.idUser ??
+          slcOrder.userId,
+        idOrder: slcOrder.idOrder,
+        idUser: slcOrder.userId,
+        ...(respPayment.metadata || {}),
+      },
+    };
+
     return res.status(200).json({
       ok: true,
-      data: {
-        data: respPayment,
-      },
+      data: { data: enriched },
     });
   } catch (error: any) {
     return res.status(500).json({

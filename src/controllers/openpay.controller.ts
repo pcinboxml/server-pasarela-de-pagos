@@ -298,8 +298,9 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
 };
 
 export const getDataOrderOpenPay = async (req: Request, res: Response) => {
+  const { idTransaction, idOrder } = req.body;
+
   try {
-    const { idTransaction, idOrder } = req.body;
 
     if (!idTransaction) {
       return res.status(400).json({
@@ -335,7 +336,16 @@ export const getDataOrderOpenPay = async (req: Request, res: Response) => {
             return res.status(200).json({
               ok: true,
               data: {
-                data: respPayment,
+                data: {
+                  ...respPayment,
+                  metadata: {
+                    id_order: slcOrder.idOrder,
+                    id_user: slcOrder.userId,
+                    idOrder: slcOrder.idOrder,
+                    idUser: slcOrder.userId,
+                    ...(respPayment.metadata || {}),
+                  },
+                },
               },
             });
           }
@@ -379,16 +389,38 @@ export const getDataOrderOpenPay = async (req: Request, res: Response) => {
         .json({ ok: false, message: "Transaccion no detectada" });
     }
   } catch (error: any) {
-    if (error.response.status == 404) {
+    if (error?.response?.status == 404) {
       return res.status(404).json({
         ok: false,
         message: "Transaccion no encontrada",
       });
     }
+
+    if (idOrder) {
+      const fallbackOrder = await prisma.order.findFirst({
+        where: { idOrder: Number(idOrder) },
+      });
+      if (fallbackOrder) {
+        return res.status(200).json({
+          ok: true,
+          data: {
+            data: {
+              id: idTransaction,
+              order_id: String(fallbackOrder.idOrder),
+              amount: Number(fallbackOrder.totalAmount),
+              status:
+                fallbackOrder.status === "paid" ? "completed" : "in_progress",
+              payment_method: { type: "card" },
+            },
+          },
+        });
+      }
+    }
+
     return res.status(500).json({
       ok: false,
       message: "Error interno del servidor",
-      error: error.message,
+      error: error?.message,
     });
   }
 };
@@ -819,9 +851,12 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
           );
 
         // Mapeo de nombres a storeId
-        const storeIdMap: Record<string, number> = {
-          santafe: process.env.NODE_ENV === "local" ? 26 : 34,
-          leon2: process.env.NODE_ENV === "local" ? 7 : 30,
+        const storeIdMap: Record<string, number> = process.env.NODE_ENV !== "local" ? {
+          santafe: 34,
+          leon2: 30,
+        } : {
+          dicoags2 : 26,
+          Arboledas: 4,
         };
 
         const itemsProviderDicotech = await Promise.all(
@@ -830,7 +865,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
             .map(async (s) => {
               // Buscar branch correspondiente por storeId de la venta/envío (priorizando santafe/leon2 en local para evitar colisiones)
               let getNameBranche = BRANCHES_DICO?.find(
-                (bd) => Number(bd.id) === Number(s.shipments?.storeId) && ["santafe", "leon2"].includes(bd.name)
+                (bd) => Number(bd.id) === Number(s.shipments?.storeId) && (process.env.NODE_ENV !== "local" ? ["santafe", "leon2"].includes(bd.name) : ["dicoags2", "Arboledas"].includes(bd.name))
               );
 
               if (!getNameBranche) {

@@ -1,20 +1,111 @@
 import { prisma } from "../db/prismaClient";
 
-export async function calculateOrderTotal(
-  userId: number,
-  dataProduct: any[],
-  dataPurchase: any
-): Promise<{
+const TARIFAS_PAQUETE_EXPRESS = [
+  { max: 5, price: 303 },
+  { max: 10, price: 329 },
+  { max: 15, price: 396 },
+];
+
+const ESTAFETA_SHIPPING_PRICE = 178.0;
+const INSURANCE_RATE_PER_1000 = 17.4;
+
+export type GroupBreakdown = {
+  subtotal: number;
+  shipping: number;
+  insurance: number;
+  configured: boolean;
+};
+
+export type OrderQuote = {
   productSubtotal: number;
   shippingTotal: number;
   insuranceTotal: number;
   grandTotal: number;
-}> {
-  if (!Array.isArray(dataProduct) || dataProduct.length === 0) {
-    throw new Error("La lista de productos no puede estar vacía.");
+  groups: Record<string, GroupBreakdown>;
+};
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function isInsuranceEnabled(purchaseOption: any): boolean {
+  return (
+    Boolean(purchaseOption?.seguroEnvio) ||
+    Number(purchaseOption?.costoSeguroEnvio) > 0
+  );
+}
+
+async function calculateGroupShipping(
+  group: { providerId: number; products: any[] },
+  purchaseOption: any,
+): Promise<number> {
+  const { shipping_method, idAddress } = purchaseOption;
+
+  if (!shipping_method || shipping_method === "sucursal") {
+    return 0;
   }
 
-  // 1. Obtener los productos desde la base de datos para usar los precios reales
+  if (
+    ["envioLeon", "paqueteexpress", "estafeta"].includes(shipping_method) &&
+    !idAddress
+  ) {
+    throw new Error(
+      `Se requiere dirección de entrega para el método ${shipping_method}`,
+    );
+  }
+
+  if (shipping_method === "envioLeon" && idAddress) {
+    const addr = await prisma.addresses.findFirst({
+      where: { idAddress: Number(idAddress), active: 1 },
+    });
+    if (addr) {
+      const zone = await prisma.shippingbyzone.findFirst({
+        where: { name: addr.city || "", active: 1 },
+      });
+      if (zone) {
+        return Number(zone.price);
+      }
+    }
+    return 0;
+  }
+
+  if (shipping_method === "paqueteexpress") {
+    let totalVolWeight = 0;
+    for (const p of group.products) {
+      const volWeight =
+        (Number(p.largo || 0) * Number(p.width || 0) * Number(p.height || 0)) /
+        5000;
+      totalVolWeight += Number(volWeight.toFixed(2)) * p.quantity;
+    }
+
+    const tarifa = TARIFAS_PAQUETE_EXPRESS.find((t) => totalVolWeight <= t.max);
+    if (tarifa) {
+      return tarifa.price;
+    }
+    if (totalVolWeight > 15) {
+      return 396;
+    }
+    return 0;
+  }
+
+  if (shipping_method === "estafeta") {
+    return ESTAFETA_SHIPPING_PRICE;
+  }
+
+  return 0;
+}
+
+function calculateGroupInsurance(
+  group: { providerId: number; subtotal: number },
+  purchaseOption: any,
+): number {
+  if (group.providerId !== 3 || !isInsuranceEnabled(purchaseOption)) {
+    return 0;
+  }
+  return Math.ceil(group.subtotal / 1000) * INSURANCE_RATE_PER_1000;
+}
+
+async function buildProductGroups(dataProduct: any[]) {
   const productIds = dataProduct.map((p) => Number(p.idProduct));
   const dbProducts = await prisma.products.findMany({
     where: {
@@ -28,7 +119,6 @@ export async function calculateOrderTotal(
     productMap.set(Number(p.idProduct), p);
   }
 
-  // 2. Agrupar productos por storeId y providerId (mismo agrupamiento que en el cliente)
   const groups: Record<
     string,
     { storeId: string; providerId: number; products: any[]; subtotal: number }
@@ -62,81 +152,94 @@ export async function calculateOrderTotal(
     groups[groupKey].subtotal += price * qty;
   }
 
-  // 3. Calcular totales
+  return groups;
+}
+
+export async function calculateOrderQuote(
+  _userId: number,
+  dataProduct: any[],
+  dataPurchase: any,
+  options?: { partial?: boolean },
+): Promise<OrderQuote> {
+  if (!Array.isArray(dataProduct) || dataProduct.length === 0) {
+    throw new Error("La lista de productos no puede estar vacía.");
+  }
+
+  const partial = options?.partial === true;
+  const groups = await buildProductGroups(dataProduct);
+
   let productSubtotal = 0;
   let shippingTotal = 0;
   let insuranceTotal = 0;
+  const groupBreakdown: Record<string, GroupBreakdown> = {};
 
   for (const [groupKey, group] of Object.entries(groups)) {
     productSubtotal += group.subtotal;
 
-    const purchaseOption = dataPurchase[groupKey];
-    if (!purchaseOption) continue;
+    const purchaseOption = dataPurchase?.[groupKey];
+    const shippingMethod = purchaseOption?.shipping_method;
 
-    const { shipping_method, idAddress, costoSeguroEnvio } = purchaseOption;
-
-    if (shipping_method === "sucursal") {
-      continue;
-    }
-
-    // Envío León (personalizado)
-    if (shipping_method === "envioLeon") {
-      if (idAddress) {
-        const addr = await prisma.addresses.findFirst({
-          where: { idAddress: Number(idAddress), active: 1 },
-        });
-        if (addr) {
-          const zone = await prisma.shippingbyzone.findFirst({
-            where: { name: addr.city || "", active: 1 },
-          });
-          if (zone) {
-            shippingTotal += Number(zone.price);
-          }
-        }
+    if (!shippingMethod) {
+      if (partial) {
+        groupBreakdown[groupKey] = {
+          subtotal: roundMoney(group.subtotal),
+          shipping: 0,
+          insurance: 0,
+          configured: false,
+        };
+        continue;
       }
+      throw new Error(
+        `Falta configurar el método de entrega para el grupo ${groupKey}`,
+      );
     }
 
-    // Paquete Express
-    if (shipping_method === "paqueteexpress") {
-      let totalVolWeight = 0;
-      for (const p of group.products) {
-        const volWeight =
-          (Number(p.largo || 0) * Number(p.width || 0) * Number(p.height || 0)) /
-          5000;
-        totalVolWeight += Number(volWeight.toFixed(2)) * p.quantity;
-      }
-
-      const tarifasPaqueteExpress = [
-        { max: 5, price: 303 },
-        { max: 10, price: 329 },
-        { max: 15, price: 396 },
-      ];
-
-      const tarifa = tarifasPaqueteExpress.find((t) => totalVolWeight <= t.max);
-      if (tarifa) {
-        shippingTotal += tarifa.price;
-      } else if (totalVolWeight > 15) {
-        shippingTotal += 396; // Límite máximo
-      }
+    if (!purchaseOption) {
+      throw new Error(
+        `Falta configurar opciones de entrega para el grupo ${groupKey}`,
+      );
     }
 
-    // Estafeta
-    if (shipping_method === "estafeta") {
-      shippingTotal += 178.0;
-    }
+    const shipping = await calculateGroupShipping(group, purchaseOption);
+    const insurance = calculateGroupInsurance(group, purchaseOption);
 
-    // Seguro de envío (Solo para proveedor 3)
-    if (group.providerId === 3 && costoSeguroEnvio && Number(costoSeguroEnvio) > 0) {
-      const seguro = Math.ceil(group.subtotal / 1000) * 17.4;
-      insuranceTotal += seguro;
-    }
+    shippingTotal += shipping;
+    insuranceTotal += insurance;
+
+    groupBreakdown[groupKey] = {
+      subtotal: roundMoney(group.subtotal),
+      shipping: roundMoney(shipping),
+      insurance: roundMoney(insurance),
+      configured: true,
+    };
   }
 
   const grandTotal = productSubtotal + shippingTotal + insuranceTotal;
+
   return {
-    productSubtotal: Math.round((productSubtotal + Number.EPSILON) * 100) / 100,
-    shippingTotal: Math.round((shippingTotal + Number.EPSILON) * 100) / 100,
-    insuranceTotal: Math.round((insuranceTotal + Number.EPSILON) * 100) / 100,
-    grandTotal: Math.round((grandTotal + Number.EPSILON) * 100) / 100,
+    productSubtotal: roundMoney(productSubtotal),
+    shippingTotal: roundMoney(shippingTotal),
+    insuranceTotal: roundMoney(insuranceTotal),
+    grandTotal: roundMoney(grandTotal),
+    groups: groupBreakdown,
+  };
+}
+
+export async function calculateOrderTotal(
+  userId: number,
+  dataProduct: any[],
+  dataPurchase: any,
+): Promise<{
+  productSubtotal: number;
+  shippingTotal: number;
+  insuranceTotal: number;
+  grandTotal: number;
+}> {
+  const quote = await calculateOrderQuote(userId, dataProduct, dataPurchase);
+  return {
+    productSubtotal: quote.productSubtotal,
+    shippingTotal: quote.shippingTotal,
+    insuranceTotal: quote.insuranceTotal,
+    grandTotal: quote.grandTotal,
   };
 }

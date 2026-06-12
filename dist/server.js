@@ -12,6 +12,7 @@ const codeOxxo_route_1 = __importDefault(require("./routes/codeOxxo.route"));
 const mercadopago_route_1 = __importDefault(require("./routes/mercadopago.route"));
 const view_route_1 = __importDefault(require("./routes/view.route"));
 const openpay_route_1 = __importDefault(require("./routes/openpay.route"));
+const checkout_route_1 = __importDefault(require("./routes/checkout.route"));
 const socket_io_1 = require("socket.io");
 const socket_handler_1 = require("./socket/socket.handler");
 const path_1 = __importDefault(require("path"));
@@ -55,13 +56,14 @@ const io = new socket_io_1.Server(server, {
 });
 app.set("socketio", io);
 (0, socket_handler_1.setupSocket)(io);
-app.post("/api/v1/mercadopago/webHookMP", express_1.default.raw({ type: "application/json" }), mercadopago_controller_1.webHookMP);
+app.post("/api/v1/mercadopago/webHookMP", mercadopago_controller_1.webHookMP);
 // 🚀 Rutas
 app.use("/api/v1/stripe", stripe_route_1.default);
 app.use("/api/v1/codeOxxo", codeOxxo_route_1.default);
 app.use("/api/v1/mercadopago", mercadopago_route_1.default);
 app.use("/api/v1/views", view_route_1.default);
 app.use("/api/v1/openpay", openpay_route_1.default);
+app.use("/api/v1/checkout", checkout_route_1.default);
 // app.post("/api/v1/testNodeMailer", async (req, res) => {
 //   try {
 //     await sendEmailMailer("Intento de envio de correo", "prueba");

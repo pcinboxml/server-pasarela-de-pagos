@@ -7,6 +7,7 @@ import routesCodeOxxo from "./routes/codeOxxo.route";
 import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
 import routesOpenPay from "./routes/openpay.route";
+import routesCheckout from "./routes/checkout.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import { weebHook } from "./controllers/stripe.controller";
@@ -73,6 +74,7 @@ app.use("/api/v1/codeOxxo", routesCodeOxxo);
 app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
 app.use("/api/v1/openpay", routesOpenPay);
+app.use("/api/v1/checkout", routesCheckout);
 
 // app.post("/api/v1/testNodeMailer", async (req, res) => {
 //   try {

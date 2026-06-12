@@ -16,6 +16,7 @@ const mercadopago_1 = require("../config/mercadopago");
 const mercadopago_2 = require("mercadopago");
 const dicotech_1 = require("./../config/dicotech");
 const nodemailer_1 = require("./../config/nodemailer");
+const paymentValidation_1 = require("../services/paymentValidation");
 dotenv_1.default.config({ path: ".env.prod" });
 const generateLinkOpenPay = async (req, res) => {
     try {
@@ -26,7 +27,17 @@ const generateLinkOpenPay = async (req, res) => {
                 message: "Faltan campos por enviar",
             });
         }
-        const roundedAmount = Math.round(Number(amount) * 100) / 100;
+        let calculated;
+        try {
+            calculated = await (0, paymentValidation_1.calculateOrderTotal)(Number(userId), dataProduct, dataPurchase);
+        }
+        catch (error) {
+            return res.status(400).json({
+                ok: false,
+                message: error.message,
+            });
+        }
+        const roundedAmount = calculated.grandTotal;
         let newDataPurchase = Object.entries(dataPurchase).map((d) => {
             let key = d[0].toString().split("-");
             let objData = d[1];
@@ -36,46 +47,6 @@ const generateLinkOpenPay = async (req, res) => {
                 data: objData,
             };
         });
-        //Validar si existe stock de x product de su x sucursal.
-        // let getStoresId = dataProduct
-        //   .filter((product: any) => Number(product.providerId) === 3)
-        //   .map((productMap: any) => {
-        //     return {
-        //       code: productMap?.idProductExt,
-        //       store: Number(productMap?.storeId),
-        //     };
-        //   });
-        // if (getStoresId && getStoresId?.length > 0) {
-        //   const branches = await prisma.branches.findMany({
-        //     where: {
-        //       providerId: 3,
-        //       idBranche: {
-        //         in: getStoresId.map((getStoreId: any) => getStoreId?.store),
-        //       },
-        //     },
-        //   });
-        //   if (branches.length > 0) {
-        //     const requestDicoTech = await clientDico.post("/services/get-product", {
-        //       items: getStoresId.map((getStoreId: any) => {
-        //         let findIdBrancheIdExt = branches.find(
-        //           (branch) =>
-        //             Number(branch.idBranche) === Number(getStoreId?.store),
-        //         );
-        //         if (findIdBrancheIdExt) {
-        //           return {
-        //             code: getStoreId?.code,
-        //             store: findIdBrancheIdExt?.idBrancheExt,
-        //           };
-        //         }
-        //       }),
-        //     });
-        //     if (requestDicoTech.status == 200) {
-        //       const data = await requestDicoTech.data;
-        //       console.log(data.response.data);
-        //     }
-        //   }
-        //   console.log(branches);
-        // }
         const order = await prismaClient_1.prisma.order.create({
             data: {
                 userId: Number(userId),
@@ -87,15 +58,26 @@ const generateLinkOpenPay = async (req, res) => {
                 requiredFactura: requiredFactura == true ? 1 : 0,
             },
         });
+        const productIds = dataProduct.map((p) => Number(p.idProduct));
+        const dbProducts = await prismaClient_1.prisma.products.findMany({
+            where: { idProduct: { in: productIds } },
+        });
+        const productMap = new Map();
+        for (const p of dbProducts) {
+            productMap.set(Number(p.idProduct), p);
+        }
         await prismaClient_1.prisma.sales.createMany({
-            data: dataProduct.map((item) => ({
-                productId: Number(item.idProduct),
-                orderId: Number(order.idOrder),
-                userId: Number(order.userId),
-                quantity: Number(item.quantity),
-                total: Number(item.price) * Number(item.quantity),
-                status: "pending",
-            })),
+            data: dataProduct.map((item) => {
+                const dbProd = productMap.get(Number(item.idProduct));
+                return {
+                    productId: Number(item.idProduct),
+                    orderId: Number(order.idOrder),
+                    userId: Number(order.userId),
+                    quantity: Number(item.quantity),
+                    total: Number(dbProd?.price || item.price) * Number(item.quantity),
+                    status: "pending",
+                };
+            }),
         });
         await prismaClient_1.prisma?.shipments?.createMany({
             //Esta si
@@ -204,7 +186,7 @@ const generateLinkOpenPay = async (req, res) => {
                             description: item.description,
                             productName: item.name,
                         })),
-                        totalAmount: amount,
+                        totalAmount: roundedAmount,
                         address: !slcAddress
                             ? ""
                             : {
@@ -273,8 +255,8 @@ const generateLinkOpenPay = async (req, res) => {
 };
 exports.generateLinkOpenPay = generateLinkOpenPay;
 const getDataOrderOpenPay = async (req, res) => {
+    const { idTransaction, idOrder } = req.body;
     try {
-        const { idTransaction, idOrder } = req.body;
         if (!idTransaction) {
             return res.status(400).json({
                 ok: false,
@@ -303,7 +285,16 @@ const getDataOrderOpenPay = async (req, res) => {
                         return res.status(200).json({
                             ok: true,
                             data: {
-                                data: respPayment,
+                                data: {
+                                    ...respPayment,
+                                    metadata: {
+                                        id_order: slcOrder.idOrder,
+                                        id_user: slcOrder.userId,
+                                        idOrder: slcOrder.idOrder,
+                                        idUser: slcOrder.userId,
+                                        ...(respPayment.metadata || {}),
+                                    },
+                                },
                             },
                         });
                     }
@@ -343,16 +334,35 @@ const getDataOrderOpenPay = async (req, res) => {
         }
     }
     catch (error) {
-        if (error.response.status == 404) {
+        if (error?.response?.status == 404) {
             return res.status(404).json({
                 ok: false,
                 message: "Transaccion no encontrada",
             });
         }
+        if (idOrder) {
+            const fallbackOrder = await prismaClient_1.prisma.order.findFirst({
+                where: { idOrder: Number(idOrder) },
+            });
+            if (fallbackOrder) {
+                return res.status(200).json({
+                    ok: true,
+                    data: {
+                        data: {
+                            id: idTransaction,
+                            order_id: String(fallbackOrder.idOrder),
+                            amount: Number(fallbackOrder.totalAmount),
+                            status: fallbackOrder.status === "paid" ? "completed" : "in_progress",
+                            payment_method: { type: "card" },
+                        },
+                    },
+                });
+            }
+        }
         return res.status(500).json({
             ok: false,
             message: "Error interno del servidor",
-            error: error.message,
+            error: error?.message,
         });
     }
 };
@@ -502,6 +512,49 @@ const WebhookOpenPay = async (req, res) => {
             "charge.refunded",
             "charge.charged_back",
         ];
+        const methodType = event.transaction?.method || event.transaction?.payment_method?.type;
+        const isPendingCashOrTransfer = event?.type === "charge.created" &&
+            event.transaction?.status === "in_progress" &&
+            (methodType === "bank_transfer" ||
+                methodType === "bank_account" ||
+                methodType === "store");
+        if (isPendingCashOrTransfer) {
+            const slcOrder = await prismaClient_1.prisma.order.findFirst({
+                where: { idOrder: Number(orderId) },
+            });
+            if (slcOrder && slcOrder.status !== "paid" && slcOrder.status !== "refunded" && slcOrder.status !== "cancelled") {
+                const payMethod = resolvePayMethod(event);
+                await prismaClient_1.prisma.order.update({
+                    where: { idOrder: Number(orderId) },
+                    data: { pay_method: payMethod },
+                });
+                const slcSales = await prismaClient_1.prisma.sales.findMany({
+                    where: { orderId: Number(orderId) },
+                });
+                const slcCart = await prismaClient_1.prisma.carts.findFirst({
+                    where: { userId: slcOrder.userId },
+                });
+                if (slcCart) {
+                    await prismaClient_1.prisma.cart_items.updateMany({
+                        where: {
+                            carId: slcCart.idCart,
+                            productId: { in: slcSales.map((s) => Number(s.productId)) },
+                        },
+                        data: { active: 0, quantity: 0 },
+                    });
+                }
+                (0, socket_handler_1.emitEvent)("updateOrder", {
+                    idUser: Number(slcOrder.userId),
+                    idOrder: Number(slcOrder.idOrder),
+                    method_pay: payMethod,
+                    totalAmount: slcOrder.totalAmount,
+                    statusPay: slcOrder.status,
+                    statusShip: "procesando",
+                });
+                (0, socket_handler_1.emitToEvent)(`user-${Number(slcOrder.userId)}`, "removeStorageProgressPay2", true);
+            }
+            return res.sendStatus(200);
+        }
         if (!FINAL_EVENTS.includes(event.type)) {
             return res.sendStatus(200);
         }
@@ -656,23 +709,6 @@ const WebhookOpenPay = async (req, res) => {
         // Si la transacción de la BD tuvo éxito, ahora hacemos las llamadas externas.
         // Si fallan, la venta ya quedó registrada en la BD, y podemos manejar el error
         // (ej: marcar la orden para revisión manual) sin deshacer la venta.
-        //Esta validacion solo es para metodos de pago de transferencia y efectivo en tiendas
-        if (event?.type === "charge.created" &&
-            event.transaction.status === "in_progress" &&
-            (event.transaction?.payment_method?.type === "bank_transfer" ||
-                event.transaction?.payment_method?.type === "bank_account" ||
-                event.transaction?.payment_method?.type === "store")) {
-            (0, socket_handler_1.emitEvent)("updateOrder", {
-                idUser: Number(slcOrder.userId),
-                idOrder: Number(slcOrder.idOrder),
-                method_pay: resolvePayMethod(event),
-                totalAmount: slcOrder.totalAmount,
-                statusPay: orderStatus, // Usa la variable que ya calculaste
-                statusShip: "procesando",
-            });
-            (0, socket_handler_1.emitEvent)("updatedStock", dataNewStock);
-            (0, socket_handler_1.emitToEvent)(`user-${Number(slcOrder.userId)}`, "removeStorageProgressPay2", true);
-        }
         if (event.type === "charge.succeeded" &&
             event.transaction.status !== "refunded") {
             const slcBranches = await prismaClient_1.prisma?.branches?.findMany();
@@ -686,14 +722,20 @@ const WebhookOpenPay = async (req, res) => {
                 }, {});
                 // Mapeo de nombres a storeId
                 const storeIdMap = {
-                    santafe: 34,
-                    leon2: 30,
+                    santafe: process.env.NODE_ENV === "local" ? 26 : 34,
+                    leon2: process.env.NODE_ENV === "local" ? 7 : 30,
                 };
                 const itemsProviderDicotech = await Promise.all(slcSales
                     .filter((s) => Number(s.products?.providerId) === 3)
                     .map(async (s) => {
-                    // Buscar branch correspondiente
-                    const getNameBranche = dicotech_1.BRANCHES_DICO?.find((bd) => providerBranches[bd.name]);
+                    // Buscar branch correspondiente por storeId de la venta/envío (priorizando santafe/leon2 en local para evitar colisiones)
+                    let getNameBranche = dicotech_1.BRANCHES_DICO?.find((bd) => Number(bd.id) === Number(s.shipments?.storeId) && ["santafe", "leon2"].includes(bd.name));
+                    if (!getNameBranche) {
+                        getNameBranche = dicotech_1.BRANCHES_DICO?.find((bd) => Number(bd.id) === Number(s.shipments?.storeId));
+                    }
+                    if (!getNameBranche) {
+                        getNameBranche = dicotech_1.BRANCHES_DICO?.find((bd) => providerBranches[bd.name]);
+                    }
                     // Obtener precio de origen
                     const findPriceOrigin = await prismaClient_1.prisma?.products_providers?.findFirst({
                         where: {
@@ -708,7 +750,7 @@ const WebhookOpenPay = async (req, res) => {
                             ? Number(findPriceOrigin.price)
                             : Number(s.products?.price),
                         sucursal: getNameBranche?.name || null,
-                        storeId: storeIdMap[getNameBranche?.name || ""] || 0,
+                        storeId: storeIdMap[getNameBranche?.name || ""] || getNameBranche?.id || 0,
                         idProduct: Number(s?.productId),
                     };
                 }));
