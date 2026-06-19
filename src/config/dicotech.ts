@@ -26,15 +26,4 @@ clientDico.interceptors.request.use((config) => {
 });
 
 
-export const BRANCHES_DICO: { id: number; name: string }[] = [
-  // { id: 4, name: "Arboledas" },
-  { id: 1, name: "dicotech" },
-  { id: 3, name: "Zacatecas" },
-  { id: 16, name: "gdl" },
-  // { id: 26, name: "dicoags2" },
-  { id: 7, name: "leon" },
-  { id: 22, name: "talentland" },
-  { id: 35, name: "pn" },
-  process.env.NODE_ENV !== "local" ? { id: 34, name: "santafe" } : { id: 26, name: "dicoags2" },
-  process.env.NODE_ENV !== "local" ? { id: 30, name: "leon2" } : { id: 4, name: "Arboledas" },
-];
+export { getDicotechBranches } from "../services/branches.service";

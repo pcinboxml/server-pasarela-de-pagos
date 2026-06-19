@@ -57,6 +57,29 @@ export function generateNumberFromUUID(length = 10) {
   return numbersOnly.slice(0, length); // recortamos a la longitud deseada
 }
 
+export async function generateUniqueTrackingNumber(
+  prismaClient: {
+    shipments: {
+      findFirst: (args: {
+        where: { trackingNumber: string };
+      }) => Promise<unknown>;
+    };
+  },
+  length = 10,
+): Promise<string> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const candidate = generateNumberFromUUID(length);
+    const existing = await prismaClient.shipments.findFirst({
+      where: { trackingNumber: candidate },
+    });
+    if (!existing) {
+      return candidate;
+    }
+  }
+
+  throw new Error("No se pudo generar un número de guía único");
+}
+
 export const normalizeStoreId = (storeId: any): number | null => {
   if (storeId === null || storeId === "null" || storeId === undefined) {
     return null;

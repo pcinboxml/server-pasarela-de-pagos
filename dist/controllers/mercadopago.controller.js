@@ -12,6 +12,10 @@ const mercadopago_2 = require("../config/mercadopago");
 const dicotech_1 = require("./../config/dicotech");
 const utils_1 = require("../services/utils");
 const paymentValidation_1 = require("../services/paymentValidation");
+const nodemailer_1 = require("./../config/nodemailer");
+const process_order_after_payment_1 = require("../services/techsmart/process-order-after-payment");
+const stock_validation_service_1 = require("../services/techsmart/stock-validation.service");
+const techsmart_service_1 = require("../services/techsmart/techsmart.service");
 dotenv_1.default.config({ path: ".env.prod" });
 const preferencePago = async (req, res) => {
     const { userId, dataPurchase, amount, dataProduct, requiredFactura } = req.body;
@@ -41,6 +45,23 @@ const preferencePago = async (req, res) => {
             data: objData,
         };
     });
+    try {
+        await (0, stock_validation_service_1.validateTechSmartStockForCheckoutItems)(dataProduct.map((item) => ({
+            idProduct: Number(item.idProduct),
+            idProductExt: item.idProductExt?.toString() ?? null,
+            quantity: Number(item.quantity),
+            providerId: Number(item.providerId),
+        })));
+    }
+    catch (error) {
+        if (error instanceof techsmart_service_1.TechSmartValidationError) {
+            return res.status(400).json({ ok: false, message: error.message });
+        }
+        return res.status(503).json({
+            ok: false,
+            message: "No se pudo validar existencia TechSmart antes del checkout",
+        });
+    }
     const order = await prismaClient_1.prisma.order.create({
         data: {
             userId: Number(userId),
@@ -426,15 +447,18 @@ const webHookMP = async (req, res) => {
                         return acc;
                     }, {});
                     // Mapeo de nombres a storeId
-                    const storeIdMap = {
-                        santafe: process.env.NODE_ENV === "local" ? 26 : 34,
-                        leon2: process.env.NODE_ENV === "local" ? 7 : 30,
+                    const storeIdMap = process.env.NODE_ENV !== "local" ? {
+                        santafe: 34,
+                        leon2: 30,
+                    } : {
+                        dicoags2: 26,
+                        Arboledas: 4,
                     };
                     const itemsProviderDicotech = await Promise.all(slcSales
                         .filter((s) => Number(s.products?.providerId) === 3)
                         .map(async (s) => {
                         // Buscar branch correspondiente por storeId de la venta/envío (priorizando santafe/leon2 en local para evitar colisiones)
-                        let getNameBranche = dicotech_1.BRANCHES_DICO?.find((bd) => Number(bd.id) === Number(s.shipments?.storeId) && ["santafe", "leon2"].includes(bd.name));
+                        let getNameBranche = dicotech_1.BRANCHES_DICO?.find((bd) => Number(bd.id) === Number(s.shipments?.storeId) && (process.env.NODE_ENV !== "local" ? ["santafe", "leon2"].includes(bd.name) : ["dicoags2", "Arboledas"].includes(bd.name)));
                         if (!getNameBranche) {
                             getNameBranche = dicotech_1.BRANCHES_DICO?.find((bd) => Number(bd.id) === Number(s.shipments?.storeId));
                         }
@@ -546,6 +570,15 @@ const webHookMP = async (req, res) => {
                 }
                 catch (error) {
                     console.error("Error en lógica post-transacción con Dicotech:", error?.response || error);
+                }
+                if ((0, process_order_after_payment_1.orderHasTechSmartProducts)(slcSales)) {
+                    try {
+                        await (0, process_order_after_payment_1.processTechSmartOrderAfterPayment)(Number(slcOrder?.idOrder));
+                    }
+                    catch (error) {
+                        console.error("Error en lógica post-transacción con TechSmart:", error?.response || error);
+                        await (0, nodemailer_1.sendEmailMailer)(JSON.stringify(error?.response?.data || error?.message || error), `Ha ocurrido un error al generar pedido TechSmart para la orden ${slcOrder?.idOrder}`);
+                    }
                 }
             }
             (0, socket_handler_1.emitEvent)("updateOrder", {

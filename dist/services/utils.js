@@ -8,6 +8,7 @@ exports.mapBrandToPaymentMethodId = mapBrandToPaymentMethodId;
 exports.parseBigInts = parseBigInts;
 exports.calcularVolumen = calcularVolumen;
 exports.generateNumberFromUUID = generateNumberFromUUID;
+exports.generateUniqueTrackingNumber = generateUniqueTrackingNumber;
 const dotenv_1 = __importDefault(require("dotenv"));
 const uuid_1 = require("uuid");
 const mail_1 = __importDefault(require("@sendgrid/mail"));
@@ -53,6 +54,18 @@ function generateNumberFromUUID(length = 10) {
     const uuid = (0, uuid_1.v4)(); // ej: '3b12f1df-5232-4c75-b2e1-5f3a1c4d3f87'
     const numbersOnly = uuid.replace(/\D/g, ""); // elimina letras
     return numbersOnly.slice(0, length); // recortamos a la longitud deseada
+}
+async function generateUniqueTrackingNumber(prismaClient, length = 10) {
+    for (let attempt = 0; attempt < 50; attempt++) {
+        const candidate = generateNumberFromUUID(length);
+        const existing = await prismaClient.shipments.findFirst({
+            where: { trackingNumber: candidate },
+        });
+        if (!existing) {
+            return candidate;
+        }
+    }
+    throw new Error("No se pudo generar un número de guía único");
 }
 const normalizeStoreId = (storeId) => {
     if (storeId === null || storeId === "null" || storeId === undefined) {

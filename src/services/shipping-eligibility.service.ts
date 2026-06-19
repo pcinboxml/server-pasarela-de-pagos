@@ -1,0 +1,192 @@
+import { prisma } from "../db/prismaClient";
+
+export const LEON_MIN_ORDER_AMOUNT = 1000;
+
+export const LEON_DELIVERY_CITIES = [
+  "León de los Aldama",
+  "Irapuato",
+  "Silao",
+  "Guanajuato",
+  "San Felipe",
+  "Dolores Hgo. Cuna de la Indep. Nal.",
+  "San miguel de Allende",
+  "Salamanca",
+  "San Francisco del Rincón",
+  "Purísima del Rincón",
+  "Pénjamo",
+  "Cuerámaro",
+  "Abasolo",
+];
+
+const TARIFAS_PAQUETE_EXPRESS = [
+  { max: 5, price: 303 },
+  { max: 10, price: 329 },
+  { max: 15, price: 396 },
+];
+
+const ESTAFETA_SHIPPING_PRICE = 178;
+const VOLUMETRIC_FACTOR = 5000;
+const MAX_PE_VOLUMETRIC_KG = 15;
+const MAX_ESTAFETA_VOLUMETRIC_KG = 5;
+
+export type ShippingMethodEligibility = {
+  available: boolean;
+  estimatedCost?: number | null;
+  exceeded?: boolean;
+  volumetricKg?: number;
+  minOrder?: number;
+  reason?: string;
+};
+
+export type GroupShippingEligibility = {
+  providerId: number;
+  storeId: string;
+  subtotal: number;
+  volumetricKg: number;
+  methods: {
+    sucursal: ShippingMethodEligibility;
+    envioLeon: ShippingMethodEligibility;
+    paqueteexpress: ShippingMethodEligibility;
+    estafeta: ShippingMethodEligibility;
+  };
+  insuranceAvailable: boolean;
+};
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function normalizeCity(city: string | null | undefined): string {
+  return String(city || "")
+    .trim()
+    .toLowerCase();
+}
+
+export function isLeonDeliveryCity(city: string | null | undefined): boolean {
+  const normalized = normalizeCity(city);
+  return LEON_DELIVERY_CITIES.some(
+    (name) => normalizeCity(name) === normalized,
+  );
+}
+
+export function computeVolumetricKg(
+  products: Array<{
+    largo?: number | null;
+    width?: number | null;
+    height?: number | null;
+    quantity: number;
+  }>,
+): number {
+  let total = 0;
+  for (const product of products) {
+    const unitVol =
+      (Number(product.largo || 0) *
+        Number(product.width || 0) *
+        Number(product.height || 0)) /
+      VOLUMETRIC_FACTOR;
+    total += Number(unitVol.toFixed(2)) * Number(product.quantity || 1);
+  }
+  return roundMoney(total);
+}
+
+export function buildGroupShippingEligibility(group: {
+  storeId: string;
+  providerId: number;
+  subtotal: number;
+  products: Array<{
+    largo?: number | null;
+    width?: number | null;
+    height?: number | null;
+    quantity: number;
+  }>;
+}): GroupShippingEligibility {
+  const volumetricKg = computeVolumetricKg(group.products);
+  const tarifa = TARIFAS_PAQUETE_EXPRESS.find((t) => volumetricKg <= t.max);
+  const volumeExceeded = volumetricKg > MAX_PE_VOLUMETRIC_KG || !tarifa;
+
+  return {
+    providerId: group.providerId,
+    storeId: group.storeId,
+    subtotal: roundMoney(group.subtotal),
+    volumetricKg,
+    methods: {
+      sucursal: { available: true, estimatedCost: 0 },
+      envioLeon: {
+        available:
+          group.providerId === 1 && group.subtotal >= LEON_MIN_ORDER_AMOUNT,
+        minOrder: LEON_MIN_ORDER_AMOUNT,
+        estimatedCost: null,
+        ...(group.providerId === 1 && group.subtotal < LEON_MIN_ORDER_AMOUNT
+          ? {
+              reason: `Monto mínimo $${LEON_MIN_ORDER_AMOUNT} para envío PCinBOX`,
+            }
+          : {}),
+      },
+      paqueteexpress: {
+        available: group.providerId === 3 && !volumeExceeded,
+        exceeded: volumeExceeded,
+        volumetricKg,
+        estimatedCost: tarifa?.price ?? null,
+        ...(volumeExceeded
+          ? {
+              reason: `Volumen (${volumetricKg} kg) excede límite Paquete Express`,
+            }
+          : {}),
+      },
+      estafeta: {
+        available:
+          group.providerId === 3 &&
+          !volumeExceeded &&
+          volumetricKg <= MAX_ESTAFETA_VOLUMETRIC_KG,
+        exceeded: volumeExceeded,
+        volumetricKg,
+        estimatedCost: ESTAFETA_SHIPPING_PRICE,
+      },
+    },
+    insuranceAvailable:
+      group.providerId === 3 && !volumeExceeded && Boolean(tarifa),
+  };
+}
+
+export async function validateAddressForShippingMethod(
+  shippingMethod: string,
+  idAddress: number | null | undefined,
+  group: { providerId: number; subtotal: number },
+): Promise<void> {
+  if (!shippingMethod || shippingMethod === "sucursal") {
+    return;
+  }
+
+  if (
+    ["envioLeon", "paqueteexpress", "estafeta"].includes(shippingMethod) &&
+    !idAddress
+  ) {
+    throw new Error(
+      `Se requiere dirección de entrega para el método ${shippingMethod}`,
+    );
+  }
+
+  if (shippingMethod === "envioLeon") {
+    if (group.providerId !== 1) {
+      throw new Error("Envío PCinBOX no aplica a este grupo de productos");
+    }
+    if (group.subtotal < LEON_MIN_ORDER_AMOUNT) {
+      throw new Error(
+        `El monto mínimo para envío PCinBOX es $${LEON_MIN_ORDER_AMOUNT}`,
+      );
+    }
+    const addr = await prisma.addresses.findFirst({
+      where: { idAddress: Number(idAddress), active: 1 },
+    });
+    if (!addr) {
+      throw new Error("Dirección de entrega no válida");
+    }
+    if (!isLeonDeliveryCity(addr.city)) {
+      throw new Error(
+        "La dirección seleccionada no está en la zona de envío PCinBOX",
+      );
+    }
+  }
+}
+
+export { TARIFAS_PAQUETE_EXPRESS, ESTAFETA_SHIPPING_PRICE };

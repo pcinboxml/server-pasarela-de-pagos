@@ -1,4 +1,9 @@
 import { prisma } from "../db/prismaClient";
+import {
+  buildGroupShippingEligibility,
+  type GroupShippingEligibility,
+  validateAddressForShippingMethod,
+} from "./shipping-eligibility.service";
 
 const TARIFAS_PAQUETE_EXPRESS = [
   { max: 5, price: 303 },
@@ -22,6 +27,7 @@ export type OrderQuote = {
   insuranceTotal: number;
   grandTotal: number;
   groups: Record<string, GroupBreakdown>;
+  eligibility?: Record<string, GroupShippingEligibility>;
 };
 
 function roundMoney(value: number): number {
@@ -36,7 +42,7 @@ function isInsuranceEnabled(purchaseOption: any): boolean {
 }
 
 async function calculateGroupShipping(
-  group: { providerId: number; products: any[] },
+  group: { providerId: number; products: any[]; subtotal: number },
   purchaseOption: any,
 ): Promise<number> {
   const { shipping_method, idAddress } = purchaseOption;
@@ -53,6 +59,12 @@ async function calculateGroupShipping(
       `Se requiere dirección de entrega para el método ${shipping_method}`,
     );
   }
+
+  await validateAddressForShippingMethod(
+    shipping_method,
+    idAddress ? Number(idAddress) : null,
+    group,
+  );
 
   if (shipping_method === "envioLeon" && idAddress) {
     const addr = await prisma.addresses.findFirst({
@@ -155,6 +167,22 @@ async function buildProductGroups(dataProduct: any[]) {
   return groups;
 }
 
+export async function calculateShippingEligibility(dataProduct: any[]) {
+  const groups = await buildProductGroups(dataProduct);
+  const eligibility: Record<string, GroupShippingEligibility> = {};
+  let productSubtotal = 0;
+
+  for (const [groupKey, group] of Object.entries(groups)) {
+    productSubtotal += group.subtotal;
+    eligibility[groupKey] = buildGroupShippingEligibility(group);
+  }
+
+  return {
+    productSubtotal: roundMoney(productSubtotal),
+    eligibility,
+  };
+}
+
 export async function calculateOrderQuote(
   _userId: number,
   dataProduct: any[],
@@ -167,6 +195,10 @@ export async function calculateOrderQuote(
 
   const partial = options?.partial === true;
   const groups = await buildProductGroups(dataProduct);
+  const eligibilityMap: Record<string, GroupShippingEligibility> = {};
+  for (const [groupKey, group] of Object.entries(groups)) {
+    eligibilityMap[groupKey] = buildGroupShippingEligibility(group);
+  }
 
   let productSubtotal = 0;
   let shippingTotal = 0;
@@ -222,6 +254,7 @@ export async function calculateOrderQuote(
     insuranceTotal: roundMoney(insuranceTotal),
     grandTotal: roundMoney(grandTotal),
     groups: groupBreakdown,
+    eligibility: eligibilityMap,
   };
 }
 

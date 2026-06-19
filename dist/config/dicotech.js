@@ -28,15 +28,15 @@ exports.clientDico.interceptors.request.use((config) => {
     return config;
 });
 exports.BRANCHES_DICO = [
-    { id: 4, name: "Arboledas" },
+    // { id: 4, name: "Arboledas" },
     { id: 1, name: "dicotech" },
     { id: 3, name: "Zacatecas" },
     { id: 16, name: "gdl" },
-    { id: 26, name: "dicoags2" },
+    // { id: 26, name: "dicoags2" },
     { id: 7, name: "leon" },
     { id: 22, name: "talentland" },
     { id: 35, name: "pn" },
-    { id: process.env.NODE_ENV === "local" ? 26 : 34, name: "santafe" },
-    { id: process.env.NODE_ENV === "local" ? 7 : 30, name: "leon2" },
+    process.env.NODE_ENV !== "local" ? { id: 34, name: "santafe" } : { id: 26, name: "dicoags2" },
+    process.env.NODE_ENV !== "local" ? { id: 30, name: "leon2" } : { id: 4, name: "Arboledas" },
 ];
 //# sourceMappingURL=dicotech.js.map

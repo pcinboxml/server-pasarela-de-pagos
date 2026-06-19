@@ -14,6 +14,7 @@ import { weebHook } from "./controllers/stripe.controller";
 import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
+import { loadDicotechBranchesFromDb } from "./services/branches.service";
 
 dotenv.config({ path: ".env.prod" });
 
@@ -95,8 +96,10 @@ app.use("/api/v1/checkout", routesCheckout);
 // });
 
 // 🔊 Start server
-server.listen(process.env.PORT, () => {
-  console.log(
-    `Server running in the port ${process.env.PORT} pasarela de pagos`,
-  );
+loadDicotechBranchesFromDb().finally(() => {
+  server.listen(process.env.PORT, () => {
+    console.log(
+      `Server running in the port ${process.env.PORT} pasarela de pagos`,
+    );
+  });
 });

@@ -7,9 +7,16 @@ import { emitEvent, emitToEvent } from "./../socket/socket.handler";
 import { sdkMp } from "../config/mercadopago";
 import crypto from "crypto";
 import { PreferenceI } from "../interface/mp.interface";
-import { clientDico, BRANCHES_DICO } from "./../config/dicotech";
+import { clientDico, getDicotechBranches } from "./../config/dicotech";
 import { generateNumberFromUUID, normalizeStoreId } from "../services/utils";
 import { calculateOrderTotal } from "../services/paymentValidation";
+import { sendEmailMailer } from "./../config/nodemailer";
+import {
+  orderHasTechSmartProducts,
+  processTechSmartOrderAfterPayment,
+} from "../services/techsmart/process-order-after-payment";
+import { validateTechSmartStockForCheckoutItems } from "../services/techsmart/stock-validation.service";
+import { TechSmartValidationError } from "../services/techsmart/techsmart.service";
 
 dotenv.config({ path: ".env.prod" });
 
@@ -46,6 +53,26 @@ export const preferencePago = async (req: Request, res: Response) => {
       data: objData,
     };
   });
+
+  try {
+    await validateTechSmartStockForCheckoutItems(
+      dataProduct.map((item: any) => ({
+        idProduct: Number(item.idProduct),
+        idProductExt: item.idProductExt?.toString() ?? null,
+        quantity: Number(item.quantity),
+        providerId: Number(item.providerId),
+      })),
+    );
+  } catch (error) {
+    if (error instanceof TechSmartValidationError) {
+      return res.status(400).json({ ok: false, message: error.message });
+    }
+
+    return res.status(503).json({
+      ok: false,
+      message: "No se pudo validar existencia TechSmart antes del checkout",
+    });
+  }
 
   const order = await prisma.order.create({
     data: {
@@ -507,18 +534,18 @@ export const webHookMP = async (req: Request, res: Response) => {
               .filter((s) => Number(s.products?.providerId) === 3)
               .map(async (s) => {
                 // Buscar branch correspondiente por storeId de la venta/envío (priorizando santafe/leon2 en local para evitar colisiones)
-                let getNameBranche = BRANCHES_DICO?.find(
+                let getNameBranche = getDicotechBranches()?.find(
                   (bd) => Number(bd.id) === Number(s.shipments?.storeId) && (process.env.NODE_ENV !== "local" ? ["santafe", "leon2"].includes(bd.name) : ["dicoags2", "Arboledas"].includes(bd.name))
                 );
 
                 if (!getNameBranche) {
-                  getNameBranche = BRANCHES_DICO?.find(
+                  getNameBranche = getDicotechBranches()?.find(
                     (bd) => Number(bd.id) === Number(s.shipments?.storeId)
                   );
                 }
 
                 if (!getNameBranche) {
-                  getNameBranche = BRANCHES_DICO?.find(
+                  getNameBranche = getDicotechBranches()?.find(
                     (bd) => providerBranches[bd.name]
                   );
                 }
@@ -655,6 +682,21 @@ export const webHookMP = async (req: Request, res: Response) => {
             "Error en lógica post-transacción con Dicotech:",
             error?.response || error,
           );
+        }
+
+        if (orderHasTechSmartProducts(slcSales)) {
+          try {
+            await processTechSmartOrderAfterPayment(Number(slcOrder?.idOrder));
+          } catch (error: any) {
+            console.error(
+              "Error en lógica post-transacción con TechSmart:",
+              error?.response || error,
+            );
+            await sendEmailMailer(
+              JSON.stringify(error?.response?.data || error?.message || error),
+              `Ha ocurrido un error al generar pedido TechSmart para la orden ${slcOrder?.idOrder}`,
+            );
+          }
         }
       }
 

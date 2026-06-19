@@ -2,7 +2,8 @@ import { Response } from "express";
 import CustomRequestI from "../interface/customrequest.interface";
 /**
  * Cotización server-side: precios de productos, envío y seguro.
- * El cliente solo muestra estos valores; el cobro usa el mismo cálculo en preference/link.
+ * Con `partial: true` calcula solo grupos con método de envío seleccionado.
  */
 export declare const getCheckoutQuote: (req: CustomRequestI, res: Response) => Promise<Response<any, Record<string, any>>>;
+export declare const validateCheckout: (req: CustomRequestI, res: Response) => Promise<Response<any, Record<string, any>>>;
 //# sourceMappingURL=checkout.controller.d.ts.map
