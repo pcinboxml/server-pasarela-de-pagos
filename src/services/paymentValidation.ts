@@ -30,15 +30,65 @@ export type OrderQuote = {
   eligibility?: Record<string, GroupShippingEligibility>;
 };
 
+export type DeliveryValidationIssue = {
+  groupKey: string;
+  label: string;
+  code: "missing_group" | "missing_method" | "missing_address" | "stale_group";
+  message: string;
+};
+
+export type DeliveryProductGroup = {
+  groupKey: string;
+  storeId: string;
+  providerId: number;
+  label: string;
+  subtotal: number;
+  products: any[];
+};
+
+const PROVIDER_LABELS: Record<number, string> = {
+  1: "PCInBOX",
+  2: "TechSmart",
+  3: "Dicotech",
+};
+
+function buildGroupLabel(group: {
+  providerId: number;
+  storeId: string;
+  products: any[];
+}): string {
+  const provider =
+    PROVIDER_LABELS[group.providerId] || `Proveedor ${group.providerId}`;
+  const storeLabel =
+    group.storeId && group.storeId !== "null"
+      ? `sucursal ${group.storeId}`
+      : "sin sucursal asignada";
+  const sampleName = group.products[0]?.name || "productos";
+  return `${sampleName} (${provider}, ${storeLabel})`;
+}
+
+function mapDeliveryGroups(
+  groups: Record<
+    string,
+    { storeId: string; providerId: number; products: any[]; subtotal: number }
+  >,
+): DeliveryProductGroup[] {
+  return Object.entries(groups).map(([groupKey, group]) => ({
+    groupKey,
+    storeId: group.storeId,
+    providerId: group.providerId,
+    label: buildGroupLabel(group),
+    subtotal: roundMoney(group.subtotal),
+    products: group.products,
+  }));
+}
+
 function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 function isInsuranceEnabled(purchaseOption: any): boolean {
-  return (
-    Boolean(purchaseOption?.seguroEnvio) ||
-    Number(purchaseOption?.costoSeguroEnvio) > 0
-  );
+  return purchaseOption?.seguroEnvio === true;
 }
 
 async function calculateGroupShipping(
@@ -180,6 +230,83 @@ export async function calculateShippingEligibility(dataProduct: any[]) {
   return {
     productSubtotal: roundMoney(productSubtotal),
     eligibility,
+    groups: mapDeliveryGroups(groups),
+  };
+}
+
+export async function validateDeliveryConfiguration(
+  dataProduct: any[],
+  dataPurchase: Record<string, any> | undefined,
+): Promise<{
+  valid: boolean;
+  groups: DeliveryProductGroup[];
+  issues: DeliveryValidationIssue[];
+}> {
+  if (!Array.isArray(dataProduct) || dataProduct.length === 0) {
+    return {
+      valid: false,
+      groups: [],
+      issues: [
+        {
+          groupKey: "",
+          label: "",
+          code: "missing_group",
+          message: "No hay productos para configurar entrega.",
+        },
+      ],
+    };
+  }
+
+  const groupsMap = await buildProductGroups(dataProduct);
+  const groups = mapDeliveryGroups(groupsMap);
+  const issues: DeliveryValidationIssue[] = [];
+  const purchase = dataPurchase || {};
+
+  for (const group of groups) {
+    const entry = purchase[group.groupKey];
+
+    if (!entry?.shipping_method) {
+      issues.push({
+        groupKey: group.groupKey,
+        label: group.label,
+        code: "missing_method",
+        message: `Debes elegir método de entrega para: ${group.label}`,
+      });
+      continue;
+    }
+
+    const method = String(entry.shipping_method);
+    const needsAddress = ["envioLeon", "paqueteexpress", "estafeta"].includes(
+      method,
+    );
+
+    if (needsAddress && !entry.idAddress) {
+      issues.push({
+        groupKey: group.groupKey,
+        label: group.label,
+        code: "missing_address",
+        message: `Debes seleccionar dirección de entrega para: ${group.label}`,
+      });
+    }
+  }
+
+  const requiredKeys = new Set(groups.map((group) => group.groupKey));
+  for (const staleKey of Object.keys(purchase)) {
+    if (!requiredKeys.has(staleKey)) {
+      issues.push({
+        groupKey: staleKey,
+        label: staleKey,
+        code: "stale_group",
+        message:
+          "Tu carrito cambió y hay opciones de entrega que ya no aplican. Configúralas de nuevo.",
+      });
+    }
+  }
+
+  return {
+    valid: issues.length === 0,
+    groups,
+    issues,
   };
 }
 

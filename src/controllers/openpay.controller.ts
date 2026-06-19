@@ -138,11 +138,7 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
           shipping_method: findStoreId?.data?.shipping_method ?? null,
           createdAt: new Date(),
 
-          requireInsurance:
-            findStoreId?.data?.costoSeguroEnvio &&
-              Number(findStoreId.data.costoSeguroEnvio) > 0
-              ? 1
-              : 0,
+          requireInsurance: findStoreId?.data?.seguroEnvio === true ? 1 : 0,
         };
       }),
     });
