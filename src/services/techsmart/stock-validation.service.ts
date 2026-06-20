@@ -1,17 +1,28 @@
 import { TECHSMART_PROVIDER_ID } from "../../constants/techsmart.constants";
-import { getExistenciaProducto, TechSmartWsError } from "../../config/techsmart.client";
+import { TechSmartWsError } from "../../config/techsmart.client";
 import { prisma } from "../../db/prismaClient";
 import { TechSmartValidationError } from "./techsmart.service";
+import { fetchTechSmartExistencia } from "./techsmart-existencia.service";
+import {
+  resolveTechSmartDbStock,
+  shouldUseTechSmartDbStockFallback,
+} from "./techsmart-stock.util";
 
 export type TechSmartCheckoutItem = {
   idProduct: number;
   idProductExt?: string | null;
   quantity: number;
   providerId?: number | null;
+  storeId?: number | string | bigint | null;
+};
+
+export type TechSmartStockValidationContext = {
+  authHeader?: string;
 };
 
 export async function validateTechSmartStockForCheckoutItems(
   items: TechSmartCheckoutItem[],
+  context?: TechSmartStockValidationContext,
 ): Promise<void> {
   const techSmartItems = items.filter(
     (item) => Number(item.providerId) === TECHSMART_PROVIDER_ID,
@@ -48,7 +59,11 @@ export async function validateTechSmartStockForCheckoutItems(
     }
 
     try {
-      const existencia = await getExistenciaProducto(idProductExt);
+      const existencia = await fetchTechSmartExistencia(idProductExt, {
+        idProduct: Number(item.idProduct),
+        storeId: item.storeId ?? null,
+        ...(context?.authHeader ? { authHeader: context.authHeader } : {}),
+      });
       const stock = Number(existencia.Existencia);
       const quantity = Number(item.quantity);
 
@@ -58,6 +73,27 @@ export async function validateTechSmartStockForCheckoutItems(
         );
       }
     } catch (error) {
+      if (error instanceof TechSmartWsError && error.code === "CONFIG_ERROR") {
+        throw new TechSmartValidationError(error.message);
+      }
+
+      if (shouldUseTechSmartDbStockFallback(error)) {
+        const dbStock = await resolveTechSmartDbStock(
+          Number(item.idProduct),
+          item.storeId,
+        );
+
+        if (dbStock != null) {
+          const quantity = Number(item.quantity);
+          if (dbStock < quantity) {
+            errors.push(
+              `${idProductExt}: existencia local ${dbStock}, solicitado ${quantity}`,
+            );
+          }
+          continue;
+        }
+      }
+
       const message =
         error instanceof TechSmartWsError
           ? error.message
@@ -85,6 +121,7 @@ export async function validateTechSmartStockForOrderSales(
       providerId: bigint | number;
     };
   }>,
+  context?: TechSmartStockValidationContext,
 ): Promise<void> {
   const techSmartSales = sales.filter(
     (sale) => Number(sale.products.providerId) === TECHSMART_PROVIDER_ID,
@@ -101,5 +138,6 @@ export async function validateTechSmartStockForOrderSales(
       quantity: Number(sale.quantity || 1),
       providerId: TECHSMART_PROVIDER_ID,
     })),
+    context,
   );
 }

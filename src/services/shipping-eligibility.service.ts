@@ -1,4 +1,8 @@
 import { prisma } from "../db/prismaClient";
+import {
+  isCarrierShippingProvider,
+  isPcinboxProvider,
+} from "../constants/shipping.constants";
 
 export const LEON_MIN_ORDER_AMOUNT = 1000;
 
@@ -103,6 +107,7 @@ export function buildGroupShippingEligibility(group: {
   const volumetricKg = computeVolumetricKg(group.products);
   const tarifa = TARIFAS_PAQUETE_EXPRESS.find((t) => volumetricKg <= t.max);
   const volumeExceeded = volumetricKg > MAX_PE_VOLUMETRIC_KG || !tarifa;
+  const carrierShipping = isCarrierShippingProvider(group.providerId);
 
   return {
     providerId: group.providerId,
@@ -110,20 +115,25 @@ export function buildGroupShippingEligibility(group: {
     subtotal: roundMoney(group.subtotal),
     volumetricKg,
     methods: {
-      sucursal: { available: true, estimatedCost: 0 },
+      sucursal: {
+        available: true,
+        estimatedCost: 0,
+      },
       envioLeon: {
         available:
-          group.providerId === 1 && group.subtotal >= LEON_MIN_ORDER_AMOUNT,
+          isPcinboxProvider(group.providerId) &&
+          group.subtotal >= LEON_MIN_ORDER_AMOUNT,
         minOrder: LEON_MIN_ORDER_AMOUNT,
         estimatedCost: null,
-        ...(group.providerId === 1 && group.subtotal < LEON_MIN_ORDER_AMOUNT
+        ...(isPcinboxProvider(group.providerId) &&
+        group.subtotal < LEON_MIN_ORDER_AMOUNT
           ? {
               reason: `Monto mínimo $${LEON_MIN_ORDER_AMOUNT} para envío PCinBOX`,
             }
           : {}),
       },
       paqueteexpress: {
-        available: group.providerId === 3 && !volumeExceeded,
+        available: carrierShipping && !volumeExceeded,
         exceeded: volumeExceeded,
         volumetricKg,
         estimatedCost: tarifa?.price ?? null,
@@ -135,7 +145,7 @@ export function buildGroupShippingEligibility(group: {
       },
       estafeta: {
         available:
-          group.providerId === 3 &&
+          carrierShipping &&
           !volumeExceeded &&
           volumetricKg <= MAX_ESTAFETA_VOLUMETRIC_KG,
         exceeded: volumeExceeded,
@@ -143,9 +153,18 @@ export function buildGroupShippingEligibility(group: {
         estimatedCost: ESTAFETA_SHIPPING_PRICE,
       },
     },
-    insuranceAvailable:
-      group.providerId === 3 && !volumeExceeded && Boolean(tarifa),
+    insuranceAvailable: carrierShipping && !volumeExceeded && Boolean(tarifa),
   };
+}
+
+function resolveIdAddress(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function shippingMethodNeedsAddress(method: string): boolean {
+  return ["envioLeon", "paqueteexpress", "estafeta"].includes(method);
 }
 
 export async function validateAddressForShippingMethod(
@@ -157,18 +176,17 @@ export async function validateAddressForShippingMethod(
     return;
   }
 
-  if (
-    ["envioLeon", "paqueteexpress", "estafeta"].includes(shippingMethod) &&
-    !idAddress
-  ) {
+  if (shippingMethodNeedsAddress(shippingMethod) && !resolveIdAddress(idAddress)) {
     throw new Error(
       `Se requiere dirección de entrega para el método ${shippingMethod}`,
     );
   }
 
+  const addressId = resolveIdAddress(idAddress);
+
   if (shippingMethod === "envioLeon") {
-    if (group.providerId !== 1) {
-      throw new Error("Envío PCinBOX no aplica a este grupo de productos");
+    if (!isPcinboxProvider(group.providerId)) {
+      throw new Error("Envío personalizado PCinBOX no aplica a este grupo de productos");
     }
     if (group.subtotal < LEON_MIN_ORDER_AMOUNT) {
       throw new Error(
@@ -176,7 +194,7 @@ export async function validateAddressForShippingMethod(
       );
     }
     const addr = await prisma.addresses.findFirst({
-      where: { idAddress: Number(idAddress), active: 1 },
+      where: { idAddress: Number(addressId), active: 1 },
     });
     if (!addr) {
       throw new Error("Dirección de entrega no válida");

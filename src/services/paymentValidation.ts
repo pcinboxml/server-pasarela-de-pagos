@@ -4,6 +4,7 @@ import {
   type GroupShippingEligibility,
   validateAddressForShippingMethod,
 } from "./shipping-eligibility.service";
+import { isCarrierShippingProvider, isPcinboxProvider } from "../constants/shipping.constants";
 
 const TARIFAS_PAQUETE_EXPRESS = [
   { max: 5, price: 303 },
@@ -87,6 +88,75 @@ function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+function buildGroupKey(storeId: unknown, providerId: unknown): string {
+  const normalizedStoreId =
+    storeId == null || storeId === "" || String(storeId) === "null"
+      ? "null"
+      : String(storeId);
+
+  return `${normalizedStoreId}-${Number(providerId)}`;
+}
+
+function resolveIdAddress(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function shippingMethodNeedsAddress(method: string): boolean {
+  return ["envioLeon", "paqueteexpress", "estafeta"].includes(method);
+}
+
+function toPlainNumber(value: unknown): number {
+  if (value == null || value === "") return 0;
+  if (typeof value === "bigint") return Number(value);
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function toPlainString(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "bigint") return value.toString();
+  return String(value);
+}
+
+/** Producto serializable para respuestas JSON (sin BigInt de Prisma). */
+function serializeCheckoutLineProduct(
+  dbProduct: Record<string, unknown>,
+  item: { quantity: unknown; storeId?: unknown },
+) {
+  const storeId =
+    item.storeId != null &&
+    item.storeId !== "" &&
+    String(item.storeId) !== "null"
+      ? toPlainNumber(item.storeId)
+      : undefined;
+
+  return {
+    idProduct: toPlainString(dbProduct.idProduct),
+    idProductExt:
+      dbProduct.idProductExt != null
+        ? toPlainString(dbProduct.idProductExt)
+        : null,
+    name: dbProduct.name ?? "",
+    description: dbProduct.description ?? "",
+    price: toPlainString(dbProduct.price),
+    providerId: toPlainString(dbProduct.providerId),
+    categoryId:
+      dbProduct.categoryId != null
+        ? toPlainString(dbProduct.categoryId)
+        : null,
+    stock: toPlainNumber(dbProduct.stock),
+    quantity: toPlainNumber(item.quantity) || 1,
+    storeId,
+    sku: dbProduct.sku ?? "",
+    width: dbProduct.width != null ? toPlainNumber(dbProduct.width) : null,
+    height: dbProduct.height != null ? toPlainNumber(dbProduct.height) : null,
+    largo: dbProduct.largo != null ? toPlainNumber(dbProduct.largo) : null,
+    imageUrl: dbProduct.imageUrl ?? null,
+  };
+}
+
 function isInsuranceEnabled(purchaseOption: any): boolean {
   return purchaseOption?.seguroEnvio === true;
 }
@@ -94,17 +164,28 @@ function isInsuranceEnabled(purchaseOption: any): boolean {
 async function calculateGroupShipping(
   group: { providerId: number; products: any[]; subtotal: number },
   purchaseOption: any,
+  options?: { partial?: boolean },
 ): Promise<number> {
-  const { shipping_method, idAddress } = purchaseOption;
+  const { shipping_method } = purchaseOption;
+  const idAddress = resolveIdAddress(purchaseOption?.idAddress);
 
   if (!shipping_method || shipping_method === "sucursal") {
     return 0;
   }
 
   if (
-    ["envioLeon", "paqueteexpress", "estafeta"].includes(shipping_method) &&
-    !idAddress
+    (shipping_method === "paqueteexpress" || shipping_method === "estafeta") &&
+    !isCarrierShippingProvider(group.providerId)
   ) {
+    throw new Error(
+      `${shipping_method} solo aplica a productos TechSmart o Dicotech`,
+    );
+  }
+
+  if (shippingMethodNeedsAddress(shipping_method) && !idAddress) {
+    if (options?.partial) {
+      return 0;
+    }
     throw new Error(
       `Se requiere dirección de entrega para el método ${shipping_method}`,
     );
@@ -112,7 +193,7 @@ async function calculateGroupShipping(
 
   await validateAddressForShippingMethod(
     shipping_method,
-    idAddress ? Number(idAddress) : null,
+    idAddress,
     group,
   );
 
@@ -161,13 +242,16 @@ function calculateGroupInsurance(
   group: { providerId: number; subtotal: number },
   purchaseOption: any,
 ): number {
-  if (group.providerId !== 3 || !isInsuranceEnabled(purchaseOption)) {
-    return 0;
+  if (
+    isCarrierShippingProvider(group.providerId) &&
+    isInsuranceEnabled(purchaseOption)
+  ) {
+    return Math.ceil(group.subtotal / 1000) * INSURANCE_RATE_PER_1000;
   }
-  return Math.ceil(group.subtotal / 1000) * INSURANCE_RATE_PER_1000;
+  return 0;
 }
 
-async function buildProductGroups(dataProduct: any[]) {
+export async function buildProductGroups(dataProduct: any[]) {
   const productIds = dataProduct.map((p) => Number(p.idProduct));
   const dbProducts = await prisma.products.findMany({
     where: {
@@ -192,9 +276,12 @@ async function buildProductGroups(dataProduct: any[]) {
       throw new Error(`Producto ${item.idProduct} no encontrado o inactivo`);
     }
 
-    const storeId = item.storeId || "null";
+    const storeId =
+      item.storeId == null || item.storeId === "" || String(item.storeId) === "null"
+        ? "null"
+        : String(item.storeId);
     const providerId = Number(dbProduct.providerId);
-    const groupKey = `${storeId}-${providerId}`;
+    const groupKey = buildGroupKey(storeId, providerId);
 
     if (!groups[groupKey]) {
       groups[groupKey] = {
@@ -207,14 +294,37 @@ async function buildProductGroups(dataProduct: any[]) {
 
     const price = Number(dbProduct.price);
     const qty = Number(item.quantity);
-    groups[groupKey].products.push({
-      ...dbProduct,
-      quantity: qty,
-    });
+    groups[groupKey].products.push(
+      serializeCheckoutLineProduct(
+        dbProduct as Record<string, unknown>,
+        item,
+      ),
+    );
     groups[groupKey].subtotal += price * qty;
   }
 
   return groups;
+}
+
+/** Solo entradas de dataPurchase que corresponden a grupos del carrito actual (BD). */
+export async function sanitizeDataPurchaseForProducts(
+  dataProduct: any[],
+  dataPurchase: Record<string, any> | undefined,
+): Promise<Record<string, any>> {
+  const groups = await buildProductGroups(dataProduct);
+  const requiredKeys = new Set(Object.keys(groups));
+  const purchase = dataPurchase || {};
+
+  return Object.fromEntries(
+    Object.entries(purchase).filter(([key]) => requiredKeys.has(key)),
+  );
+}
+
+export async function getCheckoutProviderIdsFromProducts(
+  dataProduct: any[],
+): Promise<Set<number>> {
+  const groups = await buildProductGroups(dataProduct);
+  return new Set(Object.values(groups).map((group) => group.providerId));
 }
 
 export async function calculateShippingEligibility(dataProduct: any[]) {
@@ -276,17 +386,32 @@ export async function validateDeliveryConfiguration(
     }
 
     const method = String(entry.shipping_method);
-    const needsAddress = ["envioLeon", "paqueteexpress", "estafeta"].includes(
-      method,
-    );
+    const needsAddress = shippingMethodNeedsAddress(method);
 
-    if (needsAddress && !entry.idAddress) {
+    if (needsAddress && !resolveIdAddress(entry.idAddress)) {
       issues.push({
         groupKey: group.groupKey,
         label: group.label,
         code: "missing_address",
         message: `Debes seleccionar dirección de entrega para: ${group.label}`,
       });
+    }
+
+    const rawGroup = groupsMap[group.groupKey];
+    if (rawGroup) {
+      const eligibility = buildGroupShippingEligibility(rawGroup);
+      const methodEligibility =
+        eligibility.methods[method as keyof typeof eligibility.methods];
+      if (!methodEligibility?.available) {
+        issues.push({
+          groupKey: group.groupKey,
+          label: group.label,
+          code: "missing_method",
+          message:
+            methodEligibility?.reason ||
+            `El método "${method}" no está disponible para: ${group.label}`,
+        });
+      }
     }
   }
 
@@ -359,7 +484,22 @@ export async function calculateOrderQuote(
       );
     }
 
-    const shipping = await calculateGroupShipping(group, purchaseOption);
+    const resolvedAddress = resolveIdAddress(purchaseOption.idAddress);
+    const needsAddress = shippingMethodNeedsAddress(String(shippingMethod));
+
+    if (partial && needsAddress && !resolvedAddress) {
+      groupBreakdown[groupKey] = {
+        subtotal: roundMoney(group.subtotal),
+        shipping: 0,
+        insurance: 0,
+        configured: false,
+      };
+      continue;
+    }
+
+    const shipping = await calculateGroupShipping(group, purchaseOption, {
+      partial,
+    });
     const insurance = calculateGroupInsurance(group, purchaseOption);
 
     shippingTotal += shipping;

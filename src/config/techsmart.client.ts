@@ -144,15 +144,33 @@ function extractReturnValue(xml: string): string {
   );
 }
 
+function formatTechSmartWsMessage(msg: unknown): string {
+  if (typeof msg === "string" && msg.trim()) {
+    return msg.trim();
+  }
+
+  if (msg == null) {
+    return "Error en la respuesta del webservice TechSmart";
+  }
+
+  if (typeof msg === "object") {
+    try {
+      return JSON.stringify(msg);
+    } catch {
+      return "Error en la respuesta del webservice TechSmart";
+    }
+  }
+
+  return String(msg);
+}
+
 function parseWsJson<T>(rawReturn: string): T {
   try {
     const parsed = JSON.parse(rawReturn) as TechSmartWsResponse<T>;
 
     if (parsed.error !== "no") {
       throw new TechSmartWsError(
-        typeof parsed.msg === "string"
-          ? parsed.msg
-          : "Error en la respuesta del webservice TechSmart",
+        formatTechSmartWsMessage(parsed.msg),
         "WS_BUSINESS_ERROR",
       );
     }

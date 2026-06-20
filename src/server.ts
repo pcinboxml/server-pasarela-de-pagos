@@ -15,8 +15,15 @@ import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
 import { loadDicotechBranchesFromDb } from "./services/branches.service";
+import {
+  getMercadoPagoRuntimeSummary,
+  isMercadoPagoCheckoutTestMode,
+  isMercadoPagoTestAccessToken,
+} from "./utils/mercadopago.helpers";
 
-dotenv.config({ path: ".env.prod" });
+const envFile =
+  process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
+dotenv.config({ path: envFile });
 
 const app = express();
 const server = http.createServer(app);
@@ -35,6 +42,7 @@ const allowedOrigins = [
   "https://colt-fierce-eugena.ngrok-free.dev",
   "https://interpervasive-unbotanical-kinsley.ngrok-free.dev",
   "https://bd26-177-245-224-110.ngrok-free.app",
+  "https://certainly-slackness-treble.ngrok-free.dev",
 ];
 
 // ✅ SOLO UN app.use(cors()), antes de todo
@@ -69,6 +77,7 @@ app.post(
   "/api/v1/mercadopago/webHookMP",
   webHookMP,
 );
+app.get("/api/v1/mercadopago/webHookMP", webHookMP);
 
 // 🚀 Rutas
 app.use("/api/v1/stripe", routesStripe);
@@ -98,8 +107,34 @@ app.use("/api/v1/checkout", routesCheckout);
 // 🔊 Start server
 loadDicotechBranchesFromDb().finally(() => {
   server.listen(process.env.PORT, () => {
+    const mp = getMercadoPagoRuntimeSummary();
     console.log(
       `Server running in the port ${process.env.PORT} pasarela de pagos`,
     );
+    console.log(
+      `[Mercado Pago] modo=${mp.sandbox ? "sandbox" : "producción"} testToken=${mp.testToken} checkoutTest=${isMercadoPagoCheckoutTestMode()} webhook=${mp.webhookUrl}`,
+    );
+    if (
+      process.env.NODE_ENV === "local" &&
+      process.env.MP_CHECKOUT_TEST === "true" &&
+      !process.env.MP_TEST_ACCESS_TOKEN?.trim()
+    ) {
+      console.warn(
+        "[Mercado Pago] MP_CHECKOUT_TEST=true pero falta MP_TEST_ACCESS_TOKEN. Obtén APP_USR- de Producción del VENDEDOR DE PRUEBA (Tu integración → Cuentas de prueba). No uses TEST- ni la cuenta real de PCinBOX con comprador de prueba.",
+      );
+    } else if (
+      process.env.NODE_ENV === "local" &&
+      !isMercadoPagoCheckoutTestMode() &&
+      !isMercadoPagoTestAccessToken()
+    ) {
+      console.warn(
+        "[Mercado Pago] Modo cuenta REAL (MP_ACCESS_TOKEN). Solo paga con Mercado Pago real. Para pruebas con comprador de prueba usa MP_CHECKOUT_TEST + APP_USR del vendedor de prueba.",
+      );
+    }
+    if (isMercadoPagoTestAccessToken()) {
+      console.warn(
+        "[Mercado Pago] MP_ACCESS_TOKEN es TEST-. Checkout Pro requiere credenciales de Producción + usuarios de prueba.",
+      );
+    }
   });
 });

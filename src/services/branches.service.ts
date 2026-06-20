@@ -7,7 +7,7 @@ const DICOTECH_BRANCH_NAMES_BY_ENV: Record<string, string[]> = {
   prod: ["santafe", "leon2"],
 };
 
-const DICOTECH_EXTERNAL_STORE_BY_NAME: Record<string, number> = {
+export const DICOTECH_EXTERNAL_STORE_BY_NAME: Record<string, number> = {
   Arboledas: 4,
   dicotech: 1,
   Zacatecas: 3,
@@ -60,4 +60,44 @@ export async function loadDicotechBranchesFromDb() {
 
 export function getDicotechBranches(): DicotechBranchMapping[] {
   return cachedDicotechBranches;
+}
+
+/** Resuelve el store de Zegucom (get-product / create-purchase) desde sucursal interna. */
+export async function resolveDicotechZegucomStoreId(
+  internalStoreId?: number | string | bigint | null,
+): Promise<number | null> {
+  if (internalStoreId == null || internalStoreId === "") {
+    return null;
+  }
+
+  const numericId = Number(internalStoreId);
+  if (!Number.isFinite(numericId)) {
+    return null;
+  }
+
+  const byExternal = getDicotechBranches().find((b) => b.id === numericId);
+  if (byExternal) {
+    return byExternal.id;
+  }
+
+  try {
+    const branch = await prisma.branches.findFirst({
+      where: {
+        providerId: 3,
+        idBranche: numericId,
+      },
+      select: { name: true },
+    });
+
+    if (branch?.name) {
+      const mapped = DICOTECH_EXTERNAL_STORE_BY_NAME[branch.name];
+      if (mapped != null) {
+        return mapped;
+      }
+    }
+  } catch {
+    // fallback abajo
+  }
+
+  return null;
 }

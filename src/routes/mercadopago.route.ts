@@ -3,13 +3,15 @@ import { Router } from "express";
 import {
   preferencePago,
   getPaymentById,
+  checkoutReturnRedirect,
 } from "./../controllers/mercadopago.controller";
-import { MiddleAuthRoute } from "./../middleware/index.middleware";
+import { MiddleAuthRoute, MiddleAuthRouteOptional } from "./../middleware/index.middleware";
 
 const router = Router();
 
+router.get("/checkout-return", checkoutReturnRedirect);
 router.post("/preferencePago", MiddleAuthRoute, preferencePago);
-router.post("/getPaymentById", MiddleAuthRoute, getPaymentById);
+router.post("/getPaymentById", MiddleAuthRouteOptional, getPaymentById);
 
 // router.post("/payMP", payMP);
 // router.post("/webhook", webhook);

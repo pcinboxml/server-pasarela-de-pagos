@@ -1,28 +1,43 @@
 import { Request, Response } from "express";
 import { Preference, Payment, MerchantOrder } from "mercadopago";
 import { prisma } from "../db/prismaClient";
-import dotenv from "dotenv";
 import { DateTime } from "luxon";
 import { emitEvent, emitToEvent } from "./../socket/socket.handler";
 import { sdkMp } from "../config/mercadopago";
 import crypto from "crypto";
 import { PreferenceI } from "../interface/mp.interface";
-import { clientDico, getDicotechBranches } from "./../config/dicotech";
+import { getDicotechBranches } from "./../config/dicotech";
+import { postDicotechService } from "../services/dicotech/dicotech-api.service";
 import { generateNumberFromUUID, normalizeStoreId } from "../services/utils";
-import { calculateOrderTotal } from "../services/paymentValidation";
+import { calculateOrderTotal, sanitizeDataPurchaseForProducts } from "../services/paymentValidation";
 import { sendEmailMailer } from "./../config/nodemailer";
 import {
   orderHasTechSmartProducts,
   processTechSmartOrderAfterPayment,
 } from "../services/techsmart/process-order-after-payment";
-import { validateTechSmartStockForCheckoutItems } from "../services/techsmart/stock-validation.service";
+import {
+  validateCheckoutStockForItems,
+  validateOrderStockBeforeWebhookFulfillment,
+  CheckoutStockValidationError,
+} from "../services/checkout-stock-validation.service";
+import {
+  DicotechValidationError,
+} from "../services/dicotech/stock-validation.service";
 import { TechSmartValidationError } from "../services/techsmart/techsmart.service";
-
-dotenv.config({ path: ".env.prod" });
+import {
+  assertMercadoPagoProductionCredentials,
+  buildMercadoPagoClientReturnUrl,
+  buildMercadoPagoPreferencePaymentMethods,
+  buildMercadoPagoPreferenceReturnConfig,
+  getMercadoPagoWebhookUrl,
+  getMercadoPagoPaymentPreferenceId,
+  isMercadoPagoSandbox,
+  resolveMercadoPagoCheckoutUrl,
+} from "../utils/mercadopago.helpers";
 
 export const preferencePago = async (req: Request, res: Response) => {
-  const { userId, dataPurchase, amount, dataProduct, requiredFactura } =
-    req.body;
+  const { userId, amount, dataProduct, requiredFactura } = req.body;
+  let dataPurchase = req.body.dataPurchase;
 
   if (!userId || !dataPurchase || !dataProduct) {
     return res.status(400).json({
@@ -33,7 +48,16 @@ export const preferencePago = async (req: Request, res: Response) => {
 
   let calculated;
   try {
-    calculated = await calculateOrderTotal(Number(userId), dataProduct, dataPurchase);
+    const sanitizedPurchase = await sanitizeDataPurchaseForProducts(
+      dataProduct,
+      dataPurchase,
+    );
+    calculated = await calculateOrderTotal(
+      Number(userId),
+      dataProduct,
+      sanitizedPurchase,
+    );
+    dataPurchase = sanitizedPurchase;
   } catch (error: any) {
     return res.status(400).json({
       ok: false,
@@ -55,22 +79,27 @@ export const preferencePago = async (req: Request, res: Response) => {
   });
 
   try {
-    await validateTechSmartStockForCheckoutItems(
+    await validateCheckoutStockForItems(
       dataProduct.map((item: any) => ({
         idProduct: Number(item.idProduct),
         idProductExt: item.idProductExt?.toString() ?? null,
         quantity: Number(item.quantity),
-        providerId: Number(item.providerId),
+        storeId: item.storeId ?? null,
       })),
+      { ...(req.headers.authorization ? { authHeader: req.headers.authorization } : {}) },
     );
   } catch (error) {
-    if (error instanceof TechSmartValidationError) {
+    if (
+      error instanceof TechSmartValidationError ||
+      error instanceof DicotechValidationError ||
+      error instanceof CheckoutStockValidationError
+    ) {
       return res.status(400).json({ ok: false, message: error.message });
     }
 
     return res.status(503).json({
       ok: false,
-      message: "No se pudo validar existencia TechSmart antes del checkout",
+      message: "No se pudo validar existencia de productos antes del checkout",
     });
   }
 
@@ -95,6 +124,9 @@ export const preferencePago = async (req: Request, res: Response) => {
     for (const p of dbProducts) {
       productMap.set(Number(p.idProduct), p);
     }
+
+    const mpReturnConfig = buildMercadoPagoPreferenceReturnConfig();
+    assertMercadoPagoProductionCredentials();
 
     const response = await new Preference(sdkMp).create({
       body: {
@@ -130,16 +162,7 @@ export const preferencePago = async (req: Request, res: Response) => {
             : []),
         ],
 
-        payment_methods: {
-          excluded_payment_types: [
-            { id: "ticket" }, // ❌ efectivo
-            { id: "bank_transfer" }, // ❌ SPEI
-            { id: "atm" }, // ❌ cajeros
-            { id: "debit_card" }, // ❌ débito
-          ],
-          installments: 6, // solo aplica a tarjetas de crédito
-          // no definimos excluded_payment_methods para que saldo funcione
-        },
+        payment_methods: buildMercadoPagoPreferencePaymentMethods(),
 
         metadata: {
           id_order: Number(order.idOrder),
@@ -148,16 +171,11 @@ export const preferencePago = async (req: Request, res: Response) => {
           idUser: Number(userId),
         },
 
-        notification_url:
-          "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/mercadopago/webHookMP",
-        // notification_url:
-        //   "https://bbb4-177-245-254-110.ngrok-free.app/api/v1/mercadopago/webHookMP", //Pruebas
+        external_reference: String(order.idOrder),
 
-        back_urls: {
-          // success: "https://colt-fierce-eugena.ngrok-free.dev/estatusMP", //Pruebas
-          success: `${process.env.BASE_URL_APP_CLIENT || ""}/estatusMP`,
-        },
-        auto_return: "approved",
+        notification_url: getMercadoPagoWebhookUrl(),
+
+        ...mpReturnConfig,
       },
     });
 
@@ -304,14 +322,39 @@ export const preferencePago = async (req: Request, res: Response) => {
       });
 
       return res.status(200).json({
-        data: response,
+        ok: true,
+        data: {
+          ...response,
+          checkout_url: resolveMercadoPagoCheckoutUrl(response),
+          is_sandbox: isMercadoPagoSandbox(),
+          idOrder: Number(order.idOrder),
+        },
       });
     }
   } catch (error: any) {
-    return res.status(500).json({
+    await prisma.order.updateMany({
+      where: { idOrder: order.idOrder },
+      data: { status: "cancelled" },
+    });
+
+    const configError =
+      typeof error?.message === "string" &&
+      (error.message.includes("Mercado Pago") ||
+        error.message.includes("back_url") ||
+        error.message.includes("BASE_URL_APP_CLIENT") ||
+        error.message.includes("MP_ACCESS_TOKEN"));
+
+    const mpApiMessage =
+      error?.cause?.[0]?.description ||
+      error?.cause?.message ||
+      error?.message;
+
+    return res.status(configError ? 400 : 500).json({
       ok: false,
-      message: "Error interno del servidor",
-      error: error.message,
+      message: configError
+        ? error.message
+        : "Error al crear preferencia de Mercado Pago",
+      error: mpApiMessage,
     });
   }
 };
@@ -319,6 +362,7 @@ export const preferencePago = async (req: Request, res: Response) => {
 export const webHookMP = async (req: Request, res: Response) => {
   try {
     const event = req.body;
+    console.log("event: ", event);
     // const xSignature = req.headers["x-signature"];
     // const xRequestId = req.headers["x-request-id"];
     // const dataID = event?.id;
@@ -358,23 +402,66 @@ export const webHookMP = async (req: Request, res: Response) => {
     //   return res.status(400).send("Invalid signature");
     // }
 
-    if (event?.type !== "payment") {
+    const isPaymentNotification =
+      event?.type === "payment" ||
+      (typeof event?.action === "string" &&
+        event.action.startsWith("payment.")) ||
+      (String(req.query?.topic || "") === "payment" && req.query?.id);
+
+    if (!isPaymentNotification) {
       return res.sendStatus(200);
     }
 
     const payment = new Payment(sdkMp);
 
-    const respPayment = await payment.get({
-      id: event.data.id,
-    });
+    const paymentIdRaw =
+      event?.data?.id ??
+      req.query?.id ??
+      req.query?.["data.id"];
+    const paymentId = String(paymentIdRaw);
 
-    const paymentId = event.data.id.toString();
+    const respPayment = await payment.get({
+      id: paymentId,
+    });
+    const paymentRecord = respPayment as unknown as Record<string, unknown>;
+    const preferenceIdFromPayment =
+      getMercadoPagoPaymentPreferenceId(paymentRecord);
     const status = respPayment.status;
     const metadata = respPayment.metadata;
-    const idOrderMeta = Number(
+    let idOrderMeta = Number(
       metadata?.id_order ?? metadata?.idOrder ?? 0,
     );
-    const idUserMeta = Number(metadata?.id_user ?? metadata?.idUser ?? 0);
+    let idUserMeta = Number(metadata?.id_user ?? metadata?.idUser ?? 0);
+
+    const externalRef = respPayment.external_reference;
+    if (
+      !idOrderMeta &&
+      externalRef &&
+      externalRef !== "null" &&
+      Number.isFinite(Number(externalRef))
+    ) {
+      idOrderMeta = Number(externalRef);
+    }
+
+    if (!idOrderMeta && preferenceIdFromPayment) {
+      const orderByPreference = await prisma.order.findFirst({
+        where: { idPreferenceMP: preferenceIdFromPayment },
+      });
+      if (orderByPreference) {
+        idOrderMeta = Number(orderByPreference.idOrder);
+        idUserMeta = Number(orderByPreference.userId);
+      }
+    }
+
+    if (!idOrderMeta) {
+      const orderByPayment = await prisma.order.findFirst({
+        where: { idPayMP: paymentId },
+      });
+      if (orderByPayment) {
+        idOrderMeta = Number(orderByPayment.idOrder);
+        idUserMeta = Number(orderByPayment.userId);
+      }
+    }
 
     // 🔕 Ignorar todo lo que no sea pago final
     if (!["approved", "paid"].includes(status!)) {
@@ -382,11 +469,40 @@ export const webHookMP = async (req: Request, res: Response) => {
     }
 
     if (!idOrderMeta || !idUserMeta) {
-      console.error("Metadata incompleta", metadata);
+      console.error("Metadata incompleta", {
+        metadata,
+        external_reference: externalRef,
+        preference_id: preferenceIdFromPayment,
+        payment_id: paymentId,
+      });
       return res.sendStatus(200);
     }
 
     let dataNewStock: any[] = [];
+
+    const isPaid =
+      respPayment.status === "paid" || respPayment.status === "approved";
+
+    const preSales = isPaid
+      ? await prisma.sales.findMany({
+          where: { orderId: idOrderMeta },
+          include: { products: true, shipments: true },
+        })
+      : [];
+
+    let fulfillmentAllowed = true;
+    if (isPaid && preSales.length > 0) {
+      fulfillmentAllowed = await validateOrderStockBeforeWebhookFulfillment(
+        idOrderMeta,
+        preSales,
+      );
+      if (!fulfillmentAllowed) {
+        await sendEmailMailer(
+          `Orden ${idOrderMeta}: stock insuficiente tras pago MercadoPago. No se decrementó inventario ni se generaron pedidos de proveedor.`,
+          `Stock insuficiente — orden ${idOrderMeta} (pago capturado)`,
+        );
+      }
+    }
 
     await prisma.$transaction(async (tx) => {
       const slcBranches = await prisma?.branches?.findMany();
@@ -398,7 +514,7 @@ export const webHookMP = async (req: Request, res: Response) => {
         },
         data: {
           pay_method: "mercadopago",
-          idPayMP: event?.data?.id.toString(),
+          idPayMP: paymentId,
           status:
             respPayment.status == "rejected"
               ? "rejected"
@@ -471,8 +587,8 @@ export const webHookMP = async (req: Request, res: Response) => {
         where: { orderId: idOrderMeta },
       });
 
-      if (respPayment.status == "paid" || respPayment.status == "approved") {
-        // 3️⃣ Stock (CRÍTICO)
+      if (isPaid && fulfillmentAllowed) {
+        // 3️⃣ Stock (CRÍTICO) — solo tras validación live previa
         for (const sale of slcSales) {
           await tx.products.updateMany({
             where: {
@@ -505,6 +621,7 @@ export const webHookMP = async (req: Request, res: Response) => {
             data: { active: 0, quantity: 0 },
           });
         }
+
         try {
           const providerBranches = slcBranches
             ?.filter((b) => Number(b?.providerId) === 3)
@@ -569,24 +686,24 @@ export const webHookMP = async (req: Request, res: Response) => {
           );
 
           if (itemsProviderDicotech.length > 0) {
-            const requests = itemsProviderDicotech.map((item) =>
-              clientDico.post("/services/create-purchase", {
+            const dataResponses: Array<{ response?: { data?: Record<string, unknown> } }> =
+              [];
+
+            for (const item of itemsProviderDicotech) {
+              const data = await postDicotechService<{
+                response?: { data?: Record<string, unknown> };
+              }>("/services/create-purchase", {
                 order: {
                   id: String(slcOrder?.idOrder),
-                  //store: 4 //Pruebas,
                   store: item?.storeId,
                   items: [item],
                 },
-              }),
-            );
-
-            const responses = await Promise.all(requests);
-
-            // 👉 aquí tienes la data de cada petición
-            const dataResponses = responses.map((res) => res);
+              }, { operation: "create-purchase" });
+              dataResponses.push(data);
+            }
 
             dataResponses.forEach(async (dataRes, index) => {
-              if (dataRes?.status === 200) {
+              if (dataRes?.response?.data?.purchase_id) {
                 await prisma.sales.updateMany({
                   where: {
                     orderId: Number(slcOrder?.idOrder),
@@ -597,9 +714,9 @@ export const webHookMP = async (req: Request, res: Response) => {
                       ? Number(slcShipment[index]?.idShipment)
                       : 0,
                     purchaseId:
-                      dataRes.data?.response?.data?.purchase_id.toString(),
+                      String(dataRes.response.data.purchase_id),
                     invoiceNumber:
-                      dataRes.data?.response?.data?.invoice_number.toString(),
+                      String(dataRes.response.data.invoice_number),
                   },
                 });
 
@@ -623,28 +740,27 @@ export const webHookMP = async (req: Request, res: Response) => {
                       }
 
                       try {
-                        const setTracking = await clientDico?.post(
-                          "/services/set-tracking",
-                          {
-                            orders: [
-                              {
-                                purchase_id:
-                                  dataRes.data.response.data.purchase_id,
-                                order_id: String(slcOrder?.idOrder),
-                                global_b64_pdf: "0",
-                                tracking_data: [
-                                  {
-                                    shipping_id: uniqueGuia,
-                                    tracking: uniqueGuia,
-                                    base64_pdf: "0",
-                                  },
-                                ],
-                              },
-                            ],
-                          },
-                        );
+                        const setTracking = await postDicotechService<{
+                          response?: { result?: boolean };
+                        }>("/services/set-tracking", {
+                          orders: [
+                            {
+                              purchase_id:
+                                dataRes.response?.data?.purchase_id,
+                              order_id: String(slcOrder?.idOrder),
+                              global_b64_pdf: "0",
+                              tracking_data: [
+                                {
+                                  shipping_id: uniqueGuia,
+                                  tracking: uniqueGuia,
+                                  base64_pdf: "0",
+                                },
+                              ],
+                            },
+                          ],
+                        }, { operation: "set-tracking" });
 
-                        if (setTracking?.status === 200) {
+                        if (setTracking?.response?.result !== false) {
                           await prisma.shipments.update({
                             where: {
                               idShipment: Number(shipment?.idShipment),
@@ -676,8 +792,18 @@ export const webHookMP = async (req: Request, res: Response) => {
         } catch (error: any) {
           console.error(
             "Error en lógica post-transacción con Dicotech:",
-            error?.response || error,
+            error?.response || error?.message || error,
           );
+          if (
+            error instanceof CheckoutStockValidationError ||
+            error instanceof DicotechValidationError ||
+            error instanceof TechSmartValidationError
+          ) {
+            await sendEmailMailer(
+              JSON.stringify(error.message),
+              `Stock insuficiente para proveedor externo en orden ${slcOrder?.idOrder} (pago ya capturado)`,
+            );
+          }
         }
 
         if (orderHasTechSmartProducts(slcSales)) {
@@ -740,30 +866,100 @@ export const webHookMP = async (req: Request, res: Response) => {
   }
 };
 
+/** Reutiliza la lógica del webhook cuando el usuario vuelve de MP antes de que llegue la notificación. */
+export async function reconcileMercadoPagoPayment(
+  paymentId: string,
+): Promise<void> {
+  const fakeReq = {
+    body: { type: "payment", data: { id: paymentId } },
+    query: {},
+  } as Request;
+
+  const fakeRes = {
+    sendStatus: () => fakeRes,
+    status: () => ({ send: () => fakeRes }),
+  } as unknown as Response;
+
+  await webHookMP(fakeReq, fakeRes);
+}
+
 export const getPaymentById = async (req: Request, res: Response) => {
   try {
-    const { idUser, paymentId, preferenceId } = req.body;
+    const { paymentId, preferenceId } = req.body;
+    const authReq = req as { idUser?: number; body: { idUser?: string | number } };
+    const idUser =
+      authReq.body.idUser ?? authReq.idUser ?? undefined;
 
-    if (!idUser || !preferenceId) {
-      return res
-        .status(400)
-        .json({ ok: false, message: "Faltan campos por enviar" });
+    if (!preferenceId && !paymentId) {
+      return res.status(400).json({
+        ok: false,
+        message: "Falta preferenceId o paymentId",
+      });
     }
 
-    const slcOrder = await prisma.order.findFirst({
-      where: {
-        userId: Number(idUser),
-        idPreferenceMP: preferenceId.toString(),
-      },
-    });
+    let slcOrder = null;
+
+    if (preferenceId) {
+      slcOrder = await prisma.order.findFirst({
+        where: {
+          idPreferenceMP: preferenceId.toString(),
+          ...(idUser ? { userId: Number(idUser) } : {}),
+        },
+      });
+
+      if (!slcOrder) {
+        slcOrder = await prisma.order.findFirst({
+          where: { idPreferenceMP: preferenceId.toString() },
+        });
+      }
+    }
+
+    if (!slcOrder && paymentId) {
+      slcOrder = await prisma.order.findFirst({
+        where: { idPayMP: paymentId.toString() },
+      });
+    }
 
     if (!slcOrder) {
-      return res
-        .status(400)
-        .json({ ok: false, message: "Preferencia no encontrada" });
+      return res.status(400).json({
+        ok: false,
+        message: "Orden no encontrada para este pago",
+      });
     }
 
-    if (!paymentId) {
+    const resolvedPreferenceId =
+      preferenceId?.toString() || slcOrder.idPreferenceMP || null;
+
+    let respPayment: any = null;
+
+    if (paymentId) {
+      try {
+        const payment = new Payment(sdkMp);
+        respPayment = await payment.get({ id: paymentId.toString() });
+      } catch (error) {
+        console.warn(
+          `[Mercado Pago] No se pudo consultar payment_id=${paymentId}. ¿Credenciales de la misma cuenta que creó la preferencia?`,
+          error,
+        );
+      }
+
+      const mpStatus = String(respPayment?.status || "");
+      const isApproved = mpStatus === "approved" || mpStatus === "paid";
+
+      if (isApproved && slcOrder.status !== "paid") {
+        try {
+          await reconcileMercadoPagoPayment(String(paymentId));
+          slcOrder =
+            (await prisma.order.findFirst({
+              where: { idOrder: slcOrder.idOrder },
+            })) || slcOrder;
+        } catch (error) {
+          console.error("[Mercado Pago] reconcile on return failed:", error);
+        }
+      }
+    }
+
+    if (!paymentId || !respPayment) {
       const syntheticStatus =
         slcOrder.status === "paid"
           ? "approved"
@@ -775,42 +971,66 @@ export const getPaymentById = async (req: Request, res: Response) => {
         ok: true,
         data: {
           data: {
-            id: slcOrder.idPayMP || "",
+            id: slcOrder.idPayMP || paymentId || "",
             status: syntheticStatus,
             transaction_amount: Number(slcOrder.totalAmount),
+            date_approved: slcOrder.updatedAt || slcOrder.createdAt,
+            date_created: slcOrder.createdAt,
+            date_last_updated: slcOrder.updatedAt || slcOrder.createdAt,
+            preference_id: resolvedPreferenceId,
             metadata: {
               id_order: Number(slcOrder.idOrder),
               id_user: Number(slcOrder.userId),
               idOrder: Number(slcOrder.idOrder),
               idUser: Number(slcOrder.userId),
             },
+            external_reference: String(slcOrder.idOrder),
           },
         },
       });
     }
 
-    const payment = new Payment(sdkMp);
-    const respPayment = await payment.get({ id: paymentId.toString() });
-
-    if (!respPayment) {
-      return res.status(400).json({ ok: false, message: "Pago no encontrado" });
-    }
-
     const enriched = {
       ...respPayment,
+      transaction_amount:
+        Number(respPayment.transaction_amount) || Number(slcOrder.totalAmount),
+      date_approved:
+        respPayment.date_approved ||
+        respPayment.date_created ||
+        slcOrder.updatedAt ||
+        slcOrder.createdAt,
+      date_created:
+        respPayment.date_created ||
+        slcOrder.createdAt,
+      date_last_updated:
+        respPayment.date_last_updated ||
+        respPayment.date_approved ||
+        slcOrder.updatedAt ||
+        slcOrder.createdAt,
+      preference_id:
+        getMercadoPagoPaymentPreferenceId(
+          respPayment as unknown as Record<string, unknown>,
+        ) || resolvedPreferenceId,
       metadata: {
-        id_order:
-          respPayment.metadata?.id_order ??
-          respPayment.metadata?.idOrder ??
-          slcOrder.idOrder,
-        id_user:
-          respPayment.metadata?.id_user ??
-          respPayment.metadata?.idUser ??
-          slcOrder.userId,
-        idOrder: slcOrder.idOrder,
-        idUser: slcOrder.userId,
         ...(respPayment.metadata || {}),
+        id_order: Number(
+          respPayment.metadata?.id_order ??
+            respPayment.metadata?.idOrder ??
+            slcOrder.idOrder,
+        ),
+        id_user: Number(
+          respPayment.metadata?.id_user ??
+            respPayment.metadata?.idUser ??
+            slcOrder.userId,
+        ),
+        idOrder: Number(slcOrder.idOrder),
+        idUser: Number(slcOrder.userId),
       },
+      external_reference:
+        respPayment.external_reference &&
+        respPayment.external_reference !== "null"
+          ? respPayment.external_reference
+          : String(slcOrder.idOrder),
     };
 
     return res.status(200).json({
@@ -824,4 +1044,13 @@ export const getPaymentById = async (req: Request, res: Response) => {
       error: error.message,
     });
   }
+};
+
+/** Redirección inmediata a /estatusMP en el cliente (sin HTML intermedio). */
+export const checkoutReturnRedirect = (req: Request, res: Response) => {
+  const queryString = new URLSearchParams(
+    req.query as Record<string, string>,
+  ).toString();
+
+  return res.redirect(302, buildMercadoPagoClientReturnUrl(queryString));
 };

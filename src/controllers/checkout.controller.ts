@@ -1,7 +1,17 @@
 import { Response } from "express";
-import { calculateOrderQuote, calculateShippingEligibility, validateDeliveryConfiguration } from "../services/paymentValidation";
-import { validateTechSmartStockForCheckoutItems } from "../services/techsmart/stock-validation.service";
+import {
+  calculateOrderQuote,
+  calculateShippingEligibility,
+  sanitizeDataPurchaseForProducts,
+  validateDeliveryConfiguration,
+} from "../services/paymentValidation";
+import {
+  validateCheckoutStockForItems,
+  CheckoutStockValidationError,
+} from "../services/checkout-stock-validation.service";
 import { TechSmartValidationError } from "../services/techsmart/techsmart.service";
+import { DicotechValidationError } from "../services/dicotech/stock-validation.service";
+import { parseBigInts } from "../services/utils";
 import CustomRequestI from "../interface/customrequest.interface";
 
 /**
@@ -26,17 +36,21 @@ export const getCheckoutQuote = async (req: CustomRequestI, res: Response) => {
   }
 
   try {
+    const sanitizedPurchase = await sanitizeDataPurchaseForProducts(
+      dataProduct,
+      dataPurchase,
+    );
     const quote = await calculateOrderQuote(
       Number(req.idUser),
       dataProduct,
-      dataPurchase,
+      sanitizedPurchase,
       { partial: partial === true },
     );
 
     return res.status(200).json({
       ok: true,
       message: "OK",
-      data: quote,
+      data: parseBigInts(quote),
     });
   } catch (error: any) {
     return res.status(400).json({
@@ -61,7 +75,7 @@ export const getCheckoutEligibility = async (
 
   try {
     const data = await calculateShippingEligibility(dataProduct);
-    return res.status(200).json({ ok: true, message: "OK", data });
+    return res.status(200).json({ ok: true, message: "OK", data: parseBigInts(data) });
   } catch (error: unknown) {
     const message =
       error instanceof Error
@@ -82,11 +96,15 @@ export const validateDelivery = async (req: CustomRequestI, res: Response) => {
   }
 
   try {
-    const result = await validateDeliveryConfiguration(
+    const sanitizedPurchase = await sanitizeDataPurchaseForProducts(
       dataProduct,
       dataPurchase,
     );
-    return res.status(200).json({ ok: true, message: "OK", data: result });
+    const result = await validateDeliveryConfiguration(
+      dataProduct,
+      sanitizedPurchase,
+    );
+    return res.status(200).json({ ok: true, message: "OK", data: parseBigInts(result) });
   } catch (error: unknown) {
     const message =
       error instanceof Error
@@ -97,7 +115,8 @@ export const validateDelivery = async (req: CustomRequestI, res: Response) => {
 };
 
 export const validateCheckout = async (req: CustomRequestI, res: Response) => {
-  const { dataProduct, dataPurchase } = req.body;
+  const { dataProduct, dataPurchase, checkStock } = req.body;
+  const shouldCheckStock = checkStock === true;
 
   if (!Array.isArray(dataProduct) || dataProduct.length === 0) {
     return res.status(400).json({
@@ -114,28 +133,52 @@ export const validateCheckout = async (req: CustomRequestI, res: Response) => {
   }
 
   try {
-    const quote = await calculateOrderQuote(
-      Number(req.idUser),
+    const sanitizedPurchase = await sanitizeDataPurchaseForProducts(
       dataProduct,
       dataPurchase,
     );
 
-    await validateTechSmartStockForCheckoutItems(
-      dataProduct.map((item: any) => ({
-        idProduct: Number(item.idProduct),
-        idProductExt: item.idProductExt?.toString() ?? null,
-        quantity: Number(item.quantity),
-        providerId: Number(item.providerId),
-      })),
+    const delivery = await validateDeliveryConfiguration(
+      dataProduct,
+      sanitizedPurchase,
     );
+
+    if (!delivery.valid) {
+      return res.status(400).json({
+        ok: false,
+        message: delivery.issues.map((issue) => issue.message).join(" "),
+      });
+    }
+
+    const quote = await calculateOrderQuote(
+      Number(req.idUser),
+      dataProduct,
+      sanitizedPurchase,
+    );
+
+    if (shouldCheckStock) {
+      await validateCheckoutStockForItems(
+        dataProduct.map((item: any) => ({
+          idProduct: Number(item.idProduct),
+          idProductExt: item.idProductExt?.toString() ?? null,
+          quantity: Number(item.quantity),
+          storeId: item.storeId ?? null,
+        })),
+        { ...(req.headers.authorization ? { authHeader: req.headers.authorization } : {}) },
+      );
+    }
 
     return res.status(200).json({
       ok: true,
-      message: "Checkout válido",
-      data: { quote, valid: true },
+      message: shouldCheckStock ? "Checkout válido" : "Entrega y cotización válidas",
+      data: parseBigInts({ quote, valid: true, stockChecked: shouldCheckStock }),
     });
   } catch (error: unknown) {
-    if (error instanceof TechSmartValidationError) {
+    if (
+      error instanceof TechSmartValidationError ||
+      error instanceof DicotechValidationError ||
+      error instanceof CheckoutStockValidationError
+    ) {
       return res.status(400).json({ ok: false, message: error.message });
     }
 

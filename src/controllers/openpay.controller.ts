@@ -15,23 +15,29 @@ import ejs from "ejs";
 import { link_pagos_status } from "@prisma/client";
 import { sdkMp } from "../config/mercadopago";
 import { Payment, PaymentRefund } from "mercadopago";
-import { clientDico, getDicotechBranches } from "./../config/dicotech";
+import { getDicotechBranches } from "./../config/dicotech";
+import { postDicotechService } from "../services/dicotech/dicotech-api.service";
 import { sendEmailMailer } from "./../config/nodemailer";
 import {
   orderHasTechSmartProducts,
   processTechSmartOrderAfterPayment,
 } from "../services/techsmart/process-order-after-payment";
-import { validateTechSmartStockForCheckoutItems } from "../services/techsmart/stock-validation.service";
+import {
+  validateCheckoutStockForItems,
+  validateOrderStockBeforeWebhookFulfillment,
+  CheckoutStockValidationError,
+} from "../services/checkout-stock-validation.service";
+import { DicotechValidationError } from "../services/dicotech/stock-validation.service";
 import { TechSmartValidationError } from "../services/techsmart/techsmart.service";
 
-import { calculateOrderTotal } from "../services/paymentValidation";
+import { calculateOrderTotal, sanitizeDataPurchaseForProducts } from "../services/paymentValidation";
 
 dotenv.config({ path: ".env.prod" });
 
 export const generateLinkOpenPay = async (req: Request, res: Response) => {
   try {
-    const { userId, dataPurchase, amount, dataProduct, requiredFactura } =
-      req.body;
+    const { userId, amount, dataProduct, requiredFactura } = req.body;
+    let dataPurchase = req.body.dataPurchase;
 
     if (!userId || !dataPurchase || !dataProduct) {
       return res.status(400).json({
@@ -42,7 +48,16 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
 
     let calculated;
     try {
-      calculated = await calculateOrderTotal(Number(userId), dataProduct, dataPurchase);
+      const sanitizedPurchase = await sanitizeDataPurchaseForProducts(
+        dataProduct,
+        dataPurchase,
+      );
+      calculated = await calculateOrderTotal(
+        Number(userId),
+        dataProduct,
+        sanitizedPurchase,
+      );
+      dataPurchase = sanitizedPurchase;
     } catch (error: any) {
       return res.status(400).json({
         ok: false,
@@ -64,22 +79,27 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
     });
 
     try {
-      await validateTechSmartStockForCheckoutItems(
+      await validateCheckoutStockForItems(
         dataProduct.map((item: any) => ({
           idProduct: Number(item.idProduct),
           idProductExt: item.idProductExt?.toString() ?? null,
           quantity: Number(item.quantity),
-          providerId: Number(item.providerId),
+          storeId: item.storeId ?? null,
         })),
+        { ...(req.headers.authorization ? { authHeader: req.headers.authorization } : {}) },
       );
     } catch (error) {
-      if (error instanceof TechSmartValidationError) {
+      if (
+        error instanceof TechSmartValidationError ||
+        error instanceof DicotechValidationError ||
+        error instanceof CheckoutStockValidationError
+      ) {
         return res.status(400).json({ ok: false, message: error.message });
       }
 
       return res.status(503).json({
         ok: false,
-        message: "No se pudo validar existencia TechSmart antes del checkout",
+        message: "No se pudo validar existencia de productos antes del checkout",
       });
     }
 
@@ -713,6 +733,24 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
     const orderStatus = resolveOrderStatus(event.transaction.status);
     let dataNewStock: any[] = [];
 
+    const isChargeSucceeded =
+      event.type === "charge.succeeded" &&
+      event.transaction.status !== "refunded";
+
+    let fulfillmentAllowed = true;
+    if (isChargeSucceeded) {
+      fulfillmentAllowed = await validateOrderStockBeforeWebhookFulfillment(
+        Number(orderId),
+        slcSales,
+      );
+      if (!fulfillmentAllowed) {
+        await sendEmailMailer(
+          `Orden ${orderId}: stock insuficiente tras pago OpenPay. No se decrementó inventario ni se generaron pedidos de proveedor.`,
+          `Stock insuficiente — orden ${orderId} (pago capturado)`,
+        );
+      }
+    }
+
     // =============================
     // 1. TRANSACCIÓN PRINCIPAL (SÓLO DB)
     // =============================
@@ -737,11 +775,8 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
         },
       });
 
-      // -------- STOCK (solo pago exitoso) --------
-      if (
-        event.type === "charge.succeeded" &&
-        event.transaction.status !== "refunded"
-      ) {
+      // -------- STOCK (solo pago exitoso y stock validado) --------
+      if (isChargeSucceeded && fulfillmentAllowed) {
         // -------- CARRITO --------
         const slcCart = await prisma.carts.findFirst({
           where: { userId: slcOrder.userId },
@@ -854,10 +889,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
     // (ej: marcar la orden para revisión manual) sin deshacer la venta.
 
 
-    if (
-      event.type === "charge.succeeded" &&
-      event.transaction.status !== "refunded"
-    ) {
+    if (isChargeSucceeded && fulfillmentAllowed) {
       const slcBranches = await prisma?.branches?.findMany();
 
       try {
@@ -954,25 +986,24 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
         // );
 
         if (itemsProviderDicotech.length > 0) {
-          //Solo para productos del proveedor 3 (DicoTech)
-          const requests = itemsProviderDicotech.map((item) =>
-            clientDico.post("/services/create-purchase", {
+          const dataResponses: Array<{ response?: { data?: Record<string, unknown> } }> =
+            [];
+
+          for (const item of itemsProviderDicotech) {
+            const data = await postDicotechService<{
+              response?: { data?: Record<string, unknown> };
+            }>("/services/create-purchase", {
               order: {
                 id: String(slcOrder.idOrder),
-                // store: 4, //Pruebas,
                 store: Number(item?.storeId),
                 items: [item],
               },
-            }),
-          );
-
-          const responses = await Promise.all(requests);
-
-          // 👉 aquí tienes la data de cada petición
-          const dataResponses = responses.map((res) => res);
+            }, { operation: "create-purchase" });
+            dataResponses.push(data);
+          }
 
           dataResponses.forEach(async (dataRes, index) => {
-            if (dataRes?.status === 200) {
+            if (dataRes?.response?.data?.purchase_id) {
               await prisma.sales.updateMany({
                 where: {
                   orderId: Number(orderId),
@@ -982,10 +1013,8 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
                   shipmentId: slcShipment[index]?.idShipment
                     ? Number(slcShipment[index]?.idShipment)
                     : 0,
-                  purchaseId:
-                    dataRes.data?.response?.data?.purchase_id.toString(),
-                  invoiceNumber:
-                    dataRes.data?.response?.data?.invoice_number.toString(),
+                  purchaseId: String(dataRes.response.data.purchase_id),
+                  invoiceNumber: String(dataRes.response.data.invoice_number),
                 },
               });
 
@@ -1008,27 +1037,26 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
                   }
 
                   try {
-                    const setTracking = await clientDico?.post(
-                      "/services/set-tracking",
-                      {
-                        orders: [
-                          {
-                            purchase_id: dataRes.data.response.data.purchase_id,
-                            order_id: String(orderId),
-                            global_b64_pdf: "0",
-                            tracking_data: [
-                              {
-                                shipping_id: uniqueGuia,
-                                tracking: uniqueGuia,
-                                base64_pdf: "0",
-                              },
-                            ],
-                          },
-                        ],
-                      },
-                    );
+                    const setTracking = await postDicotechService<{
+                      response?: { result?: boolean };
+                    }>("/services/set-tracking", {
+                      orders: [
+                        {
+                          purchase_id: dataRes.response?.data?.purchase_id,
+                          order_id: String(orderId),
+                          global_b64_pdf: "0",
+                          tracking_data: [
+                            {
+                              shipping_id: uniqueGuia,
+                              tracking: uniqueGuia,
+                              base64_pdf: "0",
+                            },
+                          ],
+                        },
+                      ],
+                    }, { operation: "set-tracking" });
 
-                    if (setTracking?.status === 200) {
+                    if (setTracking?.response?.result !== false) {
                       await prisma.shipments.update({
                         where: { idShipment: Number(shipment?.idShipment) },
                         data: { trackingNumber: uniqueGuia },
@@ -1062,8 +1090,18 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
       } catch (error: any) {
         console.error(
           "Error en lógica post-transacción con Dicotech:",
-          error?.response || error,
+          error?.response || error?.message || error,
         );
+        if (
+          error instanceof CheckoutStockValidationError ||
+          error instanceof DicotechValidationError ||
+          error instanceof TechSmartValidationError
+        ) {
+          await sendEmailMailer(
+            JSON.stringify(error.message),
+            `Stock insuficiente Dicotech para orden ${slcOrder?.idOrder} (pago ya capturado)`,
+          );
+        }
       }
 
       if (orderHasTechSmartProducts(slcSales)) {
