@@ -25,6 +25,15 @@ import {
   installOperationalConsoleHooks,
   installProcessOperationalAlertHandlers,
 } from "./utils/operational-console.util";
+import {
+  applySecurityBaseline,
+  blockMaliciousProbePaths,
+  globalRateLimiter,
+  internalPathRateLimiter,
+  securityHeadersMiddleware,
+  strictApiPathRateLimiter,
+  webhookPathRateLimiter,
+} from "./middleware/security.middleware";
 
 const envFile =
   process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
@@ -35,6 +44,8 @@ installProcessOperationalAlertHandlers("server-pasarela-de-pagos");
 
 const app = express();
 const server = http.createServer(app);
+
+applySecurityBaseline(app);
 
 const allowedOrigins = [
   "http://localhost:3000",
@@ -53,6 +64,13 @@ const allowedOrigins = [
   "https://certainly-slackness-treble.ngrok-free.dev",
 ];
 
+app.use(securityHeadersMiddleware);
+app.use(blockMaliciousProbePaths);
+app.use(globalRateLimiter.middleware);
+app.use(webhookPathRateLimiter);
+app.use(strictApiPathRateLimiter);
+app.use(internalPathRateLimiter);
+
 // ✅ SOLO UN app.use(cors()), antes de todo
 app.use(
   cors({
@@ -63,8 +81,8 @@ app.use(
 );
 
 // ⚙️ Otros middlewares
-app.use(express.urlencoded({ extended: true }));
-app.use(express.json());
+app.use(express.urlencoded({ extended: true, limit: "2mb" }));
+app.use(express.json({ limit: "2mb" }));
 
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
