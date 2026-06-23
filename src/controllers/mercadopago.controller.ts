@@ -6,8 +6,10 @@ import { emitEvent, emitToEvent } from "./../socket/socket.handler";
 import { sdkMp } from "../config/mercadopago";
 import crypto from "crypto";
 import { PreferenceI } from "../interface/mp.interface";
-import { getDicotechBranches } from "./../config/dicotech";
-import { postDicotechService } from "../services/dicotech/dicotech-api.service";
+import {
+  orderHasDicotechProducts,
+  processDicotechOrderAfterPayment,
+} from "../services/dicotech/process-order-after-payment";
 import { generateNumberFromUUID, normalizeStoreId } from "../services/utils";
 import { calculateOrderTotal, sanitizeDataPurchaseForProducts } from "../services/paymentValidation";
 import { sendEmailMailer } from "./../config/nodemailer";
@@ -19,11 +21,13 @@ import {
   validateCheckoutStockForItems,
   validateOrderStockBeforeWebhookFulfillment,
   CheckoutStockValidationError,
+  shouldBlockCheckoutOnStockError,
 } from "../services/checkout-stock-validation.service";
 import {
   DicotechValidationError,
 } from "../services/dicotech/stock-validation.service";
 import { TechSmartValidationError } from "../services/techsmart/techsmart.service";
+import { assignCarrierTrackingNumbersForOrder } from "../services/shipment-tracking.service";
 import {
   assertMercadoPagoProductionCredentials,
   buildMercadoPagoClientReturnUrl,
@@ -89,18 +93,28 @@ export const preferencePago = async (req: Request, res: Response) => {
       { ...(req.headers.authorization ? { authHeader: req.headers.authorization } : {}) },
     );
   } catch (error) {
+    if (shouldBlockCheckoutOnStockError(error)) {
+      return res.status(400).json({
+        ok: false,
+        message: error instanceof Error ? error.message : "Stock insuficiente",
+      });
+    }
+
     if (
       error instanceof TechSmartValidationError ||
       error instanceof DicotechValidationError ||
       error instanceof CheckoutStockValidationError
     ) {
-      return res.status(400).json({ ok: false, message: error.message });
+      console.warn(
+        "[checkout] Proveedor externo no disponible; se permite continuar con el pago.",
+        error instanceof Error ? error.message : error,
+      );
+    } else {
+      return res.status(503).json({
+        ok: false,
+        message: "No se pudo validar existencia de productos antes del checkout",
+      });
     }
-
-    return res.status(503).json({
-      ok: false,
-      message: "No se pudo validar existencia de productos antes del checkout",
-    });
   }
 
   const order = await prisma.order.create({
@@ -479,6 +493,13 @@ export const webHookMP = async (req: Request, res: Response) => {
     }
 
     let dataNewStock: any[] = [];
+    let postPaymentContext: {
+      idOrder: number;
+      userId: number;
+      totalAmount: number | null;
+      slcSales: typeof preSales;
+      slcShipment: Awaited<ReturnType<typeof prisma.shipments.findMany>>;
+    } | null = null;
 
     const isPaid =
       respPayment.status === "paid" || respPayment.status === "approved";
@@ -505,7 +526,6 @@ export const webHookMP = async (req: Request, res: Response) => {
     }
 
     await prisma.$transaction(async (tx) => {
-      const slcBranches = await prisma?.branches?.findMany();
       // 🔐 CANDADO REAL (ANTI DUPLICADOS)
       const updatedOrder = await tx.order.updateMany({
         where: {
@@ -622,204 +642,16 @@ export const webHookMP = async (req: Request, res: Response) => {
           });
         }
 
-        try {
-          const providerBranches = slcBranches
-            ?.filter((b) => Number(b?.providerId) === 3)
-            .reduce(
-              (acc, branch) => {
-                acc[branch.name!] = branch;
-                return acc;
-              },
-              {} as Record<string, (typeof slcBranches)[0]>,
-            );
-
-          // Mapeo de nombres a storeId
-          const storeIdMap: Record<string, number> = process.env.NODE_ENV !== "local" ? {
-            santafe: 34,
-            leon2: 30,
-          } : {
-            dicoags2 : 26,
-            Arboledas: 4,
-          };
-
-          const itemsProviderDicotech = await Promise.all(
-            slcSales
-              .filter((s) => Number(s.products?.providerId) === 3)
-              .map(async (s) => {
-                // Buscar branch correspondiente por storeId de la venta/envío (priorizando santafe/leon2 en local para evitar colisiones)
-                let getNameBranche = getDicotechBranches()?.find(
-                  (bd) => Number(bd.id) === Number(s.shipments?.storeId) && (process.env.NODE_ENV !== "local" ? ["santafe", "leon2"].includes(bd.name) : ["dicoags2", "Arboledas"].includes(bd.name))
-                );
-
-                if (!getNameBranche) {
-                  getNameBranche = getDicotechBranches()?.find(
-                    (bd) => Number(bd.id) === Number(s.shipments?.storeId)
-                  );
-                }
-
-                if (!getNameBranche) {
-                  getNameBranche = getDicotechBranches()?.find(
-                    (bd) => providerBranches[bd.name]
-                  );
-                }
-
-                // Obtener precio de origen
-                const findPriceOrigin =
-                  await prisma?.products_providers?.findFirst({
-                    where: {
-                      idProductExt: s.products?.idProductExt!?.toString(),
-                      providerId: 3,
-                    },
-                  });
-
-                return {
-                  code: s.products?.idProductExt?.toString(),
-                  quantity: Number(s.quantity),
-                  price: findPriceOrigin
-                    ? Number(findPriceOrigin.price)
-                    : Number(s.products?.price),
-                  sucursal: getNameBranche?.name || null,
-                  storeId: storeIdMap[getNameBranche?.name || ""] || getNameBranche?.id || 0,
-                  idProduct: Number(s?.productId),
-                };
-              }),
-          );
-
-          if (itemsProviderDicotech.length > 0) {
-            const dataResponses: Array<{ response?: { data?: Record<string, unknown> } }> =
-              [];
-
-            for (const item of itemsProviderDicotech) {
-              const data = await postDicotechService<{
-                response?: { data?: Record<string, unknown> };
-              }>("/services/create-purchase", {
-                order: {
-                  id: String(slcOrder?.idOrder),
-                  store: item?.storeId,
-                  items: [item],
-                },
-              }, { operation: "create-purchase" });
-              dataResponses.push(data);
-            }
-
-            dataResponses.forEach(async (dataRes, index) => {
-              if (dataRes?.response?.data?.purchase_id) {
-                await prisma.sales.updateMany({
-                  where: {
-                    orderId: Number(slcOrder?.idOrder),
-                    productId: Number(itemsProviderDicotech[index]?.idProduct),
-                  },
-                  data: {
-                    shipmentId: slcShipment[index]?.idShipment
-                      ? Number(slcShipment[index]?.idShipment)
-                      : 0,
-                    purchaseId:
-                      String(dataRes.response.data.purchase_id),
-                    invoiceNumber:
-                      String(dataRes.response.data.invoice_number),
-                  },
-                });
-
-                if (slcShipment) {
-                  for (let shipment of slcShipment) {
-                    if (
-                      ["paqueteexpress", "estafeta"].includes(
-                        shipment?.shipping_method!,
-                      )
-                    ) {
-                      let uniqueGuia: string | null = null;
-                      let exists = true;
-                      while (exists) {
-                        uniqueGuia = generateNumberFromUUID(10);
-                        // Esta consulta puede ser lenta si hay muchos envíos.
-                        // Considera un índice en `trackingNumber`.
-                        const result = await prisma.shipments.findFirst({
-                          where: { trackingNumber: uniqueGuia },
-                        });
-                        if (!result) exists = false;
-                      }
-
-                      try {
-                        const setTracking = await postDicotechService<{
-                          response?: { result?: boolean };
-                        }>("/services/set-tracking", {
-                          orders: [
-                            {
-                              purchase_id:
-                                dataRes.response?.data?.purchase_id,
-                              order_id: String(slcOrder?.idOrder),
-                              global_b64_pdf: "0",
-                              tracking_data: [
-                                {
-                                  shipping_id: uniqueGuia,
-                                  tracking: uniqueGuia,
-                                  base64_pdf: "0",
-                                },
-                              ],
-                            },
-                          ],
-                        }, { operation: "set-tracking" });
-
-                        if (setTracking?.response?.result !== false) {
-                          await prisma.shipments.update({
-                            where: {
-                              idShipment: Number(shipment?.idShipment),
-                            },
-                            data: { trackingNumber: uniqueGuia },
-                          });
-
-                          //console.log(`Tracking actualizado: ${uniqueGuia}`);
-                        }
-
-                        // else {
-                        //   console.warn(
-                        //     `No se pudo actualizar tracking: ${uniqueGuia}`,
-                        //   );
-                        // }
-                      } catch (error) {
-                        console.error(
-                          "Error al enviar tracking a cliente externo:",
-                          error,
-                        );
-                        // Aquí podrías usar una cola de retrabajo (queue) para reintentar más tarde.
-                      }
-                    }
-                  }
-                }
-              }
-            });
-          }
-        } catch (error: any) {
-          console.error(
-            "Error en lógica post-transacción con Dicotech:",
-            error?.response || error?.message || error,
-          );
-          if (
-            error instanceof CheckoutStockValidationError ||
-            error instanceof DicotechValidationError ||
-            error instanceof TechSmartValidationError
-          ) {
-            await sendEmailMailer(
-              JSON.stringify(error.message),
-              `Stock insuficiente para proveedor externo en orden ${slcOrder?.idOrder} (pago ya capturado)`,
-            );
-          }
-        }
-
-        if (orderHasTechSmartProducts(slcSales)) {
-          try {
-            await processTechSmartOrderAfterPayment(Number(slcOrder?.idOrder));
-          } catch (error: any) {
-            console.error(
-              "Error en lógica post-transacción con TechSmart:",
-              error?.response || error,
-            );
-            await sendEmailMailer(
-              JSON.stringify(error?.response?.data || error?.message || error),
-              `Ha ocurrido un error al generar pedido TechSmart para la orden ${slcOrder?.idOrder}`,
-            );
-          }
-        }
+        postPaymentContext = {
+          idOrder: idOrderMeta,
+          userId: Number(slcOrder?.userId),
+          totalAmount:
+            slcOrder?.totalAmount != null
+              ? Number(slcOrder.totalAmount)
+              : null,
+          slcSales,
+          slcShipment,
+        };
       }
 
       emitEvent("updateOrder", {
@@ -858,6 +690,58 @@ export const webHookMP = async (req: Request, res: Response) => {
       // });
       dataNewStock = [];
     });
+
+    if (postPaymentContext) {
+      const { idOrder, slcSales, slcShipment } = postPaymentContext;
+
+      try {
+        await assignCarrierTrackingNumbersForOrder(idOrder);
+      } catch (trackingError) {
+        console.error(
+          "Error al asignar números de guía para la orden:",
+          idOrder,
+          trackingError,
+        );
+      }
+
+      try {
+        if (orderHasDicotechProducts(slcSales)) {
+          const dicoResult = await processDicotechOrderAfterPayment(
+            idOrder,
+            slcSales,
+            slcShipment,
+          );
+          if (!dicoResult.ok) {
+            console.warn(
+              `[dicotech] Post-pago incompleto para orden ${idOrder}; pago y BD registrados.`,
+              dicoResult,
+            );
+          }
+        }
+      } catch (error: unknown) {
+        console.error(
+          "Error inesperado en lógica post-transacción con Dicotech:",
+          error instanceof Error ? error.message : error,
+        );
+      }
+
+      if (orderHasTechSmartProducts(slcSales)) {
+        try {
+          const tsResult = await processTechSmartOrderAfterPayment(idOrder);
+          if (!tsResult.ok) {
+            console.warn(
+              `[techsmart] Post-pago incompleto para orden ${idOrder}; pago y BD registrados.`,
+              tsResult,
+            );
+          }
+        } catch (error: unknown) {
+          console.error(
+            "Error inesperado en lógica post-transacción con TechSmart:",
+            error instanceof Error ? error.message : error,
+          );
+        }
+      }
+    }
 
     return res.status(200).send("OK");
   } catch (error: any) {

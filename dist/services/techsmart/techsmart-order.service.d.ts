@@ -13,34 +13,12 @@ export declare function assignTrackingForTechSmartShipments(idOrder: number): Pr
 export declare function generarPedidoFromOrder(idOrder: number, options?: BuildPedidoOptions & {
     sessionId?: string;
     sendToWs?: boolean;
+    failSilently?: boolean;
 }): Promise<{
     idOrder: number;
     pedido: import("../../interfaces/techsmart-pedido.interface").TechSmartPedidoTMMInput;
     xmlPedido: string;
     idProducts: number[];
-} | {
-    idOrder: number;
-    skipped: true;
-    folioPedido: string;
-    techsmartOrder: {
-        idTechsmartOrder: number;
-        idOrder: number;
-        folioPedido: string | null;
-        guiaPedido: string | null;
-        nombrePaqueteria: string | null;
-        folioFactura: string | null;
-        fechaFactura: string | null;
-        plazoFactura: string | null;
-        status: string;
-        wsError: string | null;
-        createdAt: Date;
-        updatedAt: Date;
-    };
-    xmlPedido?: never;
-    pedido?: never;
-    trackingAssignments?: never;
-    factura?: never;
-    guideLinks?: never;
 } | {
     idOrder: number;
     folioPedido: string;
@@ -65,13 +43,39 @@ export declare function generarPedidoFromOrder(idOrder: number, options?: BuildP
         trackingNumber: string;
         nombrePaqueteria: string;
     }[];
-    factura: import("../../interfaces/techsmart.interface").TechSmartFacturaPedido;
+    factura: Record<string, string> | import("../../interfaces/techsmart.interface").TechSmartFacturaPedido;
     guideLinks: {
         idShipment: number;
         trackingNumber: string;
         nombrePaqueteria: string;
     }[];
+} | {
+    idOrder: number;
+    skipped: true;
+    folioPedido: string;
+    techsmartOrder: {
+        idTechsmartOrder: number;
+        idOrder: number;
+        folioPedido: string | null;
+        guiaPedido: string | null;
+        nombrePaqueteria: string | null;
+        folioFactura: string | null;
+        fechaFactura: string | null;
+        plazoFactura: string | null;
+        status: string;
+        wsError: string | null;
+        createdAt: Date;
+        updatedAt: Date;
+    };
+    ok?: never;
+    error?: never;
+} | {
+    idOrder: number;
+    ok: false;
+    folioPedido: string | null;
+    error: string;
     skipped?: never;
+    techsmartOrder?: never;
 } | null>;
 export declare function getTechsmartOrderStatus(idOrder: number): Promise<{
     idOrder: number;

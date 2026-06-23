@@ -1,9 +1,15 @@
 import axios, { AxiosResponse } from "axios";
 import { clientDico } from "../../config/dicotech";
 import {
+  DICOTECH_CREATE_PURCHASE_MAX_ITEMS,
   DICOTECH_GET_PRODUCT_BATCH_SIZE,
-  DICOTECH_GET_PRODUCT_RATE_PER_MINUTE,
+  DICOTECH_RATE_LIMIT_MAX_RETRIES,
 } from "../../constants/dicotech.constants";
+import {
+  logDicotechApi,
+  sanitizeDicotechLogPayload,
+} from "../../utils/dicotech-logger.util";
+import { acquireDicotechRateLimitSlot } from "../../utils/dicotech-rate-limiter.util";
 
 export class DicotechApiError extends Error {
   readonly responseCode?: number;
@@ -91,10 +97,14 @@ export function formatDicotechHttpError(error: unknown): string {
   return "Error al consultar Dicotech.";
 }
 
-function assertBatchSize(items: unknown[] | undefined, operation: string): void {
-  if (items && items.length > DICOTECH_GET_PRODUCT_BATCH_SIZE) {
+function assertBatchSize(
+  items: unknown[] | undefined,
+  operation: string,
+  maxItems: number = DICOTECH_GET_PRODUCT_BATCH_SIZE,
+): void {
+  if (items && items.length > maxItems) {
     throw new DicotechApiError(
-      `Dicotech ${operation}: máximo ${DICOTECH_GET_PRODUCT_BATCH_SIZE} ítems por petición (207).`,
+      `Dicotech ${operation}: máximo ${maxItems} ítems por petición (207).`,
       { responseCode: 207 },
     );
   }
@@ -108,7 +118,7 @@ export async function postDicotechService<T = unknown>(
   requestBody: Record<string, unknown>,
   options?: { maxRetries?: number; operation?: string },
 ): Promise<T> {
-  const maxRetries = options?.maxRetries ?? 3;
+  const maxRetries = options?.maxRetries ?? DICOTECH_RATE_LIMIT_MAX_RETRIES;
   const operation = options?.operation ?? path;
 
   if (path.includes("get-product") || path.includes("get-product-sheet")) {
@@ -118,13 +128,41 @@ export async function postDicotechService<T = unknown>(
     }
   }
 
+  if (path.includes("create-purchase")) {
+    const order = requestBody.order as { items?: unknown[] } | undefined;
+    if (Array.isArray(order?.items)) {
+      assertBatchSize(
+        order.items,
+        operation,
+        DICOTECH_CREATE_PURCHASE_MAX_ITEMS,
+      );
+    }
+  }
+
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
+      const rateLimitOp = await acquireDicotechRateLimitSlot(path, operation);
+
+      logDicotechApi("request", operation, {
+        path,
+        attempt: attempt + 1,
+        rateLimitOp,
+        body: sanitizeDicotechLogPayload(requestBody),
+      });
+
       const response = await clientDico.post<T>(path, requestBody);
       const payload = (response.data as { response?: Record<string, unknown> })
         ?.response;
+
+      logDicotechApi("response", operation, {
+        path,
+        httpStatus: response.status,
+        responseCode: payload?.response_code,
+        result: payload?.result,
+        data: sanitizeDicotechLogPayload(response.data),
+      });
 
       if (payload?.response_code === 214 || payload?.result === false) {
         const code = Number(payload.response_code);
@@ -154,6 +192,15 @@ export async function postDicotechService<T = unknown>(
       return response.data;
     } catch (error) {
       lastError = error;
+
+      logDicotechApi("error", operation, {
+        path,
+        attempt: attempt + 1,
+        error:
+          error instanceof Error
+            ? error.message
+            : sanitizeDicotechLogPayload(error),
+      });
 
       if (error instanceof DicotechApiError) {
         if (
@@ -218,12 +265,6 @@ function buildDicotechErrorOptions(error: unknown): {
   return Object.keys(options).length > 0 ? options : undefined;
 }
 
-/** Pausa mínima entre lotes get-product para no acercarse a 200 req/min. */
-function batchPauseMs(batchIndex: number): number {
-  if (batchIndex === 0) return 0;
-  return Math.ceil(60_000 / DICOTECH_GET_PRODUCT_RATE_PER_MINUTE);
-}
-
 /** Consulta existencia en lotes de hasta 50 (guía Zegucom). */
 export async function postDicotechGetProductBatched(
   items: Array<{ code: string; store: number }>,
@@ -232,11 +273,6 @@ export async function postDicotechGetProductBatched(
   const results: Array<{ code: string; store: number; row: unknown }> = [];
 
   for (let i = 0; i < items.length; i += DICOTECH_GET_PRODUCT_BATCH_SIZE) {
-    const batchIndex = i / DICOTECH_GET_PRODUCT_BATCH_SIZE;
-    if (batchIndex > 0) {
-      await sleep(batchPauseMs(batchIndex));
-    }
-
     const batch = items.slice(i, i + DICOTECH_GET_PRODUCT_BATCH_SIZE);
     const data = await postDicotechService<{ response?: Record<string, unknown> }>(
       "/services/get-product",

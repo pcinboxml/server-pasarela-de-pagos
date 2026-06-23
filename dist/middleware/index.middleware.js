@@ -3,12 +3,12 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MiddleAuthRoute = void 0;
+exports.MiddleAuthRouteOptional = exports.MiddleAuthRoute = void 0;
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const dotenv_1 = __importDefault(require("dotenv"));
 const prismaClient_1 = require("./../db/prismaClient");
-// const envFile = `.env.${process.env.NODE_ENV || "local"}`;
-dotenv_1.default.config({ path: ".env.prod" });
+const envFile = process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
+dotenv_1.default.config({ path: envFile });
 const MiddleAuthRoute = async (req, res, next) => {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -51,4 +51,37 @@ const MiddleAuthRoute = async (req, res, next) => {
     }
 };
 exports.MiddleAuthRoute = MiddleAuthRoute;
+/** Auth opcional: si hay token válido setea req.idUser; si no, continúa (p. ej. retorno de Mercado Pago). */
+const MiddleAuthRouteOptional = async (req, res, next) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return next();
+    }
+    const token = authHeader.split(" ")[1];
+    if (!token ||
+        token === "null" ||
+        token === "undefined" ||
+        token === "false") {
+        return next();
+    }
+    try {
+        const secret = process.env.KEY_JWT || "";
+        const decoded = jsonwebtoken_1.default.verify(token, secret);
+        if (decoded?.idUser) {
+            req.idUser = decoded.idUser;
+        }
+        else if (decoded?.email) {
+            const slcUser = await prismaClient_1.prisma.users.findFirst({
+                where: { email: decoded.email },
+                select: { idUser: true },
+            });
+            req.idUser = slcUser?.idUser;
+        }
+    }
+    catch {
+        // Token inválido o expirado: no bloquear (lookup por paymentId/preferenceId)
+    }
+    next();
+};
+exports.MiddleAuthRouteOptional = MiddleAuthRouteOptional;
 //# sourceMappingURL=index.middleware.js.map

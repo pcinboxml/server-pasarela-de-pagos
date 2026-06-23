@@ -8,6 +8,7 @@ import {
 import {
   validateCheckoutStockForItems,
   CheckoutStockValidationError,
+  shouldBlockCheckoutOnStockError,
 } from "../services/checkout-stock-validation.service";
 import { TechSmartValidationError } from "../services/techsmart/techsmart.service";
 import { DicotechValidationError } from "../services/dicotech/stock-validation.service";
@@ -132,6 +133,8 @@ export const validateCheckout = async (req: CustomRequestI, res: Response) => {
     });
   }
 
+  let quote: Awaited<ReturnType<typeof calculateOrderQuote>> | undefined;
+
   try {
     const sanitizedPurchase = await sanitizeDataPurchaseForProducts(
       dataProduct,
@@ -150,7 +153,7 @@ export const validateCheckout = async (req: CustomRequestI, res: Response) => {
       });
     }
 
-    const quote = await calculateOrderQuote(
+    quote = await calculateOrderQuote(
       Number(req.idUser),
       dataProduct,
       sanitizedPurchase,
@@ -174,12 +177,31 @@ export const validateCheckout = async (req: CustomRequestI, res: Response) => {
       data: parseBigInts({ quote, valid: true, stockChecked: shouldCheckStock }),
     });
   } catch (error: unknown) {
+    if (shouldBlockCheckoutOnStockError(error)) {
+      return res.status(400).json({
+        ok: false,
+        message: error instanceof Error ? error.message : "Stock insuficiente",
+      });
+    }
+
     if (
       error instanceof TechSmartValidationError ||
       error instanceof DicotechValidationError ||
       error instanceof CheckoutStockValidationError
     ) {
-      return res.status(400).json({ ok: false, message: error.message });
+      console.warn(
+        "[checkout] Proveedor externo no disponible; validación parcial.",
+        error instanceof Error ? error.message : error,
+      );
+      return res.status(200).json({
+        ok: true,
+        message: "Checkout válido (proveedor externo no disponible)",
+        data: parseBigInts({
+          quote,
+          valid: true,
+          stockChecked: false,
+        }),
+      });
     }
 
     const message =

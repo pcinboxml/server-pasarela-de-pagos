@@ -4,6 +4,7 @@ import {
   TechSmartWsError,
 } from "../../config/techsmart.client";
 import { resolveTechSmartDbStock } from "./techsmart-stock.util";
+import { logTechSmartService } from "../../utils/techsmart-logger.util";
 
 export type TechSmartExistenciaResult = {
   Existencia: string | number;
@@ -82,9 +83,16 @@ export async function fetchTechSmartExistencia(
     storeId?: number | string | bigint | null;
   },
 ): Promise<TechSmartExistenciaResult> {
+  logTechSmartService("fetchTechSmartExistencia", "in", {
+    idProductExt,
+    idProduct: options?.idProduct,
+    storeId: options?.storeId,
+  });
+
   if (process.env.NODE_ENV === "local" && options?.idProduct) {
     const localStock = await tryTechSmartDbStockFallback(idProductExt, options);
     if (localStock) {
+      logTechSmartService("fetchTechSmartExistencia", "out", localStock);
       return localStock;
     }
   }
@@ -92,12 +100,16 @@ export async function fetchTechSmartExistencia(
   if (hasTechSmartWsCredentials()) {
     try {
       const existencia = await getExistenciaProducto(idProductExt);
-      return { ...existencia, source: "techsmart_ws" };
+      const result = { ...existencia, source: "techsmart_ws" as const };
+      logTechSmartService("fetchTechSmartExistencia", "out", result);
+      return result;
     } catch (error) {
       const fallback = await tryTechSmartDbStockFallback(idProductExt, options);
       if (fallback) {
+        logTechSmartService("fetchTechSmartExistencia", "out", fallback);
         return fallback;
       }
+      logTechSmartService("fetchTechSmartExistencia", "error", error);
       throw error;
     }
   }
@@ -112,7 +124,7 @@ export async function fetchTechSmartExistencia(
     }
 
     throw new TechSmartWsError(
-      "TechSmart no está configurado en la pasarela. Agrega CLIENT_WS_TECHSMART y PASSWORD_WSTECHSMART en .env.local de server-pasarela-de-pagos, o define BASE_URL_API_PROVEEDOR para usar server-proveedores.",
+      "[techsmart] No configurado en pasarela. Agrega credenciales WS o BASE_URL_API_PROVEEDOR apuntando a server-proveedores.",
       "CONFIG_ERROR",
     );
   }
@@ -147,21 +159,29 @@ export async function fetchTechSmartExistencia(
       );
     }
 
-    return {
+    const result: TechSmartExistenciaResult = {
       Existencia: stock,
       Descripcion:
         existencia?.Descripcion ??
         payload?.name ??
         idProductExt,
-      source: payload?.source === "db_fallback" ? "db_fallback" : "techsmart_ws",
+      source:
+        payload?.source === "db_fallback" ? "db_fallback" : "techsmart_ws",
     };
+    logTechSmartService("fetchTechSmartExistencia", "out", {
+      ...result,
+      via: "server-proveedores",
+    });
+    return result;
   } catch (error) {
     const fallback = await tryTechSmartDbStockFallback(idProductExt, options);
     if (fallback) {
+      logTechSmartService("fetchTechSmartExistencia", "out", fallback);
       return fallback;
     }
 
     if (error instanceof TechSmartWsError) {
+      logTechSmartService("fetchTechSmartExistencia", "error", error);
       throw error;
     }
 

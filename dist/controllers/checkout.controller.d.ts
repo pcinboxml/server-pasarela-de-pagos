@@ -5,5 +5,7 @@ import CustomRequestI from "../interface/customrequest.interface";
  * Con `partial: true` calcula solo grupos con método de envío seleccionado.
  */
 export declare const getCheckoutQuote: (req: CustomRequestI, res: Response) => Promise<Response<any, Record<string, any>>>;
+export declare const getCheckoutEligibility: (req: CustomRequestI, res: Response) => Promise<Response<any, Record<string, any>>>;
+export declare const validateDelivery: (req: CustomRequestI, res: Response) => Promise<Response<any, Record<string, any>>>;
 export declare const validateCheckout: (req: CustomRequestI, res: Response) => Promise<Response<any, Record<string, any>>>;
 //# sourceMappingURL=checkout.controller.d.ts.map

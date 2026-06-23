@@ -2,7 +2,7 @@ import {
   TECHSMART_PROVIDER_ID,
 } from "../../constants/techsmart.constants";
 import { prisma } from "../../db/prismaClient";
-import { loginTechSmart, TechSmartWsError } from "../../config/techsmart.client";
+import { TechSmartWsError } from "../../config/techsmart.client";
 import { generateUniqueTrackingNumber } from "../utils";
 import { buildPedidoTMMXml } from "./pedido-xml.builder";
 import { generateShippingGuidePdfBase64 } from "./guide-pdf.service";
@@ -11,6 +11,7 @@ import {
   BuildPedidoOptions,
   mapShippingMethodToPaqueteria,
   PcinboxOrderForTechSmart,
+  requiresCarrierGuideForShipment,
 } from "./order-pedido.mapper";
 import {
   consultarFacturaPedido,
@@ -19,6 +20,7 @@ import {
   vincularGuiaPedido,
 } from "./techsmart.service";
 import { validateTechSmartStockForOrderSales } from "./stock-validation.service";
+import { logTechSmartService } from "../../utils/techsmart-logger.util";
 
 const TERMINAL_PEDIDO_STATUSES = new Set(["sent", "guide_linked", "invoiced"]);
 
@@ -139,6 +141,7 @@ export async function previewPedidoFromOrder(
   idOrder: number,
   options: BuildPedidoOptions = {},
 ) {
+  logTechSmartService("previewPedidoFromOrder", "in", { idOrder, options });
   const order = await loadOrderForTechSmart(idOrder);
   const pedido = buildPedidoFromPcinboxOrder(
     order as unknown as PcinboxOrderForTechSmart,
@@ -146,7 +149,7 @@ export async function previewPedidoFromOrder(
   );
   const xmlPedido = buildPedidoTMMXml(pedido);
 
-  return {
+  const result = {
     idOrder,
     pedido,
     xmlPedido,
@@ -154,23 +157,30 @@ export async function previewPedidoFromOrder(
       .filter((sale) => Number(sale.products.providerId) === TECHSMART_PROVIDER_ID)
       .map((sale) => Number(sale.products.idProduct)),
   };
+  logTechSmartService("previewPedidoFromOrder", "out", {
+    idOrder,
+    idProducts: result.idProducts,
+    xmlLength: xmlPedido.length,
+  });
+  return result;
 }
 
 function shipmentNeedsTrackingNumber(shipment: {
   shipping_method: string | null;
 }) {
-  const method = String(shipment.shipping_method || "").toLowerCase();
-  return Boolean(method && method !== "sucursal");
+  return requiresCarrierGuideForShipment(shipment.shipping_method);
 }
 
 export async function assignTrackingForTechSmartShipments(idOrder: number) {
+  logTechSmartService("assignTrackingForTechSmartShipments", "in", { idOrder });
   const order = await loadOrderForTechSmart(idOrder);
-  const shipmentsToTrack = order.shipments.filter(
-    (shipment) =>
-      shipmentNeedsTrackingNumber(shipment) && !shipment.trackingNumber,
-  );
+  const shipmentsToTrack = order.shipments.filter(shipmentNeedsTrackingNumber);
 
   if (shipmentsToTrack.length === 0) {
+    logTechSmartService("assignTrackingForTechSmartShipments", "out", {
+      idOrder,
+      assigned: [],
+    });
     return [];
   }
 
@@ -181,15 +191,18 @@ export async function assignTrackingForTechSmartShipments(idOrder: number) {
   }> = [];
 
   for (const shipment of shipmentsToTrack) {
-    const trackingNumber = await generateUniqueTrackingNumber(prisma);
+    let trackingNumber = String(shipment.trackingNumber || "").trim();
+    if (!trackingNumber) {
+      trackingNumber = await generateUniqueTrackingNumber(prisma);
+      await prisma.shipments.update({
+        where: { idShipment: shipment.idShipment },
+        data: { trackingNumber },
+      });
+    }
+
     const nombrePaqueteria = mapShippingMethodToPaqueteria(
       shipment.shipping_method,
     );
-
-    await prisma.shipments.update({
-      where: { idShipment: shipment.idShipment },
-      data: { trackingNumber },
-    });
 
     assigned.push({
       idShipment: Number(shipment.idShipment),
@@ -206,13 +219,18 @@ export async function assignTrackingForTechSmartShipments(idOrder: number) {
     });
   }
 
+  logTechSmartService("assignTrackingForTechSmartShipments", "out", {
+    idOrder,
+    assigned,
+  });
   return assigned;
 }
 
 async function linkGuidesAndInvoice(params: {
   idOrder: number;
   folioPedido: string;
-  sessionId: string;
+  sessionId?: string;
+  authUserId: number;
   trackingAssignments: Array<{
     idShipment: number;
     trackingNumber: string;
@@ -224,6 +242,7 @@ async function linkGuidesAndInvoice(params: {
     const { factura } = await consultarFacturaPedido(
       params.folioPedido,
       params.sessionId,
+      params.authUserId,
     );
 
     const record = await upsertTechsmartOrderRecord({
@@ -260,7 +279,8 @@ async function linkGuidesAndInvoice(params: {
       guiaPedido: assignment.trackingNumber,
       archivoPdfGuiaBase64: pdfBase64,
       nombrePaqueteria: assignment.nombrePaqueteria,
-      sessionId: params.sessionId,
+      authUserId: params.authUserId,
+      ...(params.sessionId ? { sessionId: params.sessionId } : {}),
     });
   }
 
@@ -285,6 +305,7 @@ async function linkGuidesAndInvoice(params: {
   const { factura } = await consultarFacturaPedido(
     params.folioPedido,
     params.sessionId,
+    params.authUserId,
   );
 
   const record = await upsertTechsmartOrderRecord({
@@ -310,8 +331,13 @@ async function linkGuidesAndInvoice(params: {
 
 export async function generarPedidoFromOrder(
   idOrder: number,
-  options: BuildPedidoOptions & { sessionId?: string; sendToWs?: boolean } = {},
+  options: BuildPedidoOptions & {
+    sessionId?: string;
+    sendToWs?: boolean;
+    failSilently?: boolean;
+  } = {},
 ) {
+  logTechSmartService("generarPedidoFromOrder", "in", { idOrder, options });
   const order = await loadOrderForTechSmart(idOrder);
   const existingRecord = order.techsmart_orders;
 
@@ -337,7 +363,8 @@ export async function generarPedidoFromOrder(
     return preview;
   }
 
-  const sessionId = options.sessionId || (await loginTechSmart());
+  const sessionId = options.sessionId;
+  const authUserId = Number(order.userId);
   let folioPedido = existingRecord?.folioPedido || null;
 
   try {
@@ -347,7 +374,8 @@ export async function generarPedidoFromOrder(
       const result = await crearPedido({
         pedido: preview.pedido,
         idProducts: preview.idProducts,
-        sessionId,
+        authUserId,
+        ...(sessionId ? { sessionId } : {}),
       });
 
       folioPedido = String(result.folioPedido);
@@ -373,12 +401,13 @@ export async function generarPedidoFromOrder(
     const fulfillment = await linkGuidesAndInvoice({
       idOrder,
       folioPedido: String(folioPedido),
-      sessionId,
+      authUserId,
+      ...(sessionId ? { sessionId } : {}),
       trackingAssignments,
       recipientName,
     });
 
-    return {
+    const result = {
       idOrder,
       folioPedido,
       xmlPedido: existingRecord?.xmlPedido || preview.xmlPedido,
@@ -388,6 +417,8 @@ export async function generarPedidoFromOrder(
       factura: fulfillment.factura,
       guideLinks: fulfillment.guideLinks,
     };
+    logTechSmartService("generarPedidoFromOrder", "out", result);
+    return result;
   } catch (error) {
     const message =
       error instanceof TechSmartWsError
@@ -396,6 +427,12 @@ export async function generarPedidoFromOrder(
           ? error.message
           : "Error al completar pedido TechSmart";
 
+    logTechSmartService("generarPedidoFromOrder", "error", {
+      idOrder,
+      folioPedido,
+      message,
+    });
+
     await upsertTechsmartOrderRecord({
       idOrder,
       folioPedido,
@@ -403,14 +440,24 @@ export async function generarPedidoFromOrder(
       wsError: message,
     });
 
+    if (options.failSilently) {
+      return {
+        idOrder,
+        ok: false as const,
+        folioPedido,
+        error: message,
+      };
+    }
+
     throw error;
   }
 }
 
 export async function getTechsmartOrderStatus(idOrder: number) {
+  logTechSmartService("getTechsmartOrderStatus", "in", { idOrder });
   const order = await loadOrderForTechSmart(idOrder);
 
-  return {
+  const result = {
     idOrder,
     shipment: order.shipments[0]
       ? {
@@ -432,4 +479,6 @@ export async function getTechsmartOrderStatus(idOrder: number) {
         quantity: sale.quantity,
       })),
   };
+  logTechSmartService("getTechsmartOrderStatus", "out", result);
+  return result;
 }

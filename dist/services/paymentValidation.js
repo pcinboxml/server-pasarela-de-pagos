@@ -1,8 +1,15 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.buildProductGroups = buildProductGroups;
+exports.sanitizeDataPurchaseForProducts = sanitizeDataPurchaseForProducts;
+exports.getCheckoutProviderIdsFromProducts = getCheckoutProviderIdsFromProducts;
+exports.calculateShippingEligibility = calculateShippingEligibility;
+exports.validateDeliveryConfiguration = validateDeliveryConfiguration;
 exports.calculateOrderQuote = calculateOrderQuote;
 exports.calculateOrderTotal = calculateOrderTotal;
 const prismaClient_1 = require("../db/prismaClient");
+const shipping_eligibility_service_1 = require("./shipping-eligibility.service");
+const shipping_constants_1 = require("../constants/shipping.constants");
 const TARIFAS_PAQUETE_EXPRESS = [
     { max: 5, price: 303 },
     { max: 10, price: 329 },
@@ -10,22 +17,111 @@ const TARIFAS_PAQUETE_EXPRESS = [
 ];
 const ESTAFETA_SHIPPING_PRICE = 178.0;
 const INSURANCE_RATE_PER_1000 = 17.4;
+const PROVIDER_LABELS = {
+    1: "PCInBOX",
+    2: "TechSmart",
+    3: "Dicotech",
+};
+function buildGroupLabel(group) {
+    const provider = PROVIDER_LABELS[group.providerId] || `Proveedor ${group.providerId}`;
+    const storeLabel = group.storeId && group.storeId !== "null"
+        ? `sucursal ${group.storeId}`
+        : "sin sucursal asignada";
+    const sampleName = group.products[0]?.name || "productos";
+    return `${sampleName} (${provider}, ${storeLabel})`;
+}
+function mapDeliveryGroups(groups) {
+    return Object.entries(groups).map(([groupKey, group]) => ({
+        groupKey,
+        storeId: group.storeId,
+        providerId: group.providerId,
+        label: buildGroupLabel(group),
+        subtotal: roundMoney(group.subtotal),
+        products: group.products,
+    }));
+}
 function roundMoney(value) {
     return Math.round((value + Number.EPSILON) * 100) / 100;
 }
-function isInsuranceEnabled(purchaseOption) {
-    return (Boolean(purchaseOption?.seguroEnvio) ||
-        Number(purchaseOption?.costoSeguroEnvio) > 0);
+function buildGroupKey(storeId, providerId) {
+    const normalizedStoreId = storeId == null || storeId === "" || String(storeId) === "null"
+        ? "null"
+        : String(storeId);
+    return `${normalizedStoreId}-${Number(providerId)}`;
 }
-async function calculateGroupShipping(group, purchaseOption) {
-    const { shipping_method, idAddress } = purchaseOption;
+function resolveIdAddress(value) {
+    if (value == null || value === "")
+        return null;
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+}
+function shippingMethodNeedsAddress(method) {
+    return ["envioLeon", "paqueteexpress", "estafeta"].includes(method);
+}
+function toPlainNumber(value) {
+    if (value == null || value === "")
+        return 0;
+    if (typeof value === "bigint")
+        return Number(value);
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+}
+function toPlainString(value) {
+    if (value == null)
+        return "";
+    if (typeof value === "bigint")
+        return value.toString();
+    return String(value);
+}
+/** Producto serializable para respuestas JSON (sin BigInt de Prisma). */
+function serializeCheckoutLineProduct(dbProduct, item) {
+    const storeId = item.storeId != null &&
+        item.storeId !== "" &&
+        String(item.storeId) !== "null"
+        ? toPlainNumber(item.storeId)
+        : undefined;
+    return {
+        idProduct: toPlainString(dbProduct.idProduct),
+        idProductExt: dbProduct.idProductExt != null
+            ? toPlainString(dbProduct.idProductExt)
+            : null,
+        name: dbProduct.name ?? "",
+        description: dbProduct.description ?? "",
+        price: toPlainString(dbProduct.price),
+        providerId: toPlainString(dbProduct.providerId),
+        categoryId: dbProduct.categoryId != null
+            ? toPlainString(dbProduct.categoryId)
+            : null,
+        stock: toPlainNumber(dbProduct.stock),
+        quantity: toPlainNumber(item.quantity) || 1,
+        storeId,
+        sku: dbProduct.sku ?? "",
+        width: dbProduct.width != null ? toPlainNumber(dbProduct.width) : null,
+        height: dbProduct.height != null ? toPlainNumber(dbProduct.height) : null,
+        largo: dbProduct.largo != null ? toPlainNumber(dbProduct.largo) : null,
+        imageUrl: dbProduct.imageUrl ?? null,
+    };
+}
+function isInsuranceEnabled(purchaseOption) {
+    return purchaseOption?.seguroEnvio === true;
+}
+async function calculateGroupShipping(group, purchaseOption, options) {
+    const { shipping_method } = purchaseOption;
+    const idAddress = resolveIdAddress(purchaseOption?.idAddress);
     if (!shipping_method || shipping_method === "sucursal") {
         return 0;
     }
-    if (["envioLeon", "paqueteexpress", "estafeta"].includes(shipping_method) &&
-        !idAddress) {
+    if ((shipping_method === "paqueteexpress" || shipping_method === "estafeta") &&
+        !(0, shipping_constants_1.isCarrierShippingProvider)(group.providerId)) {
+        throw new Error(`${shipping_method} solo aplica a productos TechSmart o Dicotech`);
+    }
+    if (shippingMethodNeedsAddress(shipping_method) && !idAddress) {
+        if (options?.partial) {
+            return 0;
+        }
         throw new Error(`Se requiere dirección de entrega para el método ${shipping_method}`);
     }
+    await (0, shipping_eligibility_service_1.validateAddressForShippingMethod)(shipping_method, idAddress, group);
     if (shipping_method === "envioLeon" && idAddress) {
         const addr = await prismaClient_1.prisma.addresses.findFirst({
             where: { idAddress: Number(idAddress), active: 1 },
@@ -62,10 +158,11 @@ async function calculateGroupShipping(group, purchaseOption) {
     return 0;
 }
 function calculateGroupInsurance(group, purchaseOption) {
-    if (group.providerId !== 3 || !isInsuranceEnabled(purchaseOption)) {
-        return 0;
+    if ((0, shipping_constants_1.isCarrierShippingProvider)(group.providerId) &&
+        isInsuranceEnabled(purchaseOption)) {
+        return Math.ceil(group.subtotal / 1000) * INSURANCE_RATE_PER_1000;
     }
-    return Math.ceil(group.subtotal / 1000) * INSURANCE_RATE_PER_1000;
+    return 0;
 }
 async function buildProductGroups(dataProduct) {
     const productIds = dataProduct.map((p) => Number(p.idProduct));
@@ -85,9 +182,11 @@ async function buildProductGroups(dataProduct) {
         if (!dbProduct) {
             throw new Error(`Producto ${item.idProduct} no encontrado o inactivo`);
         }
-        const storeId = item.storeId || "null";
+        const storeId = item.storeId == null || item.storeId === "" || String(item.storeId) === "null"
+            ? "null"
+            : String(item.storeId);
         const providerId = Number(dbProduct.providerId);
-        const groupKey = `${storeId}-${providerId}`;
+        const groupKey = buildGroupKey(storeId, providerId);
         if (!groups[groupKey]) {
             groups[groupKey] = {
                 storeId,
@@ -98,13 +197,107 @@ async function buildProductGroups(dataProduct) {
         }
         const price = Number(dbProduct.price);
         const qty = Number(item.quantity);
-        groups[groupKey].products.push({
-            ...dbProduct,
-            quantity: qty,
-        });
+        groups[groupKey].products.push(serializeCheckoutLineProduct(dbProduct, item));
         groups[groupKey].subtotal += price * qty;
     }
     return groups;
+}
+/** Solo entradas de dataPurchase que corresponden a grupos del carrito actual (BD). */
+async function sanitizeDataPurchaseForProducts(dataProduct, dataPurchase) {
+    const groups = await buildProductGroups(dataProduct);
+    const requiredKeys = new Set(Object.keys(groups));
+    const purchase = dataPurchase || {};
+    return Object.fromEntries(Object.entries(purchase).filter(([key]) => requiredKeys.has(key)));
+}
+async function getCheckoutProviderIdsFromProducts(dataProduct) {
+    const groups = await buildProductGroups(dataProduct);
+    return new Set(Object.values(groups).map((group) => group.providerId));
+}
+async function calculateShippingEligibility(dataProduct) {
+    const groups = await buildProductGroups(dataProduct);
+    const eligibility = {};
+    let productSubtotal = 0;
+    for (const [groupKey, group] of Object.entries(groups)) {
+        productSubtotal += group.subtotal;
+        eligibility[groupKey] = (0, shipping_eligibility_service_1.buildGroupShippingEligibility)(group);
+    }
+    return {
+        productSubtotal: roundMoney(productSubtotal),
+        eligibility,
+        groups: mapDeliveryGroups(groups),
+    };
+}
+async function validateDeliveryConfiguration(dataProduct, dataPurchase) {
+    if (!Array.isArray(dataProduct) || dataProduct.length === 0) {
+        return {
+            valid: false,
+            groups: [],
+            issues: [
+                {
+                    groupKey: "",
+                    label: "",
+                    code: "missing_group",
+                    message: "No hay productos para configurar entrega.",
+                },
+            ],
+        };
+    }
+    const groupsMap = await buildProductGroups(dataProduct);
+    const groups = mapDeliveryGroups(groupsMap);
+    const issues = [];
+    const purchase = dataPurchase || {};
+    for (const group of groups) {
+        const entry = purchase[group.groupKey];
+        if (!entry?.shipping_method) {
+            issues.push({
+                groupKey: group.groupKey,
+                label: group.label,
+                code: "missing_method",
+                message: `Debes elegir método de entrega para: ${group.label}`,
+            });
+            continue;
+        }
+        const method = String(entry.shipping_method);
+        const needsAddress = shippingMethodNeedsAddress(method);
+        if (needsAddress && !resolveIdAddress(entry.idAddress)) {
+            issues.push({
+                groupKey: group.groupKey,
+                label: group.label,
+                code: "missing_address",
+                message: `Debes seleccionar dirección de entrega para: ${group.label}`,
+            });
+        }
+        const rawGroup = groupsMap[group.groupKey];
+        if (rawGroup) {
+            const eligibility = (0, shipping_eligibility_service_1.buildGroupShippingEligibility)(rawGroup);
+            const methodEligibility = eligibility.methods[method];
+            if (!methodEligibility?.available) {
+                issues.push({
+                    groupKey: group.groupKey,
+                    label: group.label,
+                    code: "missing_method",
+                    message: methodEligibility?.reason ||
+                        `El método "${method}" no está disponible para: ${group.label}`,
+                });
+            }
+        }
+    }
+    const requiredKeys = new Set(groups.map((group) => group.groupKey));
+    for (const staleKey of Object.keys(purchase)) {
+        if (!requiredKeys.has(staleKey)) {
+            issues.push({
+                groupKey: staleKey,
+                label: staleKey,
+                code: "stale_group",
+                message: "Tu carrito cambió y hay opciones de entrega que ya no aplican. Configúralas de nuevo.",
+            });
+        }
+    }
+    return {
+        valid: issues.length === 0,
+        groups,
+        issues,
+    };
 }
 async function calculateOrderQuote(_userId, dataProduct, dataPurchase, options) {
     if (!Array.isArray(dataProduct) || dataProduct.length === 0) {
@@ -112,6 +305,10 @@ async function calculateOrderQuote(_userId, dataProduct, dataPurchase, options) 
     }
     const partial = options?.partial === true;
     const groups = await buildProductGroups(dataProduct);
+    const eligibilityMap = {};
+    for (const [groupKey, group] of Object.entries(groups)) {
+        eligibilityMap[groupKey] = (0, shipping_eligibility_service_1.buildGroupShippingEligibility)(group);
+    }
     let productSubtotal = 0;
     let shippingTotal = 0;
     let insuranceTotal = 0;
@@ -135,7 +332,20 @@ async function calculateOrderQuote(_userId, dataProduct, dataPurchase, options) 
         if (!purchaseOption) {
             throw new Error(`Falta configurar opciones de entrega para el grupo ${groupKey}`);
         }
-        const shipping = await calculateGroupShipping(group, purchaseOption);
+        const resolvedAddress = resolveIdAddress(purchaseOption.idAddress);
+        const needsAddress = shippingMethodNeedsAddress(String(shippingMethod));
+        if (partial && needsAddress && !resolvedAddress) {
+            groupBreakdown[groupKey] = {
+                subtotal: roundMoney(group.subtotal),
+                shipping: 0,
+                insurance: 0,
+                configured: false,
+            };
+            continue;
+        }
+        const shipping = await calculateGroupShipping(group, purchaseOption, {
+            partial,
+        });
         const insurance = calculateGroupInsurance(group, purchaseOption);
         shippingTotal += shipping;
         insuranceTotal += insurance;
@@ -153,6 +363,7 @@ async function calculateOrderQuote(_userId, dataProduct, dataPurchase, options) 
         insuranceTotal: roundMoney(insuranceTotal),
         grandTotal: roundMoney(grandTotal),
         groups: groupBreakdown,
+        eligibility: eligibilityMap,
     };
 }
 async function calculateOrderTotal(userId, dataProduct, dataPurchase) {

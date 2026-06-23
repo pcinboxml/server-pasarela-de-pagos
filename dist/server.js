@@ -17,7 +17,10 @@ const socket_io_1 = require("socket.io");
 const socket_handler_1 = require("./socket/socket.handler");
 const path_1 = __importDefault(require("path"));
 const mercadopago_controller_1 = require("./controllers/mercadopago.controller");
-dotenv_1.default.config({ path: ".env.prod" });
+const branches_service_1 = require("./services/branches.service");
+const mercadopago_helpers_1 = require("./utils/mercadopago.helpers");
+const envFile = process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
+dotenv_1.default.config({ path: envFile });
 const app = (0, express_1.default)();
 const server = http_1.default.createServer(app);
 const allowedOrigins = [
@@ -34,6 +37,7 @@ const allowedOrigins = [
     "https://colt-fierce-eugena.ngrok-free.dev",
     "https://interpervasive-unbotanical-kinsley.ngrok-free.dev",
     "https://bd26-177-245-224-110.ngrok-free.app",
+    "https://certainly-slackness-treble.ngrok-free.dev",
 ];
 // ✅ SOLO UN app.use(cors()), antes de todo
 app.use((0, cors_1.default)({
@@ -58,6 +62,7 @@ const io = new socket_io_1.Server(server, {
 app.set("socketio", io);
 (0, socket_handler_1.setupSocket)(io);
 app.post("/api/v1/mercadopago/webHookMP", mercadopago_controller_1.webHookMP);
+app.get("/api/v1/mercadopago/webHookMP", mercadopago_controller_1.webHookMP);
 // 🚀 Rutas
 app.use("/api/v1/stripe", stripe_route_1.default);
 app.use("/api/v1/codeOxxo", codeOxxo_route_1.default);
@@ -81,7 +86,24 @@ app.use("/api/v1/checkout", checkout_route_1.default);
 //   }
 // });
 // 🔊 Start server
-server.listen(process.env.PORT, () => {
-    console.log(`Server running in the port ${process.env.PORT} pasarela de pagos`);
+(0, branches_service_1.loadDicotechBranchesFromDb)().finally(() => {
+    server.listen(process.env.PORT, () => {
+        const mp = (0, mercadopago_helpers_1.getMercadoPagoRuntimeSummary)();
+        console.log(`Server running in the port ${process.env.PORT} pasarela de pagos`);
+        console.log(`[Mercado Pago] modo=${mp.sandbox ? "sandbox" : "producción"} testToken=${mp.testToken} checkoutTest=${(0, mercadopago_helpers_1.isMercadoPagoCheckoutTestMode)()} webhook=${mp.webhookUrl}`);
+        if (process.env.NODE_ENV === "local" &&
+            process.env.MP_CHECKOUT_TEST === "true" &&
+            !process.env.MP_TEST_ACCESS_TOKEN?.trim()) {
+            console.warn("[Mercado Pago] MP_CHECKOUT_TEST=true pero falta MP_TEST_ACCESS_TOKEN. Obtén APP_USR- de Producción del VENDEDOR DE PRUEBA (Tu integración → Cuentas de prueba). No uses TEST- ni la cuenta real de PCinBOX con comprador de prueba.");
+        }
+        else if (process.env.NODE_ENV === "local" &&
+            !(0, mercadopago_helpers_1.isMercadoPagoCheckoutTestMode)() &&
+            !(0, mercadopago_helpers_1.isMercadoPagoTestAccessToken)()) {
+            console.warn("[Mercado Pago] Modo cuenta REAL (MP_ACCESS_TOKEN). Solo paga con Mercado Pago real. Para pruebas con comprador de prueba usa MP_CHECKOUT_TEST + APP_USR del vendedor de prueba.");
+        }
+        if ((0, mercadopago_helpers_1.isMercadoPagoTestAccessToken)()) {
+            console.warn("[Mercado Pago] MP_ACCESS_TOKEN es TEST-. Checkout Pro requiere credenciales de Producción + usuarios de prueba.");
+        }
+    });
 });
 //# sourceMappingURL=server.js.map

@@ -5,6 +5,11 @@ import {
   formatDicotechHttpError,
   postDicotechGetProductBatched,
 } from "./dicotech-api.service";
+import { logDicotechService } from "../../utils/dicotech-logger.util";
+import {
+  resolveDicotechDbStock,
+  shouldUseDicotechDbStockFallback,
+} from "./dicotech-stock.util";
 
 export class DicotechValidationError extends Error {
   constructor(message: string) {
@@ -69,6 +74,38 @@ async function fetchZegucomProducts(
   return availability;
 }
 
+async function validateDicotechItemsWithDbFallback(
+  requestItems: Array<{
+    code: string;
+    store: number;
+    quantity: number;
+    label: string;
+    storeId?: number | string | bigint | null;
+  }>,
+  errors: string[],
+): Promise<void> {
+  for (const item of requestItems) {
+    const dbStock = await resolveDicotechDbStock(item.code, item.storeId);
+    if (dbStock == null) {
+      console.warn(
+        `[dicotech] API no disponible y sin stock en BD para ${item.label}; se permite continuar checkout.`,
+      );
+      continue;
+    }
+
+    if (dbStock < item.quantity) {
+      errors.push(
+        `${item.label} (BD local): existencia ${dbStock}, solicitado ${item.quantity}`,
+      );
+      continue;
+    }
+
+    console.warn(
+      `[dicotech] API no disponible; stock validado con BD (${dbStock}) para ${item.label}.`,
+    );
+  }
+}
+
 export async function validateDicotechStockForCheckoutItems(
   items: DicotechCheckoutItem[],
 ): Promise<void> {
@@ -76,7 +113,21 @@ export async function validateDicotechStockForCheckoutItems(
     (item) => Number(item.providerId) === DICOTECH_PROVIDER_ID,
   );
 
+  logDicotechService("validateDicotechStockForCheckoutItems", "in", {
+    itemCount: dicotechItems.length,
+    items: dicotechItems.map((item) => ({
+      idProduct: item.idProduct,
+      idProductExt: item.idProductExt,
+      quantity: item.quantity,
+      storeId: item.storeId,
+    })),
+  });
+
   if (dicotechItems.length === 0) {
+    logDicotechService("validateDicotechStockForCheckoutItems", "out", {
+      ok: true,
+      skipped: true,
+    });
     return;
   }
 
@@ -86,6 +137,7 @@ export async function validateDicotechStockForCheckoutItems(
     store: number;
     quantity: number;
     label: string;
+    storeId?: number | string | bigint | null;
   }> = [];
 
   for (const item of dicotechItems) {
@@ -122,6 +174,7 @@ export async function validateDicotechStockForCheckoutItems(
       store: zegucomStore,
       quantity: Number(item.quantity) || 1,
       label: code,
+      storeId: item.storeId ?? null,
     });
   }
 
@@ -151,14 +204,32 @@ export async function validateDicotechStockForCheckoutItems(
       throw error;
     }
 
-    throw new DicotechValidationError(formatDicotechHttpError(error));
+    if (shouldUseDicotechDbStockFallback(error)) {
+      logDicotechService("validateDicotechStockForCheckoutItems", "out", {
+        ok: true,
+        fallback: "db",
+        reason:
+          error instanceof Error ? error.message : "API Dicotech no disponible",
+      });
+      await validateDicotechItemsWithDbFallback(requestItems, errors);
+    } else {
+      throw new DicotechValidationError(formatDicotechHttpError(error));
+    }
   }
 
   if (errors.length > 0) {
+    logDicotechService("validateDicotechStockForCheckoutItems", "error", {
+      errors,
+    });
     throw new DicotechValidationError(
       `Stock Dicotech insuficiente o no disponible: ${errors.join("; ")}`,
     );
   }
+
+  logDicotechService("validateDicotechStockForCheckoutItems", "out", {
+    ok: true,
+    validated: requestItems.length,
+  });
 }
 
 export async function validateDicotechStockForOrderSales(
@@ -180,6 +251,10 @@ export async function validateDicotechStockForOrderSales(
     return;
   }
 
+  logDicotechService("validateDicotechStockForOrderSales", "in", {
+    salesCount: dicotechSales.length,
+  });
+
   await validateDicotechStockForCheckoutItems(
     dicotechSales.map((sale) => ({
       idProduct: Number(sale.products.idProduct),
@@ -189,4 +264,6 @@ export async function validateDicotechStockForOrderSales(
       storeId: sale.shipments?.storeId ?? null,
     })),
   );
+
+  logDicotechService("validateDicotechStockForOrderSales", "out", { ok: true });
 }

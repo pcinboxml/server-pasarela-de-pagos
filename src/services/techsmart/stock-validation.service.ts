@@ -7,6 +7,7 @@ import {
   resolveTechSmartDbStock,
   shouldUseTechSmartDbStockFallback,
 } from "./techsmart-stock.util";
+import { logTechSmartService } from "../../utils/techsmart-logger.util";
 
 export type TechSmartCheckoutItem = {
   idProduct: number;
@@ -24,6 +25,11 @@ export async function validateTechSmartStockForCheckoutItems(
   items: TechSmartCheckoutItem[],
   context?: TechSmartStockValidationContext,
 ): Promise<void> {
+  logTechSmartService("validateTechSmartStockForCheckoutItems", "in", {
+    itemCount: items.length,
+    items,
+  });
+
   const techSmartItems = items.filter(
     (item) => Number(item.providerId) === TECHSMART_PROVIDER_ID,
   );
@@ -73,25 +79,30 @@ export async function validateTechSmartStockForCheckoutItems(
         );
       }
     } catch (error) {
-      if (error instanceof TechSmartWsError && error.code === "CONFIG_ERROR") {
-        throw new TechSmartValidationError(error.message);
+      const dbStock = await resolveTechSmartDbStock(
+        Number(item.idProduct),
+        item.storeId,
+      );
+
+      if (dbStock != null) {
+        const quantity = Number(item.quantity);
+        if (dbStock < quantity) {
+          errors.push(
+            `${idProductExt}: existencia local ${dbStock}, solicitado ${quantity}`,
+          );
+        } else if (shouldUseTechSmartDbStockFallback(error)) {
+          console.warn(
+            `[techsmart] WS no disponible; stock validado con BD (${dbStock}) para ${idProductExt}.`,
+          );
+        }
+        continue;
       }
 
       if (shouldUseTechSmartDbStockFallback(error)) {
-        const dbStock = await resolveTechSmartDbStock(
-          Number(item.idProduct),
-          item.storeId,
+        console.warn(
+          `[techsmart] WS no disponible y sin stock en BD para ${idProductExt}; se permite continuar checkout.`,
         );
-
-        if (dbStock != null) {
-          const quantity = Number(item.quantity);
-          if (dbStock < quantity) {
-            errors.push(
-              `${idProductExt}: existencia local ${dbStock}, solicitado ${quantity}`,
-            );
-          }
-          continue;
-        }
+        continue;
       }
 
       const message =
@@ -106,10 +117,18 @@ export async function validateTechSmartStockForCheckoutItems(
   }
 
   if (errors.length > 0) {
-    throw new TechSmartValidationError(
-      `Stock TechSmart insuficiente o no disponible: ${errors.join("; ")}`,
-    );
+    const message = `Stock TechSmart insuficiente o no disponible: ${errors.join("; ")}`;
+    logTechSmartService("validateTechSmartStockForCheckoutItems", "error", {
+      message,
+      errors,
+    });
+    throw new TechSmartValidationError(message);
   }
+
+  logTechSmartService("validateTechSmartStockForCheckoutItems", "out", {
+    ok: true,
+    validated: techSmartItems.length,
+  });
 }
 
 export async function validateTechSmartStockForOrderSales(
@@ -123,6 +142,10 @@ export async function validateTechSmartStockForOrderSales(
   }>,
   context?: TechSmartStockValidationContext,
 ): Promise<void> {
+  logTechSmartService("validateTechSmartStockForOrderSales", "in", {
+    salesCount: sales.length,
+  });
+
   const techSmartSales = sales.filter(
     (sale) => Number(sale.products.providerId) === TECHSMART_PROVIDER_ID,
   );
@@ -140,4 +163,6 @@ export async function validateTechSmartStockForOrderSales(
     })),
     context,
   );
+
+  logTechSmartService("validateTechSmartStockForOrderSales", "out", { ok: true });
 }

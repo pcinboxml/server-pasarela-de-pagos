@@ -1,4 +1,5 @@
 import axios, { AxiosError } from "axios";
+import https from "https";
 import {
   TECHSMART_SOAP_NAMESPACE,
   TECHSMART_WS_DEFAULT_URL,
@@ -10,6 +11,10 @@ import {
   TechSmartFacturaPedido,
   TechSmartWsResponse,
 } from "../interfaces/techsmart.interface";
+import {
+  logTechSmartWs,
+  sanitizeTechSmartLogParams,
+} from "../utils/techsmart-logger.util";
 
 export class TechSmartWsError extends Error {
   readonly code: string;
@@ -21,6 +26,16 @@ export class TechSmartWsError extends Error {
   }
 }
 
+export function isTechSmartWsConfigured(): boolean {
+  const usuario = process.env.CLIENT_WS_TECHSMART || "";
+  const password =
+    process.env.PASSWORD_WSTECHSMART ||
+    process.env.PASSWORD_WS_TECHSMART ||
+    "";
+
+  return Boolean(usuario && password);
+}
+
 function getCredentials() {
   const usuario = process.env.CLIENT_WS_TECHSMART || "";
   const password =
@@ -30,7 +45,7 @@ function getCredentials() {
 
   if (!usuario || !password) {
     throw new TechSmartWsError(
-      "Faltan las variables CLIENT_WS_TECHSMART y PASSWORD_WSTECHSMART",
+      "[techsmart] Faltan CLIENT_WS_TECHSMART y PASSWORD_WSTECHSMART en .env.local de server-pasarela-de-pagos (o define BASE_URL_API_PROVEEDOR)",
       "CONFIG_ERROR",
     );
   }
@@ -40,6 +55,15 @@ function getCredentials() {
 
 function getWsUrl(): string {
   return process.env.WS_TECHSMART_URL || TECHSMART_WS_DEFAULT_URL;
+}
+
+function getHttpsAgent() {
+  const allowInsecure =
+    process.env.NODE_ENV === "local" ||
+    process.env.TECHSMART_WS_INSECURE_SSL === "true";
+
+  if (!allowInsecure) return undefined;
+  return new https.Agent({ rejectUnauthorized: false });
 }
 
 function escapeXml(value: string): string {
@@ -56,17 +80,26 @@ function buildSoapEnvelope(
   params: Record<string, string>,
 ): string {
   const paramsXml = Object.entries(params)
-    .map(([key, value]) => `<${key}>${escapeXml(String(value))}</${key}>`)
+    .map(
+      ([key, value]) =>
+        `<${key} xsi:type="xsd:string">${escapeXml(String(value))}</${key}>`,
+    )
     .join("");
 
-  return `<?xml version="1.0" encoding="utf-8"?>
-<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:urn="${TECHSMART_SOAP_NAMESPACE}">
-  <soap:Body>
-    <urn:${method}>
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<SOAP-ENV:Envelope
+  xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"
+  xmlns:ns1="${TECHSMART_SOAP_NAMESPACE}"
+  xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:SOAP-ENC="http://schemas.xmlsoap.org/soap/encoding/"
+  SOAP-ENV:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+  <SOAP-ENV:Body>
+    <ns1:${method}>
       ${paramsXml}
-    </urn:${method}>
-  </soap:Body>
-</soap:Envelope>`;
+    </ns1:${method}>
+  </SOAP-ENV:Body>
+</SOAP-ENV:Envelope>`;
 }
 
 function mapAxiosError(error: unknown): never {
@@ -103,14 +136,33 @@ function decodeXmlEntities(value: string): string {
     .replace(/&apos;/g, "'");
 }
 
+function detectNonSoapResponse(xml: string): void {
+  const trimmed = xml.trim();
+  if (!trimmed) {
+    throw new TechSmartWsError(
+      "El webservice TechSmart devolvió una respuesta vacía",
+      "INVALID_RESPONSE",
+    );
+  }
+
+  if (/^\s*<!doctype html/i.test(trimmed) || /^\s*<html/i.test(trimmed)) {
+    throw new TechSmartWsError(
+      "El webservice TechSmart devolvió HTML en lugar de SOAP. Verifica URL, credenciales e IP autorizada.",
+      "INVALID_RESPONSE",
+    );
+  }
+}
+
 function extractReturnValue(xml: string): string {
+  detectNonSoapResponse(xml);
+
   const bodyMatch = xml.match(
-    /<(?:[\w]+:)?Body\b[^>]*>([\s\S]*?)<\/(?:[\w]+:)?Body>/i,
+    /<(?:[\w-]+:)?Body\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?Body>/i,
   );
 
   if (!bodyMatch?.[1]) {
     throw new TechSmartWsError(
-      "Respuesta SOAP inválida del webservice TechSmart",
+      "Respuesta SOAP inválida del webservice TechSmart (no se encontró Body)",
       "INVALID_RESPONSE",
     );
   }
@@ -126,8 +178,8 @@ function extractReturnValue(xml: string): string {
 
   const resultMatch =
     bodyContent.match(
-      /<(?:[\w]+:)?(\w+Result)\b[^>]*>([\s\S]*?)<\/[\w]+:\1>/i,
-    ) ?? bodyContent.match(/<(\w+Result)\b[^>]*>([\s\S]*?)<\/\1>/i);
+      /<(?:[\w-]+:)?(\w+Response)\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?\1>/i,
+    ) ?? bodyContent.match(/<(\w+Response)\b[^>]*>([\s\S]*?)<\/\1>/i);
 
   if (resultMatch?.[2] !== undefined) {
     const inner = resultMatch[2].trim();
@@ -164,9 +216,13 @@ function formatTechSmartWsMessage(msg: unknown): string {
   return String(msg);
 }
 
-function parseWsJson<T>(rawReturn: string): T {
+function parseWsJson<T>(rawReturn: string, method = "unknown"): T {
+  logTechSmartWs("parsed", method, { rawReturn });
+
   try {
     const parsed = JSON.parse(rawReturn) as TechSmartWsResponse<T>;
+
+    logTechSmartWs("parsed", method, { error: parsed.error, msg: parsed.msg });
 
     if (parsed.error !== "no") {
       throw new TechSmartWsError(
@@ -181,6 +237,12 @@ function parseWsJson<T>(rawReturn: string): T {
       throw error;
     }
 
+    logTechSmartWs("error", method, {
+      message: "No se pudo parsear JSON del WS",
+      rawReturn,
+      error,
+    });
+
     throw new TechSmartWsError(
       "No se pudo parsear la respuesta JSON del webservice TechSmart",
       "INVALID_RESPONSE",
@@ -194,6 +256,11 @@ async function callSoapMethod(
 ): Promise<string> {
   const envelope = buildSoapEnvelope(method, params);
 
+  logTechSmartWs("request", method, {
+    url: getWsUrl(),
+    params: sanitizeTechSmartLogParams(method, params),
+  });
+
   try {
     const response = await axios.post(getWsUrl(), envelope, {
       headers: {
@@ -203,10 +270,34 @@ async function callSoapMethod(
       timeout: TECHSMART_WS_TIMEOUT_MS,
       responseType: "text",
       transformResponse: [(data) => data],
+      validateStatus: (status) => status >= 200 && status < 600,
+      httpsAgent: getHttpsAgent(),
     });
 
-    return extractReturnValue(response.data);
+    logTechSmartWs("response", method, {
+      httpStatus: response.status,
+      soapPreview: String(response.data ?? "").slice(0, 500),
+    });
+
+    if (response.status >= 400) {
+      throw new TechSmartWsError(
+        `El webservice TechSmart respondió HTTP ${response.status}`,
+        "HTTP_ERROR",
+      );
+    }
+
+    const rawReturn = extractReturnValue(String(response.data ?? ""));
+    logTechSmartWs("response", method, { rawReturn });
+    return rawReturn;
   } catch (error) {
+    if (error instanceof TechSmartWsError) {
+      logTechSmartWs("error", method, {
+        code: error.code,
+        message: error.message,
+      });
+      throw error;
+    }
+    logTechSmartWs("error", method, error);
     mapAxiosError(error);
   }
 }
@@ -217,26 +308,134 @@ async function createSession(): Promise<{ usuario: string; sessionId: string }> 
     vchUsuario: usuario,
     vchPassword: password,
   });
-  const sessionId = parseWsJson<string>(rawReturn);
+  const sessionId = parseWsJson<string>(rawReturn, "fnLogin");
+  logTechSmartWs("parsed", "fnLogin", {
+    sessionId: `${String(sessionId).slice(0, 8)}...`,
+  });
 
   return { usuario, sessionId: String(sessionId) };
+}
+
+type CachedTechSmartSession = {
+  usuario: string;
+  sessionId: string;
+  expiresAt: number;
+};
+
+let cachedSession: CachedTechSmartSession | null = null;
+let sessionRefreshPromise: Promise<CachedTechSmartSession> | null = null;
+
+function getSessionTtlMs(): number {
+  const configured = Number(process.env.TECHSMART_SESSION_TTL_MS);
+  if (Number.isFinite(configured) && configured > 0) {
+    return configured;
+  }
+  return 25 * 60 * 1000;
+}
+
+function invalidateCachedSession(): void {
+  cachedSession = null;
+}
+
+function isSessionExpiredError(error: unknown): boolean {
+  if (!(error instanceof TechSmartWsError)) {
+    return false;
+  }
+
+  if (error.code !== "WS_BUSINESS_ERROR") {
+    return false;
+  }
+
+  const message = error.message.toLowerCase();
+  return (
+    message.includes("sesion") ||
+    message.includes("sesión") ||
+    message.includes("session") ||
+    message.includes("expir") ||
+    message.includes("venc") ||
+    message.includes("invalid") ||
+    message.includes("no autenticado") ||
+    message.includes("autentic") ||
+    message.includes("login")
+  );
+}
+
+async function acquireSession(forceRefresh = false): Promise<CachedTechSmartSession> {
+  const now = Date.now();
+  const refreshBufferMs = 30_000;
+
+  if (
+    !forceRefresh &&
+    cachedSession &&
+    cachedSession.expiresAt > now + refreshBufferMs
+  ) {
+    logTechSmartWs("parsed", "session-cache", {
+      action: "reuse",
+      sessionId: `${cachedSession.sessionId.slice(0, 8)}...`,
+      expiresInMs: cachedSession.expiresAt - now,
+    });
+    return cachedSession;
+  }
+
+  if (sessionRefreshPromise && !forceRefresh) {
+    return sessionRefreshPromise;
+  }
+
+  sessionRefreshPromise = (async () => {
+    try {
+      const session = await createSession();
+      cachedSession = {
+        ...session,
+        expiresAt: Date.now() + getSessionTtlMs(),
+      };
+
+      logTechSmartWs("parsed", "session-cache", {
+        action: forceRefresh ? "refreshed" : "created",
+        sessionId: `${cachedSession.sessionId.slice(0, 8)}...`,
+        ttlMs: getSessionTtlMs(),
+      });
+
+      return cachedSession;
+    } finally {
+      sessionRefreshPromise = null;
+    }
+  })();
+
+  return sessionRefreshPromise;
 }
 
 async function withSession<T>(
   callback: (usuario: string, sessionId: string) => Promise<T>,
   sessionId?: string,
 ): Promise<T> {
-  if (sessionId) {
-    const { usuario } = getCredentials();
-    return callback(usuario, sessionId);
-  }
+  const execute = async (forceRefresh: boolean) => {
+    if (sessionId) {
+      const { usuario } = getCredentials();
+      return callback(usuario, sessionId);
+    }
 
-  const session = await createSession();
-  return callback(session.usuario, session.sessionId);
+    const session = await acquireSession(forceRefresh);
+    return callback(session.usuario, session.sessionId);
+  };
+
+  try {
+    return await execute(false);
+  } catch (error) {
+    if (!sessionId && isSessionExpiredError(error)) {
+      invalidateCachedSession();
+      logTechSmartWs("error", "session-cache", {
+        action: "retry-after-expired",
+        message: error instanceof Error ? error.message : error,
+      });
+      return execute(true);
+    }
+
+    throw error;
+  }
 }
 
 export async function loginTechSmart(): Promise<string> {
-  const session = await createSession();
+  const session = await acquireSession(false);
   return session.sessionId;
 }
 
@@ -247,7 +446,7 @@ export async function getMisDomiciliosEntrega(sessionId?: string) {
       vchIdSesion: idSesion,
     });
 
-    return parseWsJson<TechSmartDomicilioEntrega[]>(rawReturn);
+    return parseWsJson<TechSmartDomicilioEntrega[]>(rawReturn, "fnMisDomiciliosEntrega");
   }, sessionId);
 }
 
@@ -262,7 +461,10 @@ export async function getExistenciaProducto(
       vchCveProdProv: cveProdProv,
     });
 
-    return parseWsJson<TechSmartExistenciaProducto>(rawReturn);
+    return parseWsJson<TechSmartExistenciaProducto>(
+      rawReturn,
+      "fnExistenciaProducto",
+    );
   }, sessionId);
 }
 
@@ -277,7 +479,7 @@ export async function generarPedidoTMM(
       vchXMLPedido: xmlPedido,
     });
 
-    return parseWsJson<string>(rawReturn);
+    return parseWsJson<string>(rawReturn, "fnGeneraPedidoTMM");
   }, sessionId);
 }
 
@@ -300,7 +502,7 @@ export async function relacionarPedidoGuia(
       nombrePaqueteria: params.nombrePaqueteria,
     });
 
-    return parseWsJson<string>(rawReturn);
+    return parseWsJson<string>(rawReturn, "fnRelacionaPedidoGuia");
   }, sessionId);
 }
 
@@ -315,6 +517,6 @@ export async function facturarPedido(
       vchFolioPedido: folioPedido,
     });
 
-    return parseWsJson<TechSmartFacturaPedido>(rawReturn);
+    return parseWsJson<TechSmartFacturaPedido>(rawReturn, "fnFacturaPedido");
   }, sessionId);
 }

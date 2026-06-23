@@ -6,8 +6,14 @@ import {
   facturarPedido,
   relacionarPedidoGuia,
   TechSmartWsError,
+  isTechSmartWsConfigured,
 } from "../../config/techsmart.client";
 import { buildPedidoTMMXml } from "./pedido-xml.builder";
+import { logTechSmartService } from "../../utils/techsmart-logger.util";
+import {
+  canDelegateTechSmartToProveedores,
+  postTechSmartToProveedores,
+} from "./techsmart-proveedores.client";
 
 export { TechSmartWsError };
 
@@ -74,6 +80,7 @@ export async function crearPedido(params: {
   pedido?: TechSmartPedidoTMMInput;
   idProducts?: number[];
   sessionId?: string;
+  authUserId?: number;
 }) {
   if (params.idProducts?.length) {
     const products = await validateTechSmartProducts(params.idProducts);
@@ -94,10 +101,64 @@ export async function crearPedido(params: {
     }
   }
 
+  const willDelegate = canDelegateTechSmartToProveedores(params.authUserId);
+
+  logTechSmartService("crearPedido", "in", {
+    idProducts: params.idProducts,
+    delegate: willDelegate,
+  });
+
+  if (willDelegate) {
+    if (!params.pedido) {
+      throw new TechSmartValidationError(
+        "Debes enviar el objeto pedido para delegar a server-proveedores",
+      );
+    }
+
+    const data = await postTechSmartToProveedores<{
+      folioPedido: string;
+      xmlPedido?: string;
+    }>(
+      "/generarPedidoTechSmart",
+      {
+        pedido: params.pedido,
+        ...(params.idProducts?.length ? { idProducts: params.idProducts } : {}),
+        ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+      },
+      Number(params.authUserId),
+    );
+
+    const result = {
+      folioPedido: String(data.folioPedido),
+      xmlPedido: data.xmlPedido ?? "",
+    };
+    logTechSmartService("crearPedido", "out", { ...result, via: "server-proveedores" });
+    return result;
+  }
+
   const xmlPedido = params.xmlPedido || buildPedidoFromInput(params.pedido);
+
+  if (!isTechSmartWsConfigured()) {
+    throw new TechSmartWsError(
+      "[techsmart] Sin credenciales WS ni delegación a server-proveedores (authUserId requerido)",
+      "CONFIG_ERROR",
+    );
+  }
+
   const folioPedido = await generarPedidoTMM(xmlPedido, params.sessionId);
+  logTechSmartService("crearPedido", "out", { folioPedido });
 
   return { folioPedido, xmlPedido };
+}
+
+function resolveTechSmartCveCliente(): string {
+  const cveCliente = (process.env.CLIENT_WS_TECHSMART || "").trim();
+  if (!cveCliente) {
+    throw new TechSmartValidationError(
+      "Falta CLIENT_WS_TECHSMART (CveCliente). Configúralo en server-pasarela-de-pagos o usa delegación a server-proveedores.",
+    );
+  }
+  return cveCliente;
 }
 
 function buildPedidoFromInput(pedido?: TechSmartPedidoTMMInput): string {
@@ -113,12 +174,12 @@ function buildPedidoFromInput(pedido?: TechSmartPedidoTMMInput): string {
     );
   }
 
-  const defaultCliente = process.env.CLIENT_WS_TECHSMART || "";
+  const defaultCliente = resolveTechSmartCveCliente();
   const pedidoNormalizado: TechSmartPedidoTMMInput = {
     ...pedido,
     Emisor: {
       ...pedido.Emisor,
-      CveCliente: pedido.Emisor.CveCliente || defaultCliente,
+      CveCliente: pedido.Emisor.CveCliente?.trim() || defaultCliente,
     },
   };
 
@@ -136,7 +197,34 @@ export async function vincularGuiaPedido(params: {
   archivoPdfGuiaBase64: string;
   nombrePaqueteria: string;
   sessionId?: string;
+  authUserId?: number;
 }) {
+  logTechSmartService("vincularGuiaPedido", "in", {
+    folioPedido: params.folioPedido,
+    guiaPedido: params.guiaPedido,
+    nombrePaqueteria: params.nombrePaqueteria,
+    pdfLength: params.archivoPdfGuiaBase64.length,
+  });
+
+  if (canDelegateTechSmartToProveedores(params.authUserId)) {
+    const data = await postTechSmartToProveedores<{ result: string }>(
+      "/relacionarGuiaPedidoTechSmart",
+      {
+        folioPedido: params.folioPedido,
+        guiaPedido: params.guiaPedido,
+        archivoPdfGuiaBase64: params.archivoPdfGuiaBase64,
+        nombrePaqueteria: params.nombrePaqueteria,
+        ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+      },
+      Number(params.authUserId),
+    );
+    logTechSmartService("vincularGuiaPedido", "out", {
+      result: data.result,
+      via: "server-proveedores",
+    });
+    return { result: data.result };
+  }
+
   const result = await relacionarPedidoGuia(
     {
       folioPedido: params.folioPedido,
@@ -146,6 +234,7 @@ export async function vincularGuiaPedido(params: {
     },
     params.sessionId,
   );
+  logTechSmartService("vincularGuiaPedido", "out", { result });
 
   return { result };
 }
@@ -153,7 +242,27 @@ export async function vincularGuiaPedido(params: {
 export async function consultarFacturaPedido(
   folioPedido: string,
   sessionId?: string,
+  authUserId?: number,
 ) {
+  logTechSmartService("consultarFacturaPedido", "in", { folioPedido });
+
+  if (canDelegateTechSmartToProveedores(authUserId)) {
+    const data = await postTechSmartToProveedores<{ factura: Record<string, string> }>(
+      "/facturarPedidoTechSmart",
+      {
+        folioPedido,
+        ...(sessionId ? { sessionId } : {}),
+      },
+      Number(authUserId),
+    );
+    logTechSmartService("consultarFacturaPedido", "out", {
+      factura: data.factura,
+      via: "server-proveedores",
+    });
+    return { factura: data.factura };
+  }
+
   const factura = await facturarPedido(folioPedido, sessionId);
+  logTechSmartService("consultarFacturaPedido", "out", { factura });
   return { factura };
 }

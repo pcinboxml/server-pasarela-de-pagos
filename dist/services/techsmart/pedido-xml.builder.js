@@ -1,8 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.buildPedidoTMMXml = buildPedidoTMMXml;
-const PEDIDO_NS = "http://www.techsmart.com.mx/wsPedidos_TMM";
-const PEDIDO_XSD = "http://www.techsmart.com.mx/wsPedidos_TMM/PedidosTMM.xsd";
+const techsmart_constants_1 = require("../../constants/techsmart.constants");
 function escapeXml(value) {
     return value
         .replace(/&/g, "&amp;")
@@ -32,7 +31,7 @@ function buildPedidoTMMXml(pedido) {
     })}/>`).join("");
     const envio = pedido.InformacionEnvio;
     const empaque = pedido.InformacionEmpaque || { TipoCinta: "Cinta TMM" };
-    return `<pedido:PedidoTMM xmlns:pedido="${PEDIDO_NS}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${PEDIDO_NS} ${PEDIDO_XSD}"${attrs({
+    return `<pedido:PedidoTMM xmlns:pedido="${techsmart_constants_1.TECHSMART_PEDIDO_NS}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${techsmart_constants_1.TECHSMART_PEDIDO_NS} ${techsmart_constants_1.TECHSMART_PEDIDO_XSD_URL}"${attrs({
         Version: pedido.Version || "1.0",
         FechaPedido: fechaPedido,
         CveSucursal: pedido.CveSucursal,
@@ -65,7 +64,7 @@ ${productosXml}
         NombrePaqueteriaCliente: envio.NombrePaqueteriaCliente || "",
         DomicilioEnvio: envio.DomicilioEnvio,
         NumExterior: envio.NumExterior,
-        NumInterior: envio.NumInterior || "",
+        NumInterior: envio.NumInterior || "-",
         Colonia: envio.Colonia,
         Telefono: envio.Telefono,
         Ciudad: envio.Ciudad,

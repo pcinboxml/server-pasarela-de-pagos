@@ -3,8 +3,12 @@ export type TechSmartCheckoutItem = {
     idProductExt?: string | null;
     quantity: number;
     providerId?: number | null;
+    storeId?: number | string | bigint | null;
 };
-export declare function validateTechSmartStockForCheckoutItems(items: TechSmartCheckoutItem[]): Promise<void>;
+export type TechSmartStockValidationContext = {
+    authHeader?: string;
+};
+export declare function validateTechSmartStockForCheckoutItems(items: TechSmartCheckoutItem[], context?: TechSmartStockValidationContext): Promise<void>;
 export declare function validateTechSmartStockForOrderSales(sales: Array<{
     quantity: number | null;
     products: {
@@ -12,5 +16,5 @@ export declare function validateTechSmartStockForOrderSales(sales: Array<{
         idProductExt: string | null;
         providerId: bigint | number;
     };
-}>): Promise<void>;
+}>, context?: TechSmartStockValidationContext): Promise<void>;
 //# sourceMappingURL=stock-validation.service.d.ts.map

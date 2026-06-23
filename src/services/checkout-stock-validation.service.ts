@@ -3,12 +3,15 @@ import {
   isTechSmartBranchDisabled,
   TECHSMART_PROVIDER_ID,
 } from "../constants/techsmart.constants";
+import { logTechSmartService } from "../utils/techsmart-logger.util";
 import { prisma } from "../db/prismaClient";
 import { getCheckoutProviderIdsFromProducts } from "./paymentValidation";
 import {
   validateDicotechStockForCheckoutItems,
   DicotechValidationError,
 } from "./dicotech/stock-validation.service";
+import { DicotechApiError } from "./dicotech/dicotech-api.service";
+import { TechSmartWsError } from "../config/techsmart.client";
 import {
   validateTechSmartStockForCheckoutItems,
 } from "./techsmart/stock-validation.service";
@@ -140,6 +143,10 @@ async function validatePcinboxStockForCheckoutItems(
 async function validateTechSmartBranchesForCheckoutItems(
   items: CheckoutStockItem[],
 ): Promise<void> {
+  logTechSmartService("validateTechSmartBranchesForCheckoutItems", "in", {
+    items,
+  });
+
   const techSmartItems = filterItemsByProvider(items, TECHSMART_PROVIDER_ID);
   if (techSmartItems.length === 0) {
     return;
@@ -182,6 +189,11 @@ async function validateTechSmartBranchesForCheckoutItems(
       );
     }
   }
+
+  logTechSmartService("validateTechSmartBranchesForCheckoutItems", "out", {
+    ok: true,
+    validated: techSmartItems.length,
+  });
 }
 
 async function validateStockByActiveProviders(
@@ -205,6 +217,9 @@ async function validateStockByActiveProviders(
   }
 
   if (activeProviderIds.has(DICOTECH_PROVIDER_ID)) {
+    console.log(
+      `[dicotech] Validando stock para ${filterItemsByProvider(resolvedItems, DICOTECH_PROVIDER_ID).length} línea(s)`,
+    );
     await validateDicotechStockForCheckoutItems(
       filterItemsByProvider(resolvedItems, DICOTECH_PROVIDER_ID),
     );
@@ -307,10 +322,46 @@ export type OrderSaleWithProduct = {
   };
 };
 
+function isExternalProviderUnavailableError(error: unknown): boolean {
+  return (
+    error instanceof TechSmartWsError ||
+    error instanceof DicotechApiError ||
+    error instanceof DicotechValidationError ||
+    error instanceof TechSmartValidationError
+  );
+}
+
+function isConfirmedLocalStockShortage(message: string): boolean {
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("existencia local") ||
+    (normalized.includes("existencia") && normalized.includes("solicitado")) ||
+    (normalized.includes("(bd local)") && normalized.includes("solicitado"))
+  );
+}
+
+export function shouldBlockCheckoutOnStockError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  if (error instanceof CheckoutStockValidationError) {
+    return isConfirmedLocalStockShortage(error.message);
+  }
+
+  if (
+    error instanceof TechSmartValidationError ||
+    error instanceof DicotechValidationError
+  ) {
+    return isConfirmedLocalStockShortage(error.message);
+  }
+
+  return false;
+}
+
 /**
- * Valida stock live (PCInBOX + TechSmart + Dicotech) antes de decrementar inventario
- * o llamar APIs de proveedor en webhooks post-pago.
- * Si falla, retorna false (pago ya capturado → revisión manual).
+ * Valida stock antes de fulfillment en webhook.
+ * Si el proveedor externo no responde, no bloquea el pago ni el registro en BD.
  */
 export async function validateOrderStockBeforeWebhookFulfillment(
   idOrder: number,
@@ -322,6 +373,17 @@ export async function validateOrderStockBeforeWebhookFulfillment(
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Error de validación de stock";
+
+    if (
+      (isExternalProviderUnavailableError(error) ||
+        error instanceof CheckoutStockValidationError) &&
+      !isConfirmedLocalStockShortage(message)
+    ) {
+      console.warn(
+        `[stock] Orden ${idOrder}: proveedor externo no disponible; se continúa fulfillment. ${message}`,
+      );
+      return true;
+    }
 
     console.error(
       `[stock] Orden ${idOrder}: stock insuficiente antes de fulfillment — ${message}`,

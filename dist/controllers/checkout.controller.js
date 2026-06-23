@@ -1,9 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.validateCheckout = exports.getCheckoutQuote = void 0;
+exports.validateCheckout = exports.validateDelivery = exports.getCheckoutEligibility = exports.getCheckoutQuote = void 0;
 const paymentValidation_1 = require("../services/paymentValidation");
-const stock_validation_service_1 = require("../services/techsmart/stock-validation.service");
+const checkout_stock_validation_service_1 = require("../services/checkout-stock-validation.service");
 const techsmart_service_1 = require("../services/techsmart/techsmart.service");
+const stock_validation_service_1 = require("../services/dicotech/stock-validation.service");
+const utils_1 = require("../services/utils");
 /**
  * Cotización server-side: precios de productos, envío y seguro.
  * Con `partial: true` calcula solo grupos con método de envío seleccionado.
@@ -23,11 +25,12 @@ const getCheckoutQuote = async (req, res) => {
         });
     }
     try {
-        const quote = await (0, paymentValidation_1.calculateOrderQuote)(Number(req.idUser), dataProduct, dataPurchase, { partial: partial === true });
+        const sanitizedPurchase = await (0, paymentValidation_1.sanitizeDataPurchaseForProducts)(dataProduct, dataPurchase);
+        const quote = await (0, paymentValidation_1.calculateOrderQuote)(Number(req.idUser), dataProduct, sanitizedPurchase, { partial: partial === true });
         return res.status(200).json({
             ok: true,
             message: "OK",
-            data: quote,
+            data: (0, utils_1.parseBigInts)(quote),
         });
     }
     catch (error) {
@@ -38,8 +41,50 @@ const getCheckoutQuote = async (req, res) => {
     }
 };
 exports.getCheckoutQuote = getCheckoutQuote;
-const validateCheckout = async (req, res) => {
+const getCheckoutEligibility = async (req, res) => {
+    const { dataProduct } = req.body;
+    if (!Array.isArray(dataProduct) || dataProduct.length === 0) {
+        return res.status(400).json({
+            ok: false,
+            message: "La lista de productos no puede estar vacía.",
+        });
+    }
+    try {
+        const data = await (0, paymentValidation_1.calculateShippingEligibility)(dataProduct);
+        return res.status(200).json({ ok: true, message: "OK", data: (0, utils_1.parseBigInts)(data) });
+    }
+    catch (error) {
+        const message = error instanceof Error
+            ? error.message
+            : "No se pudo calcular elegibilidad de envío.";
+        return res.status(400).json({ ok: false, message });
+    }
+};
+exports.getCheckoutEligibility = getCheckoutEligibility;
+const validateDelivery = async (req, res) => {
     const { dataProduct, dataPurchase } = req.body;
+    if (!Array.isArray(dataProduct) || dataProduct.length === 0) {
+        return res.status(400).json({
+            ok: false,
+            message: "La lista de productos no puede estar vacía.",
+        });
+    }
+    try {
+        const sanitizedPurchase = await (0, paymentValidation_1.sanitizeDataPurchaseForProducts)(dataProduct, dataPurchase);
+        const result = await (0, paymentValidation_1.validateDeliveryConfiguration)(dataProduct, sanitizedPurchase);
+        return res.status(200).json({ ok: true, message: "OK", data: (0, utils_1.parseBigInts)(result) });
+    }
+    catch (error) {
+        const message = error instanceof Error
+            ? error.message
+            : "No se pudo validar la configuración de entrega.";
+        return res.status(400).json({ ok: false, message });
+    }
+};
+exports.validateDelivery = validateDelivery;
+const validateCheckout = async (req, res) => {
+    const { dataProduct, dataPurchase, checkStock } = req.body;
+    const shouldCheckStock = checkStock === true;
     if (!Array.isArray(dataProduct) || dataProduct.length === 0) {
         return res.status(400).json({
             ok: false,
@@ -52,23 +97,51 @@ const validateCheckout = async (req, res) => {
             message: "Faltan opciones de entrega (dataPurchase).",
         });
     }
+    let quote;
     try {
-        const quote = await (0, paymentValidation_1.calculateOrderQuote)(Number(req.idUser), dataProduct, dataPurchase);
-        await (0, stock_validation_service_1.validateTechSmartStockForCheckoutItems)(dataProduct.map((item) => ({
-            idProduct: Number(item.idProduct),
-            idProductExt: item.idProductExt?.toString() ?? null,
-            quantity: Number(item.quantity),
-            providerId: Number(item.providerId),
-        })));
+        const sanitizedPurchase = await (0, paymentValidation_1.sanitizeDataPurchaseForProducts)(dataProduct, dataPurchase);
+        const delivery = await (0, paymentValidation_1.validateDeliveryConfiguration)(dataProduct, sanitizedPurchase);
+        if (!delivery.valid) {
+            return res.status(400).json({
+                ok: false,
+                message: delivery.issues.map((issue) => issue.message).join(" "),
+            });
+        }
+        quote = await (0, paymentValidation_1.calculateOrderQuote)(Number(req.idUser), dataProduct, sanitizedPurchase);
+        if (shouldCheckStock) {
+            await (0, checkout_stock_validation_service_1.validateCheckoutStockForItems)(dataProduct.map((item) => ({
+                idProduct: Number(item.idProduct),
+                idProductExt: item.idProductExt?.toString() ?? null,
+                quantity: Number(item.quantity),
+                storeId: item.storeId ?? null,
+            })), { ...(req.headers.authorization ? { authHeader: req.headers.authorization } : {}) });
+        }
         return res.status(200).json({
             ok: true,
-            message: "Checkout válido",
-            data: { quote, valid: true },
+            message: shouldCheckStock ? "Checkout válido" : "Entrega y cotización válidas",
+            data: (0, utils_1.parseBigInts)({ quote, valid: true, stockChecked: shouldCheckStock }),
         });
     }
     catch (error) {
-        if (error instanceof techsmart_service_1.TechSmartValidationError) {
-            return res.status(400).json({ ok: false, message: error.message });
+        if ((0, checkout_stock_validation_service_1.shouldBlockCheckoutOnStockError)(error)) {
+            return res.status(400).json({
+                ok: false,
+                message: error instanceof Error ? error.message : "Stock insuficiente",
+            });
+        }
+        if (error instanceof techsmart_service_1.TechSmartValidationError ||
+            error instanceof stock_validation_service_1.DicotechValidationError ||
+            error instanceof checkout_stock_validation_service_1.CheckoutStockValidationError) {
+            console.warn("[checkout] Proveedor externo no disponible; validación parcial.", error instanceof Error ? error.message : error);
+            return res.status(200).json({
+                ok: true,
+                message: "Checkout válido (proveedor externo no disponible)",
+                data: (0, utils_1.parseBigInts)({
+                    quote,
+                    valid: true,
+                    stockChecked: false,
+                }),
+            });
         }
         const message = error instanceof Error ? error.message : "No se pudo validar el checkout.";
         return res.status(400).json({ ok: false, message });

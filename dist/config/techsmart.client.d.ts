@@ -3,6 +3,7 @@ export declare class TechSmartWsError extends Error {
     readonly code: string;
     constructor(message: string, code?: string);
 }
+export declare function isTechSmartWsConfigured(): boolean;
 export declare function loginTechSmart(): Promise<string>;
 export declare function getMisDomiciliosEntrega(sessionId?: string): Promise<TechSmartDomicilioEntrega[]>;
 export declare function getExistenciaProducto(cveProdProv: string, sessionId?: string): Promise<TechSmartExistenciaProducto>;

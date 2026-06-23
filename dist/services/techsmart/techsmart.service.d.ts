@@ -16,6 +16,7 @@ export declare function crearPedido(params: {
     pedido?: TechSmartPedidoTMMInput;
     idProducts?: number[];
     sessionId?: string;
+    authUserId?: number;
 }): Promise<{
     folioPedido: string;
     xmlPedido: string;
@@ -26,10 +27,13 @@ export declare function vincularGuiaPedido(params: {
     archivoPdfGuiaBase64: string;
     nombrePaqueteria: string;
     sessionId?: string;
+    authUserId?: number;
 }): Promise<{
     result: string;
 }>;
-export declare function consultarFacturaPedido(folioPedido: string, sessionId?: string): Promise<{
+export declare function consultarFacturaPedido(folioPedido: string, sessionId?: string, authUserId?: number): Promise<{
+    factura: Record<string, string>;
+} | {
     factura: import("../../interfaces/techsmart.interface").TechSmartFacturaPedido;
 }>;
 //# sourceMappingURL=techsmart.service.d.ts.map

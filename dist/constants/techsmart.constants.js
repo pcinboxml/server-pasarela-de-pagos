@@ -1,14 +1,26 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TECHSMART_HOME_DELIVERY_METHODS = exports.TECHSMART_WS_TIMEOUT_MS = exports.TECHSMART_SOAP_NAMESPACE = exports.TECHSMART_PEDIDO_XSD_URL = exports.TECHSMART_WS_DEFAULT_URL = exports.TECHSMART_PROVIDER_ID = void 0;
+exports.TECHSMART_HOME_DELIVERY_METHODS = exports.TECHSMART_WS_TIMEOUT_MS = exports.TECHSMART_SOAP_NAMESPACE = exports.TECHSMART_PEDIDO_XSD_URL = exports.TECHSMART_PEDIDO_NS = exports.TECHSMART_WS_DEFAULT_URL = exports.TECHSMART_DISABLED_BRANCH_NAMES = exports.TECHSMART_BRANCH_NAMES = exports.TECHSMART_PROVIDER_ID = void 0;
+exports.normalizeBranchName = normalizeBranchName;
+exports.isTechSmartBranchDisabled = isTechSmartBranchDisabled;
 exports.TECHSMART_PROVIDER_ID = 2;
-exports.TECHSMART_WS_DEFAULT_URL = "http://www.techsmart.com.mx/wsTechsmart_TMM_DEV/wsdl/Consultas.php";
+/** Sucursales TechSmart habilitadas para checkout. */
+exports.TECHSMART_BRANCH_NAMES = ["GDL"];
+/** Sucursales TechSmart no disponibles para compra. */
+exports.TECHSMART_DISABLED_BRANCH_NAMES = ["CDMX"];
+function normalizeBranchName(name) {
+    return String(name || "").trim().toUpperCase();
+}
+function isTechSmartBranchDisabled(branchName) {
+    return exports.TECHSMART_DISABLED_BRANCH_NAMES.includes(normalizeBranchName(branchName));
+}
+exports.TECHSMART_WS_DEFAULT_URL = "https://www.techsmart.com.mx/wsTechsmart_TMM_DEV/wsdl/Consultas.php";
+exports.TECHSMART_PEDIDO_NS = "http://www.techsmart.com.mx/wsPedidos_TMM";
 exports.TECHSMART_PEDIDO_XSD_URL = "http://www.techsmart.com.mx/wsPedidos_TMM/PedidosTMM.xsd";
 exports.TECHSMART_SOAP_NAMESPACE = "urn:Consultas";
 exports.TECHSMART_WS_TIMEOUT_MS = 30000;
 exports.TECHSMART_HOME_DELIVERY_METHODS = [
     "estafeta",
     "paqueteexpress",
-    "dhl",
 ];
 //# sourceMappingURL=techsmart.constants.js.map

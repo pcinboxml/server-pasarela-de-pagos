@@ -1,7 +1,4 @@
 import axios from "axios";
 export declare const clientDico: axios.AxiosInstance;
-export declare const BRANCHES_DICO: {
-    id: number;
-    name: string;
-}[];
+export { getDicotechBranches } from "../services/branches.service";
 //# sourceMappingURL=dicotech.d.ts.map

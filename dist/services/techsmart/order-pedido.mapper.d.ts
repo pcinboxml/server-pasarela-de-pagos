@@ -55,6 +55,17 @@ export type BuildPedidoOptions = {
 };
 export declare function filterTechSmartSales(sales: OrderSaleItem[]): OrderSaleItem[];
 export declare function mapShippingMethodToPaqueteria(shippingMethod?: string | null): string;
+/** Valores permitidos en XSD c_Paqueteria (PaqueteriaTMM). */
+export declare function mapShippingMethodToPaqueteriaTMM(shippingMethod?: string | null): string;
+export declare function resolveFormaDeEntrega(shippingMethod?: string | null): "MOSTRADOR" | "DOMICILIO_ZMG" | "PAQUETERIA";
+export declare function isPcinboxLocalDelivery(shippingMethod?: string | null): boolean;
+export declare function isPcinboxSucursalPickup(shippingMethod?: string | null): boolean;
+/** @deprecated Usar isPcinboxSucursalPickup */
+export declare function isSucursalShippingMethod(shippingMethod?: string | null): boolean;
+export declare const TECHSMART_CARRIER_GUIDE_METHODS: readonly ["estafeta", "paqueteexpress"];
+/** Guía de paquetería solo aplica a envío a domicilio por carrier, no a recoger en PCInbox. */
+export declare function requiresCarrierGuideForShipment(shippingMethod?: string | null): boolean;
+export declare function resolvePcinboxSucursalDeliveryAddress(): OrderAddress;
 export declare function mapBranchToSucursal(branchName?: string | null, storeId?: number | null): string;
 export declare function buildPedidoFromPcinboxOrder(order: PcinboxOrderForTechSmart, options?: BuildPedidoOptions): TechSmartPedidoTMMInput;
 export {};

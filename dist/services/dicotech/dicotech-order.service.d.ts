@@ -1,0 +1,67 @@
+type SaleWithProduct = {
+    productId: bigint | number;
+    shipmentId?: bigint | number | null;
+    quantity: number | null;
+    products: {
+        idProduct: bigint | number;
+        idProductExt: string | null;
+        price: {
+            toString(): string;
+        } | number;
+        providerId: bigint | number;
+    };
+    shipments?: {
+        idShipment?: bigint | number;
+        storeId?: bigint | number | null;
+        shipping_method?: string | null;
+        trackingNumber?: string | null;
+    } | null;
+};
+type OrderShipment = {
+    idShipment: bigint | number;
+    storeId?: bigint | number | null;
+    shipping_method?: string | null;
+    trackingNumber?: string | null;
+};
+export type DicotechPurchaseItem = {
+    code: string;
+    quantity: number;
+    price: number;
+    sucursal: string | null;
+    storeId: number;
+    idProduct: number;
+    idShipment: number | null;
+    shippingMethod: string | null;
+};
+export declare function buildDicotechPurchaseItems(sales: SaleWithProduct[], allShipments: OrderShipment[]): Promise<DicotechPurchaseItem[]>;
+export declare function createDicotechPurchasesForOrder(params: {
+    orderId: number;
+    items: DicotechPurchaseItem[];
+    allShipments: OrderShipment[];
+}): Promise<{
+    idProduct: number;
+    purchaseId?: string;
+    invoiceNumber?: string;
+    trackingNumber?: string;
+    raw?: unknown;
+}[]>;
+export declare function fulfillDicotechOrderFromSales(params: {
+    orderId: number;
+    sales: SaleWithProduct[];
+    shipments: OrderShipment[];
+}): Promise<{
+    orderId: number;
+    purchases: {
+        idProduct: number;
+        purchaseId?: string;
+        invoiceNumber?: string;
+        trackingNumber?: string;
+        raw?: unknown;
+    }[];
+} | {
+    orderId: number;
+    skipped: true;
+    purchases: never[];
+}>;
+export {};
+//# sourceMappingURL=dicotech-order.service.d.ts.map

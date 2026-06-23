@@ -83,7 +83,7 @@ ${productosXml}
   NombrePaqueteriaCliente: envio.NombrePaqueteriaCliente || "",
   DomicilioEnvio: envio.DomicilioEnvio,
   NumExterior: envio.NumExterior,
-  NumInterior: envio.NumInterior || "",
+  NumInterior: envio.NumInterior || "-",
   Colonia: envio.Colonia,
   Telefono: envio.Telefono,
   Ciudad: envio.Ciudad,
