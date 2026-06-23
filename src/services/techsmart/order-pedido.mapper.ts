@@ -42,11 +42,13 @@ type OrderUser = {
   billing: {
     companyName: string | null;
     rfc: string | null;
+    cfdi: string | null;
   }[];
 };
 
 export type PcinboxOrderForTechSmart = {
   idOrder: bigint | number;
+  requiredFactura?: number | null;
   sales: OrderSaleItem[];
   shipments: OrderShipment[];
   users: OrderUser;
@@ -216,6 +218,96 @@ function resolveShipment(order: PcinboxOrderForTechSmart): OrderShipment {
   );
 }
 
+function orderRequiresFactura(order: PcinboxOrderForTechSmart): boolean {
+  return Number(order.requiredFactura) === 1;
+}
+
+function resolveTechSmartCveCliente(): string {
+  return process.env.CLIENT_WS_TECHSMART?.trim() || "";
+}
+
+function resolvePcinboxEmisorDefaults() {
+  return {
+    RFC: process.env.TECHSMART_EMISOR_RFC?.trim() || "RFC_PENDIENTE",
+    CveCliente: resolveTechSmartCveCliente(),
+    RazonSocial: process.env.TECHSMART_EMISOR_RAZON_SOCIAL?.trim() || "PCINBOX",
+  };
+}
+
+/** Mapea clave SAT (G01) o texto completo al enum UsoCFDi del XSD PedidosTMM. */
+function mapBillingCfdiToUsoCFDi(cfdi?: string | null): string | undefined {
+  const raw = String(cfdi || "").trim();
+  if (!raw) return undefined;
+  if (raw.includes(" - ")) return raw;
+
+  const code = raw.split(/\s/)[0]!.toUpperCase();
+  const catalog: Record<string, string> = {
+    G01: "G01 - Adquisición de mercancias",
+    G02: "G02 - Devoluciones, descuentos o bonificaciones",
+    G03: "G03 - Gastos en general",
+    I01: "I01 - Construcciones",
+    I02: "I02 - Mobilario y equipo de oficina por inversiones",
+    I03: "I03 - Equipo de transporte",
+    I04: "I04 - Equipo de computo y accesorios",
+    I05: "I05 - Dados, troqueles, moldes, matrices y herramental",
+    I06: "I06 - Comunicaciones telefónicas",
+    I07: "I07 - Comunicaciones satelitales",
+    I08: "I08 - Otra maquinaria y equipo",
+    D01: "D01 - Honorarios médicos, dentales y gastos hospitalarios",
+    D02: "D02 - Gastos médicos por incapacidad o discapacidad",
+    D03: "D03 - Gastos funerales",
+    D04: "D04 - Donativos",
+    D05: "D05 - Intereses reales efectivamente pagados por créditos hipotecarios",
+    D06: "D06 - Aportaciones voluntarias al SAR",
+    D07: "D07 - Primas por seguros de gastos médicos",
+    D08: "D08 - Gastos de transportación escolar obligatoria",
+    D09: "D09 - Depósitos en cuentas para el ahorro, primas que tengan como base planes de pensiones",
+    D10: "D10 - Pagos por servicios educativos",
+    P01: "P01 - Por definir",
+  };
+
+  return catalog[code];
+}
+
+function resolveEmisorForPedido(order: PcinboxOrderForTechSmart): {
+  emisor: { RFC: string; CveCliente: string; RazonSocial: string };
+  source: "billing" | "pcinbox";
+} {
+  if (!orderRequiresFactura(order)) {
+    return { emisor: resolvePcinboxEmisorDefaults(), source: "pcinbox" };
+  }
+
+  const billing = order.users.billing?.[0];
+  const rfc = billing?.rfc?.trim();
+  const razonSocial = billing?.companyName?.trim();
+
+  if (rfc && razonSocial) {
+    return {
+      emisor: {
+        RFC: rfc,
+        CveCliente: resolveTechSmartCveCliente(),
+        RazonSocial: razonSocial,
+      },
+      source: "billing",
+    };
+  }
+
+  return { emisor: resolvePcinboxEmisorDefaults(), source: "pcinbox" };
+}
+
+function resolveFiscalOverridesForPedido(
+  order: PcinboxOrderForTechSmart,
+): Pick<TechSmartPedidoTMMInput, "UsoCFDi"> {
+  if (!orderRequiresFactura(order)) {
+    return {};
+  }
+
+  const billing = order.users.billing?.[0];
+  const usoCFDi = mapBillingCfdiToUsoCFDi(billing?.cfdi);
+
+  return usoCFDi ? { UsoCFDi: usoCFDi } : {};
+}
+
 export function buildPedidoFromPcinboxOrder(
   order: PcinboxOrderForTechSmart,
   options: BuildPedidoOptions = {},
@@ -254,8 +346,10 @@ export function buildPedidoFromPcinboxOrder(
 
   const address = resolveAddress(order);
   const shipment = resolveShipment(order);
-  const billing = order.users.billing?.[0];
   const contactName = `${order.users.name} ${order.users.lastname || ""}`.trim();
+  const requiresFactura = orderRequiresFactura(order);
+  const { emisor, source: emisorSource } = resolveEmisorForPedido(order);
+  const fiscalOverrides = resolveFiscalOverridesForPedido(order);
   const isPcinboxSucursal = isPcinboxSucursalPickup(shipment.shipping_method);
   const isLocalDelivery = isPcinboxLocalDelivery(shipment.shipping_method);
   const usesClientCarrier = !isPcinboxSucursal && !isLocalDelivery;
@@ -265,6 +359,8 @@ export function buildPedidoFromPcinboxOrder(
 
   logTechSmartService("buildPedidoFromPcinboxOrder", "in", {
     idOrder: order.idOrder,
+    requiredFactura: requiresFactura,
+    emisorSource,
     techSmartSales: techSmartSales.length,
     shippingMethod: shipment.shipping_method,
     isPcinboxSucursal,
@@ -273,6 +369,7 @@ export function buildPedidoFromPcinboxOrder(
   });
 
   const pedido: TechSmartPedidoTMMInput = {
+    ...fiscalOverrides,
     CveSucursal: options.cveSucursal || mapBranchToSucursal(null, shipment.storeId),
     CveDireccionEnvio:
       options.cveDireccionEnvio ||
@@ -285,14 +382,7 @@ export function buildPedidoFromPcinboxOrder(
     SubTotalPedido: roundMoney(subTotal),
     Impuesto: roundMoney(impuesto),
     TotalPedido: roundMoney(total),
-    Emisor: {
-      RFC: billing?.rfc || process.env.TECHSMART_EMISOR_RFC || "RFC_PENDIENTE",
-      CveCliente: process.env.CLIENT_WS_TECHSMART || "",
-      RazonSocial:
-        billing?.companyName ||
-        process.env.TECHSMART_EMISOR_RAZON_SOCIAL ||
-        "PCINBOX",
-    },
+    Emisor: emisor,
     Productos: productos,
     InformacionEnvio: {
       TipoEntrega: "CLIENTE FINAL",
