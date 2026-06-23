@@ -8,6 +8,7 @@ import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
 import routesOpenPay from "./routes/openpay.route";
 import routesCheckout from "./routes/checkout.route";
+import routesOperationalAlert from "./routes/operational-alert.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import { weebHook } from "./controllers/stripe.controller";
@@ -20,10 +21,17 @@ import {
   isMercadoPagoCheckoutTestMode,
   isMercadoPagoTestAccessToken,
 } from "./utils/mercadopago.helpers";
+import {
+  installOperationalConsoleHooks,
+  installProcessOperationalAlertHandlers,
+} from "./utils/operational-console.util";
 
 const envFile =
   process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
 dotenv.config({ path: envFile });
+
+installOperationalConsoleHooks("server-pasarela-de-pagos");
+installProcessOperationalAlertHandlers("server-pasarela-de-pagos");
 
 const app = express();
 const server = http.createServer(app);
@@ -86,6 +94,7 @@ app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
 app.use("/api/v1/openpay", routesOpenPay);
 app.use("/api/v1/checkout", routesCheckout);
+app.use("/api/v1", routesOperationalAlert);
 
 // app.post("/api/v1/testNodeMailer", async (req, res) => {
 //   try {
