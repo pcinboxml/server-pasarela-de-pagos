@@ -35,8 +35,8 @@ import {
   buildMercadoPagoPreferenceReturnConfig,
   getMercadoPagoWebhookUrl,
   getMercadoPagoPaymentPreferenceId,
-  isMercadoPagoSandbox,
   resolveMercadoPagoCheckoutUrl,
+  shouldUseMercadoPagoSandboxCheckoutUrl,
 } from "../utils/mercadopago.helpers";
 
 export const preferencePago = async (req: Request, res: Response) => {
@@ -340,7 +340,7 @@ export const preferencePago = async (req: Request, res: Response) => {
         data: {
           ...response,
           checkout_url: resolveMercadoPagoCheckoutUrl(response),
-          is_sandbox: isMercadoPagoSandbox(),
+          is_sandbox: shouldUseMercadoPagoSandboxCheckoutUrl(),
           idOrder: Number(order.idOrder),
         },
       });

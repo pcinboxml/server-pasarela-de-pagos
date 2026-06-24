@@ -18,8 +18,6 @@ import { sendEmailMailer } from "./config/nodemailer";
 import { loadDicotechBranchesFromDb } from "./services/branches.service";
 import {
   getMercadoPagoRuntimeSummary,
-  isMercadoPagoCheckoutTestMode,
-  isMercadoPagoTestAccessToken,
 } from "./utils/mercadopago.helpers";
 import {
   installOperationalConsoleHooks,
@@ -139,28 +137,14 @@ loadDicotechBranchesFromDb().finally(() => {
       `Server running in the port ${process.env.PORT} pasarela de pagos`,
     );
     console.log(
-      `[Mercado Pago] modo=${mp.sandbox ? "sandbox" : "producción"} testToken=${mp.testToken} checkoutTest=${isMercadoPagoCheckoutTestMode()} webhook=${mp.webhookUrl}`,
+      `[Mercado Pago] credential=${mp.credentialKind} checkoutTest=${mp.checkoutTest} sandbox=${mp.sandbox} webhook=${mp.webhookUrl}`,
     );
-    if (
-      process.env.NODE_ENV === "local" &&
-      process.env.MP_CHECKOUT_TEST === "true" &&
-      !process.env.MP_TEST_ACCESS_TOKEN?.trim()
-    ) {
-      console.warn(
-        "[Mercado Pago] MP_CHECKOUT_TEST=true pero falta MP_TEST_ACCESS_TOKEN. Obtén APP_USR- de Producción del VENDEDOR DE PRUEBA (Tu integración → Cuentas de prueba). No uses TEST- ni la cuenta real de PCinBOX con comprador de prueba.",
-      );
-    } else if (
-      process.env.NODE_ENV === "local" &&
-      !isMercadoPagoCheckoutTestMode() &&
-      !isMercadoPagoTestAccessToken()
-    ) {
-      console.warn(
-        "[Mercado Pago] Modo cuenta REAL (MP_ACCESS_TOKEN). Solo paga con Mercado Pago real. Para pruebas con comprador de prueba usa MP_CHECKOUT_TEST + APP_USR del vendedor de prueba.",
-      );
+    if (!mp.hasToken) {
+      console.warn("[Mercado Pago] Falta MP_ACCESS_TOKEN en el entorno activo.");
     }
-    if (isMercadoPagoTestAccessToken()) {
+    if (mp.legacyTestPrefix) {
       console.warn(
-        "[Mercado Pago] MP_ACCESS_TOKEN es TEST-. Checkout Pro requiere credenciales de Producción + usuarios de prueba.",
+        "[Mercado Pago] Token con prefijo TEST- (obsoleto para Checkout Pro). Usa APP_USR- del vendedor de prueba.",
       );
     }
   });
