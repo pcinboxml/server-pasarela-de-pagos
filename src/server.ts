@@ -2,16 +2,15 @@ import express from "express";
 import http from "http";
 import cors from "cors";
 import dotenv from "dotenv";
-import routesStripe from "./routes/stripe.route";
+import routesCheckout from "./routes/checkout.route";
+import routesOperationalAlert from "./routes/operational-alert.route";
+import routesOrders from "./routes/orders.route";
 import routesCodeOxxo from "./routes/codeOxxo.route";
 import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
 import routesOpenPay from "./routes/openpay.route";
-import routesCheckout from "./routes/checkout.route";
-import routesOperationalAlert from "./routes/operational-alert.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
-import { weebHook } from "./controllers/stripe.controller";
 import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
@@ -32,6 +31,10 @@ import {
   strictApiPathRateLimiter,
   webhookPathRateLimiter,
 } from "./middleware/security.middleware";
+import { isQueueEnabled } from "./config/redis";
+import { startPostPaymentWorker, stopPostPaymentWorker } from "./workers/post-payment.worker";
+import { closePostPaymentQueue } from "./queues/post-payment.queue";
+import { closeRedisConnection } from "./config/redis";
 
 const envFile =
   process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
@@ -104,12 +107,12 @@ app.post(
 app.get("/api/v1/mercadopago/webHookMP", webHookMP);
 
 // 🚀 Rutas
-app.use("/api/v1/stripe", routesStripe);
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
 app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
 app.use("/api/v1/openpay", routesOpenPay);
 app.use("/api/v1/checkout", routesCheckout);
+app.use("/api/v1/orders", routesOrders);
 app.use("/api/v1", routesOperationalAlert);
 
 // app.post("/api/v1/testNodeMailer", async (req, res) => {
@@ -130,7 +133,22 @@ app.use("/api/v1", routesOperationalAlert);
 // });
 
 // 🔊 Start server
-loadDicotechBranchesFromDb().finally(() => {
+loadDicotechBranchesFromDb().finally(async () => {
+  if (isQueueEnabled()) {
+    try {
+      await startPostPaymentWorker();
+    } catch (error) {
+      console.error(
+        "[worker][post-payment] No se pudo iniciar el worker:",
+        error instanceof Error ? error.message : error,
+      );
+    }
+  } else {
+    console.log(
+      "[queue] Colas desactivadas (QUEUE_ENABLED=false o sin REDIS_URL). Post-pago sync.",
+    );
+  }
+
   server.listen(process.env.PORT, () => {
     const mp = getMercadoPagoRuntimeSummary();
     console.log(
@@ -148,4 +166,19 @@ loadDicotechBranchesFromDb().finally(() => {
       );
     }
   });
+});
+
+async function shutdownQueues(reason: string): Promise<void> {
+  console.log(`[shutdown] ${reason}`);
+  await stopPostPaymentWorker();
+  await closePostPaymentQueue();
+  await closeRedisConnection();
+}
+
+process.on("SIGINT", () => {
+  void shutdownQueues("SIGINT recibido").finally(() => process.exit(0));
+});
+
+process.on("SIGTERM", () => {
+  void shutdownQueues("SIGTERM recibido").finally(() => process.exit(0));
 });
