@@ -14,16 +14,13 @@ import fs from "fs";
 import ejs from "ejs";
 import { link_pagos_status } from "@prisma/client";
 import { sdkMp } from "../config/mercadopago";
-import { Payment, PaymentRefund } from "mercadopago";
+import { Payment } from "mercadopago";
+import { dispatchPostPaymentOrder } from "../services/post-payment-dispatch.service";
 import {
-  orderHasDicotechProducts,
-  processDicotechOrderAfterPayment,
-} from "../services/dicotech/process-order-after-payment";
+  buildOpenPayWebhookEventId,
+  registerWebhookEvent,
+} from "../services/webhook-dedup.service";
 import { sendEmailMailer } from "./../config/nodemailer";
-import {
-  orderHasTechSmartProducts,
-  processTechSmartOrderAfterPayment,
-} from "../services/techsmart/process-order-after-payment";
 import {
   validateCheckoutStockForItems,
   validateOrderStockBeforeWebhookFulfillment,
@@ -32,9 +29,13 @@ import {
 } from "../services/checkout-stock-validation.service";
 import { DicotechValidationError } from "../services/dicotech/stock-validation.service";
 import { TechSmartValidationError } from "../services/techsmart/techsmart.service";
-import { assignCarrierTrackingNumbersForOrder } from "../services/shipment-tracking.service";
 
 import { calculateOrderTotal, sanitizeDataPurchaseForProducts } from "../services/paymentValidation";
+import {
+  createOrderSalesAndShipments,
+  parsePurchaseGroupEntries,
+} from "../services/order-shipment.service";
+import { executeOrderCancellation } from "../services/order-cancellation.executor";
 
 dotenv.config({ path: ".env.prod" });
 
@@ -71,16 +72,7 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
 
     const roundedAmount = calculated.grandTotal;
 
-    let newDataPurchase = Object.entries(dataPurchase).map((d: any) => {
-      let key = d[0].toString().split("-");
-      let objData = d[1];
-
-      return {
-        storeId: key[0],
-        provider: key[1],
-        data: objData,
-      };
-    });
+    let newDataPurchase = parsePurchaseGroupEntries(dataPurchase);
 
     try {
       await validateCheckoutStockForItems(
@@ -138,87 +130,15 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
       productMap.set(Number(p.idProduct), p);
     }
 
-    await prisma.sales.createMany({
-      data: dataProduct.map((item: any) => {
-        const dbProd = productMap.get(Number(item.idProduct));
-        return {
-          productId: Number(item.idProduct),
-          orderId: Number(order.idOrder),
-          userId: Number(order.userId),
-          quantity: Number(item.quantity),
-          total: Number(dbProd?.price || item.price) * Number(item.quantity),
-          status: "pending",
-        };
-      }),
+    await createOrderSalesAndShipments({
+      orderId: Number(order.idOrder),
+      userId: Number(order.userId),
+      dataProduct,
+      productMap,
+      purchaseGroups: newDataPurchase,
     });
 
-    await prisma?.shipments?.createMany({
-      //Esta si
-      data: dataProduct?.map((item: any) => {
-        const findStoreId = newDataPurchase?.find(
-          (ndp) =>
-            normalizeStoreId(ndp?.storeId) === normalizeStoreId(item?.storeId),
-        );
-
-        return {
-          orderId: Number(order?.idOrder),
-
-          addressId: findStoreId?.data?.idAddress ?? null,
-
-          status: "procesando",
-
-          storeId: normalizeStoreId(findStoreId?.storeId),
-
-          shipping_method: findStoreId?.data?.shipping_method ?? null,
-          createdAt: new Date(),
-
-          requireInsurance: findStoreId?.data?.seguroEnvio === true ? 1 : 0,
-        };
-      }),
-    });
-
-    // await prisma?.shipments?.createMany({
-    //   //Esta si
-    //   data: newDataPurchase?.map((purchase) => ({
-    //     orderId: Number(order?.idOrder),
-    //     addressId:
-    //       purchase?.data?.idAddress == 0 || !purchase?.data?.idAddress
-    //         ? null
-    //         : Number(purchase?.data?.idAddress),
-    //     status: "procesando",
-    //     storeId:
-    //       purchase?.storeId == "null" || purchase?.storeId == null
-    //         ? 0
-    //         : Number(purchase.storeId),
-    //     shipping_method: purchase?.data?.shipping_method,
-    //     requireInsurance:
-    //       purchase?.data?.costoSeguroEnvio != null &&
-    //       purchase?.data?.costoSeguroEnvio != 0
-    //         ? 1
-    //         : 0,
-    //   })),
-    // });
-
-    const sales = await prisma.sales.findMany({
-      where: { orderId: Number(order.idOrder) },
-    });
-
-    const shipments = await prisma.shipments.findMany({
-      where: { orderId: Number(order.idOrder) },
-    });
-
-    if (sales.length > 0 && shipments?.length > 0) {
-      for (let index = 0; index < sales.length; index++) {
-        const sale = sales[index];
-        const shipment = shipments[index];
-
-        await prisma.sales.update({
-          where: { idSale: Number(sale?.idSale) }, // actualizar solo esta venta
-          data: { shipmentId: Number(shipment?.idShipment) },
-        });
-      }
-
-      const slcUser = await prisma.users.findFirst({
+    const slcUser = await prisma.users.findFirst({
         where: {
           idUser: Number(userId),
         },
@@ -342,7 +262,6 @@ export const generateLinkOpenPay = async (req: Request, res: Response) => {
           });
         }
       }
-    }
   } catch (error: any) {
     console.log(error);
     return res.status(500).json({
@@ -595,6 +514,19 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
     const orderId = event?.transaction?.order_id;
     if (!orderId) return res.sendStatus(200);
 
+    const webhookDedup = await registerWebhookEvent({
+      gateway: "openpay",
+      eventId: buildOpenPayWebhookEventId(event),
+      orderId: Number(orderId),
+    });
+
+    if (webhookDedup === "duplicate") {
+      console.log(
+        `[webhook][openpay] Evento duplicado ignorado para orden ${orderId}`,
+      );
+      return res.sendStatus(200);
+    }
+
     const resolveOrderStatus = (status: string) => {
       switch (status) {
         case "completed":
@@ -768,18 +700,38 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
     // =============================
     // 1. TRANSACCIÓN PRINCIPAL (SÓLO DB)
     // =============================
-    // La transacción ahora es corta y solo contiene operaciones en la BD.
+    let webhookAlreadyProcessed = false;
+
     await prisma.$transaction(async (tx) => {
-      // -------- ORDER --------
-      await tx.order.update({
-        where: { idOrder: Number(orderId) },
-        data: {
-          pay_method: payMethod,
-          status: orderStatus,
-          updatedAt: event.transaction.operation_date,
-          payment_plan: event.transaction.payment_plan?.payments ?? null,
-        },
-      });
+      if (isChargeSucceeded && orderStatus === "paid") {
+        const updatedOrder = await tx.order.updateMany({
+          where: {
+            idOrder: Number(orderId),
+            status: { not: "paid" },
+          },
+          data: {
+            pay_method: payMethod,
+            status: orderStatus,
+            updatedAt: event.transaction.operation_date,
+            payment_plan: event.transaction.payment_plan?.payments ?? null,
+          },
+        });
+
+        if (updatedOrder.count === 0) {
+          webhookAlreadyProcessed = true;
+          return;
+        }
+      } else {
+        await tx.order.update({
+          where: { idOrder: Number(orderId) },
+          data: {
+            pay_method: payMethod,
+            status: orderStatus,
+            updatedAt: event.transaction.operation_date,
+            payment_plan: event.transaction.payment_plan?.payments ?? null,
+          },
+        });
+      }
 
       // -------- SALES --------
       await tx.sales.updateMany({
@@ -895,6 +847,10 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
       }
     }); // <-- FIN DE LA TRANSACCIÓN. Es rápida y atómica.
 
+    if (webhookAlreadyProcessed) {
+      return res.sendStatus(200);
+    }
+
     // =============================
     // 2. LÓGICA POST-TRANSACCIÓN (APIS EXTERNAS, ETC.)
     // =============================
@@ -904,55 +860,18 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
 
 
     if (isChargeSucceeded && fulfillmentAllowed) {
-      try {
-        await assignCarrierTrackingNumbersForOrder(Number(orderId));
-      } catch (trackingError) {
+      void dispatchPostPaymentOrder({
+        orderId: Number(orderId),
+        gateway: "openpay",
+        paymentReference: event.transaction?.id ?? null,
+        sales: slcSales,
+        shipments: slcShipment,
+      }).catch((error) => {
         console.error(
-          "Error al asignar números de guía para la orden:",
-          orderId,
-          trackingError,
-        );
-      }
-
-      try {
-        if (orderHasDicotechProducts(slcSales)) {
-          const dicoResult = await processDicotechOrderAfterPayment(
-            Number(orderId),
-            slcSales,
-            slcShipment,
-          );
-          if (!dicoResult.ok) {
-            console.warn(
-              `[dicotech] Post-pago incompleto para orden ${orderId}; pago y BD registrados.`,
-              dicoResult,
-            );
-          }
-        }
-      } catch (error: unknown) {
-        console.error(
-          "Error inesperado en lógica post-transacción con Dicotech:",
+          `[post-payment] Error al despachar orden ${orderId}:`,
           error instanceof Error ? error.message : error,
         );
-      }
-
-      if (orderHasTechSmartProducts(slcSales)) {
-        try {
-          const tsResult = await processTechSmartOrderAfterPayment(
-            Number(slcOrder.idOrder),
-          );
-          if (!tsResult.ok) {
-            console.warn(
-              `[techsmart] Post-pago incompleto para orden ${orderId}; pago y BD registrados.`,
-              tsResult,
-            );
-          }
-        } catch (error: unknown) {
-          console.error(
-            "Error inesperado en lógica post-transacción con TechSmart:",
-            error instanceof Error ? error.message : error,
-          );
-        }
-      }
+      });
     }
 
     // Los eventos de socket se emiten al final, después de todo el proceso.
@@ -1085,238 +1004,21 @@ export const cancelledPaymantOpenPay = async (req: Request, res: Response) => {
       });
     }
 
-    const slcOrder = await prisma.order.findUnique({
-      where: {
-        idOrder: Number(idOrder),
-      },
+    const result = await executeOrderCancellation({
+      idOrder: Number(idOrder),
+      userId: Number(userId),
     });
 
-    if (!slcOrder) {
-      return res.status(400).json({
-        ok: false,
-        message: `Orden ${idOrder} no encontrada`,
-      });
-    }
-
-    if (slcOrder.idPayMP) {
-      //Cancelar compra de mercado pago
-
-      const payment = new Payment(sdkMp);
-
-      const result = await payment.get({ id: slcOrder?.idPayMP?.toString() });
-
-      if (!result) {
-        return res
-          .status(400)
-          .json({ ok: false, message: "Pago no encontrado" });
-      }
-      const paymentId = slcOrder?.idPayMP?.toString();
-
-      const refunded = new PaymentRefund(sdkMp);
-
-      const refundedMP = await refunded.create({
-        payment_id: paymentId?.toString()!,
-      });
-
-      if (!refundedMP) {
-        return res.status(400).json({
-          ok: false,
-          message:
-            "No se pudo procesar la cancelación del pago, comuniquese con PCinBOX",
-        });
-      }
-
-      // const slcSales = await prisma.sales.findMany({
-      //   where: {
-      //     orderId: idOrder,
-      //   },
-      // });
-
-      await prisma.order.update({
-        where: { idOrder: Number(idOrder) },
-        data: {
-          status: "cancelled",
-          updatedAt: new Date(),
-        },
-      });
-
-      await prisma.sales.updateMany({
-        data: {
-          status: "cancelled",
-        },
-        where: {
-          userId: Number(userId),
-          orderId: Number(idOrder),
-          //  idSale: { in: slcSales.map((s) => Number(s.idSale)) },
-        },
-      });
-
-      // const slcShipment = await prisma.shipments.findMany({
-      //   where: {
-      //     orderId: Number(idOrder),
-      //   },
-      // });
-
-      await prisma.shipments.updateMany({
-        data: {
-          status: "cancelado",
-          createdAt: new Date(),
-        },
-        where: {
-          // idShipment: {
-          //   in: slcShipment.map((s) => Number(s.idShipment)),
-          // },
-          orderId: Number(idOrder),
-        },
-      });
-
-      emitEvent("cancelledCompra", {
-        idOrder: Number(idOrder),
-        idUser: Number(userId),
-        status: "cancelado",
-      });
-
-      return res.status(200).json({
-        ok: true,
-        message: "Compra cancelada correctamente",
-        data: {
-          data: {
-            idOrder: Number(idOrder),
-            idUser: Number(userId),
-            status: "cancelado",
-          },
-        },
-      });
-    } else {
-      if (
-        slcOrder.pay_method == "tarjeta_de_credito" ||
-        slcOrder.pay_method == "tarjeta_de_debito"
-      ) {
-        const resp = await ApiOpenPay.get(
-          `/${process.env.MERCHANT_ID_OPENPAY}/charges?order_id=${idOrder}`,
-        );
-
-        console.log("resp de refund", resp.status);
-
-        if (resp.status == 200) {
-          const transactionId = resp.data[0]?.id;
-
-          await ApiOpenPay.post(
-            `/${process.env.MERCHANT_ID_OPENPAY}/charges/${transactionId}/refund`,
-            {
-              description: "Reembolso solicitado por el cliente",
-            },
-          );
-
-          // if (refund.data?.refund?.status === "completed") {
-          // Actualiza order
-          const orderUpdate = await prisma.order.updateMany({
-            where: { idOrder: idOrder },
-            data: { status: "cancelled", updatedAt: new Date() },
-          });
-
-          // Actualiza sales
-          const salesUpdate = await prisma.sales.updateMany({
-            where: { orderId: idOrder },
-            data: { status: "cancelled" },
-          });
-
-          // Actualiza shipments
-          const shipmentsUpdate = await prisma.shipments.updateMany({
-            where: { orderId: Number(idOrder) },
-            data: { status: "cancelado" },
-          });
-
-          emitEvent("cancelledCompra", {
-            idOrder: Number(idOrder),
-            idUser: Number(userId),
-            status: "cancelado",
-          });
-
-          return res.status(200).json({
-            ok: true,
-            message: "Compra cancelada correctamente",
-            data: {
-              data: {
-                idOrder: Number(idOrder),
-                idUser: Number(userId),
-                status: "cancelado",
-              },
-            },
-          });
-          //}
-        }
-      } else {
-        // const slcSales = await prisma.sales.findMany({
-        //   where: {
-        //     orderId: idOrder,
-        //   },
-        // });
-
-        await prisma.order.update({
-          where: { idOrder: Number(idOrder) },
-          data: {
-            status: "cancelled",
-            updatedAt: new Date(),
-          },
-        });
-
-        await prisma.sales.updateMany({
-          data: {
-            status: "cancelled",
-          },
-          where: {
-            userId: Number(userId),
-            orderId: Number(idOrder),
-            //  idSale: { in: slcSales.map((s) => Number(s.idSale)) },
-          },
-        });
-
-        // const slcShipment = await prisma.shipments.findMany({
-        //   where: {
-        //     orderId: Number(idOrder),
-        //   },
-        // });
-
-        await prisma.shipments.updateMany({
-          data: {
-            status: "cancelado",
-            createdAt: new Date(),
-          },
-          where: {
-            //  idShipment: { in: slcShipment.map((s) => Number(s.idShipment)) },
-            orderId: Number(idOrder),
-          },
-        });
-
-        emitEvent("cancelledCompra", {
-          idOrder: Number(idOrder),
-          idUser: Number(userId),
-          status: "cancelado",
-        });
-
-        return res.status(200).json({
-          ok: true,
-          message: "Compra cancelada correctamente",
-          data: {
-            data: {
-              idOrder: Number(idOrder),
-              idUser: Number(userId),
-              status: "cancelado",
-            },
-          },
-        });
-
-        // const history = await prisma.$queryRawUnsafe(
-        //   querySalesWithStatus(userId)
-        // );
-      }
-    }
+    return res.status(200).json({
+      ok: true,
+      message: "Compra cancelada correctamente",
+      data: { data: result },
+    });
   } catch (error: any) {
-    return res.status(500).json({
+    const statusCode = error.message?.includes("No es posible") ? 409 : 500;
+    return res.status(statusCode).json({
       ok: false,
-      message: "Error interno del servidor",
-      error: error.message,
+      message: error.message || "Error interno del servidor",
     });
   }
 };
