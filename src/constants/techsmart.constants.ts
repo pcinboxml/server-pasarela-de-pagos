@@ -1,4 +1,4 @@
-export const TECHSMART_PROVIDER_ID = 2;
+export { TECHSMART_PROVIDER_ID } from "@pcinbox/core";
 
 /** Sucursales TechSmart habilitadas para checkout. */
 export const TECHSMART_BRANCH_NAMES = ["GDL"] as const;
