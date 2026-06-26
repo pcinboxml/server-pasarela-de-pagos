@@ -1,4 +1,4 @@
-export const DICOTECH_PROVIDER_ID = 3;
+export { DICOTECH_PROVIDER_ID } from "@pcinbox/core";
 
 /** Máximo de ítems por petición get-product / get-product-sheet (guía Zegucom). */
 export const DICOTECH_GET_PRODUCT_BATCH_SIZE = 50;
