@@ -3,7 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.TECHSMART_HOME_DELIVERY_METHODS = exports.TECHSMART_WS_TIMEOUT_MS = exports.TECHSMART_SOAP_NAMESPACE = exports.TECHSMART_PEDIDO_XSD_URL = exports.TECHSMART_PEDIDO_NS = exports.TECHSMART_WS_DEFAULT_URL = exports.TECHSMART_DISABLED_BRANCH_NAMES = exports.TECHSMART_BRANCH_NAMES = exports.TECHSMART_PROVIDER_ID = void 0;
 exports.normalizeBranchName = normalizeBranchName;
 exports.isTechSmartBranchDisabled = isTechSmartBranchDisabled;
-exports.TECHSMART_PROVIDER_ID = 2;
+var core_1 = require("@pcinbox/core");
+Object.defineProperty(exports, "TECHSMART_PROVIDER_ID", { enumerable: true, get: function () { return core_1.TECHSMART_PROVIDER_ID; } });
 /** Sucursales TechSmart habilitadas para checkout. */
 exports.TECHSMART_BRANCH_NAMES = ["GDL"];
 /** Sucursales TechSmart no disponibles para compra. */
