@@ -1,4 +1,4 @@
-export declare const TECHSMART_PROVIDER_ID = 2;
+export { TECHSMART_PROVIDER_ID } from "@pcinbox/core";
 /** Sucursales TechSmart habilitadas para checkout. */
 export declare const TECHSMART_BRANCH_NAMES: readonly ["GDL"];
 /** Sucursales TechSmart no disponibles para compra. */
