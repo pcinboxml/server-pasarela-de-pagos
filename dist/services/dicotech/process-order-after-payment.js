@@ -1,19 +1,18 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.orderHasDicotechProducts = orderHasDicotechProducts;
+exports.orderHasDicotechProducts = void 0;
 exports.processDicotechOrderAfterPayment = processDicotechOrderAfterPayment;
 const dicotech_constants_1 = require("../../constants/dicotech.constants");
 const dicotech_logger_util_1 = require("../../utils/dicotech-logger.util");
+const core_1 = require("@pcinbox/core");
+Object.defineProperty(exports, "orderHasDicotechProducts", { enumerable: true, get: function () { return core_1.orderHasDicotechProducts; } });
 const dicotech_order_service_1 = require("./dicotech-order.service");
-function orderHasDicotechProducts(sales) {
-    return sales.some((sale) => Number(sale.products?.providerId) === dicotech_constants_1.DICOTECH_PROVIDER_ID);
-}
 async function processDicotechOrderAfterPayment(orderId, sales, shipments) {
     (0, dicotech_logger_util_1.logDicotechService)("processDicotechOrderAfterPayment", "in", {
         orderId,
         dicotechLines: sales.filter((sale) => Number(sale.products?.providerId) === dicotech_constants_1.DICOTECH_PROVIDER_ID).length,
     });
-    if (!orderHasDicotechProducts(sales)) {
+    if (!(0, core_1.orderHasDicotechProducts)(sales)) {
         (0, dicotech_logger_util_1.logDicotechService)("processDicotechOrderAfterPayment", "out", {
             orderId,
             skipped: true,
