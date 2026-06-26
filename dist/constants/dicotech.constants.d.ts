@@ -1,4 +1,4 @@
-export declare const DICOTECH_PROVIDER_ID = 3;
+export { DICOTECH_PROVIDER_ID } from "@pcinbox/core";
 /** Máximo de ítems por petición get-product / get-product-sheet (guía Zegucom). */
 export declare const DICOTECH_GET_PRODUCT_BATCH_SIZE = 50;
 /** Máximo de líneas por create-purchase (misma regla de lote que consultas). */
