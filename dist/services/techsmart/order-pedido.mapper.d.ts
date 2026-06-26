@@ -37,10 +37,12 @@ type OrderUser = {
     billing: {
         companyName: string | null;
         rfc: string | null;
+        cfdi: string | null;
     }[];
 };
 export type PcinboxOrderForTechSmart = {
     idOrder: bigint | number;
+    requiredFactura?: number | null;
     sales: OrderSaleItem[];
     shipments: OrderShipment[];
     users: OrderUser;
