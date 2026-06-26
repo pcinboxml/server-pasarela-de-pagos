@@ -3,18 +3,28 @@ type MercadoPagoPreferenceUrls = {
     sandbox_init_point?: string | null;
 };
 /**
- * Checkout Pro (regla MP):
- * - SÍ: credenciales de la pestaña "Producción" (APP_USR-...) + usuarios de prueba.
- * - NO: credenciales "Test" (prefijo TEST-).
+ * Checkout Pro (Mercado Pago):
+ * - Válido: APP_USR-... del vendedor de prueba (pestaña Producción en Tu integración).
+ * - Obsoleto para Checkout Pro: prefijo TEST- (credenciales antiguas de la pestaña Test).
  *
- * En local, APP_USR del vendedor DE PRUEBA va en MP_TEST_ACCESS_TOKEN (MP_CHECKOUT_TEST=true).
- * APP_USR de la cuenta real de PCinBOX solo cuando el comprador también es real.
+ * MP_ACCESS_TOKEN acepta APP_USR de prueba o de producción real.
+ * MP_TEST_ACCESS_TOKEN es opcional (alias cuando MP_CHECKOUT_TEST=true).
  */
 export declare function isMercadoPagoSandbox(): boolean;
 export declare function getMercadoPagoAccessToken(): string;
-export declare function isMercadoPagoCheckoutTestMode(): boolean;
+export declare function hasMercadoPagoAccessToken(): boolean;
+export declare function getMercadoPagoCredentialKind(): string;
+/** Prefijo TEST- (credenciales antiguas). APP_USR- también es válido en Mercado de pruebas. */
+export declare function isMercadoPagoLegacyTestAccessToken(token?: string): boolean;
+/** @deprecated Usar isMercadoPagoLegacyTestAccessToken */
 export declare function isMercadoPagoTestAccessToken(token?: string): boolean;
+/**
+ * Checkout con usuarios/tarjetas de prueba.
+ * En local se activa automáticamente si hay token; en prod solo con MP_CHECKOUT_TEST=true.
+ */
+export declare function isMercadoPagoCheckoutTestMode(): boolean;
 export declare function assertMercadoPagoProductionCredentials(): void;
+export declare function shouldUseMercadoPagoSandboxCheckoutUrl(): boolean;
 export declare function resolveMercadoPagoCheckoutUrl(preference: MercadoPagoPreferenceUrls): string;
 export declare function getAppClientBaseUrl(): string;
 export declare function getPasarelaPublicBaseUrl(): string;
@@ -46,8 +56,11 @@ export declare function buildMercadoPagoPreferenceReturnConfig(): {
     auto_return?: "approved";
 };
 export declare function getMercadoPagoRuntimeSummary(): {
+    hasToken: boolean;
+    credentialKind: string;
+    checkoutTest: boolean;
     sandbox: boolean;
-    testToken: boolean;
+    legacyTestPrefix: boolean;
     webhookUrl: string;
     backUrl: string;
 };
