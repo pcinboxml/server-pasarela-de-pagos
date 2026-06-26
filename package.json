@@ -26,7 +26,6 @@
     "@types/nodemailer": "^7.0.9",
     "@types/nodemon": "^1.19.6",
     "@types/openpay": "^1.0.4",
-    "@types/stripe": "^8.0.416",
     "dotenv-cli": "^10.0.0",
     "dotenv-flow": "^4.1.0",
     "nodemon": "^3.1.10",
@@ -35,6 +34,8 @@
     "typescript": "^5.9.2"
   },
   "dependencies": {
+    "@ioredis/commands": "^1.1.1",
+    "@pcinbox/core": "file:../pcinbox-core",
     "@prisma/client": "^6.16.1",
     "@sendgrid/mail": "^8.1.6",
     "@types/body-parser": "^1.19.6",
@@ -44,12 +45,14 @@
     "@types/socket.io": "^3.0.1",
     "axios": "^1.12.2",
     "body-parser": "^2.2.0",
+    "bullmq": "^5.34.0",
     "bwip-js": "^4.7.0",
     "chrome-aws-lambda": "^10.1.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "ejs": "^3.1.10",
     "express": "^5.1.0",
+    "ioredis": "^5.6.0",
     "jsonwebtoken": "^9.0.2",
     "luxon": "^3.7.2",
     "mercadopago": "^2.9.0",
@@ -60,7 +63,6 @@
     "puppeteer": "^24.34.0",
     "puppeteer-core": "^10.4.0",
     "socket.io": "^4.8.1",
-    "stripe": "^18.5.0",
     "uuid": "^13.0.0"
   }
 }
