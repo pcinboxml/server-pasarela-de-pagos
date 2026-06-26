@@ -92,7 +92,11 @@ export function blockMaliciousProbePaths(
 }
 
 export const webhookPathRateLimiter = createPathPrefixRateLimiter(
-  ["/api/v1/mercadopago/webhookmp", "/api/v1/openpay/webhookopenpay"],
+  [
+    "/api/v1/mercadopago/webhookmp",
+    "/api/v1/openpay/webhookopenpay",
+    "/api/v1/openpay/WebhookOpenPay",
+  ],
   webhookRateLimiter,
 );
 
@@ -102,8 +106,10 @@ export const strictApiPathRateLimiter = createPathPrefixRateLimiter(
     "/api/v1/openpay/generatelinkopenpay",
     "/api/v1/openpay/retrypaymentopenpay",
     "/api/v1/mercadopago/preferencepago",
-    "/api/v1/stripe/paymentwithcard",
-    "/api/v1/stripe/savecard",
+    "/api/v1/orders/cancelorder",
+    "/api/v1/orders/cancancelorder",
+    "/api/v1/orders/admin/cancelorder",
+    "/api/v1/orders/admin/cancancelorder",
   ],
   strictRateLimiter,
 );
