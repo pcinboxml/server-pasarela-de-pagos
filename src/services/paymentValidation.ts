@@ -4,6 +4,7 @@ import {
   type GroupShippingEligibility,
   validateAddressForShippingMethod,
 } from "./shipping-eligibility.service";
+import { getProviderLabel } from "@pcinbox/core";
 import { isCarrierShippingProvider, isPcinboxProvider } from "../constants/shipping.constants";
 
 const TARIFAS_PAQUETE_EXPRESS = [
@@ -47,19 +48,12 @@ export type DeliveryProductGroup = {
   products: any[];
 };
 
-const PROVIDER_LABELS: Record<number, string> = {
-  1: "PCInBOX",
-  2: "TechSmart",
-  3: "Dicotech",
-};
-
 function buildGroupLabel(group: {
   providerId: number;
   storeId: string;
   products: any[];
 }): string {
-  const provider =
-    PROVIDER_LABELS[group.providerId] || `Proveedor ${group.providerId}`;
+  const provider = getProviderLabel(group.providerId);
   const storeLabel =
     group.storeId && group.storeId !== "null"
       ? `sucursal ${group.storeId}`
