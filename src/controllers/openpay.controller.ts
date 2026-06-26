@@ -873,6 +873,11 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
         //     }),
         // );
 
+        // --- Dicotech: create-purchase / set-tracking deshabilitado temporalmente ---
+        console.warn(
+          `[dicotech] OpenPay orden ${orderId}: ${itemsProviderDicotech.length} línea(s) Dicotech sin enviar a API.`,
+        );
+        /*
         if (itemsProviderDicotech.length > 0) {
           //Solo para productos del proveedor 3 (DicoTech)
           const requests = itemsProviderDicotech.map((item) =>
@@ -979,6 +984,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
             }
           });
         }
+        */
       } catch (error: any) {
         console.error(
           "Error en lógica post-transacción con Dicotech:",

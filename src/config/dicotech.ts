@@ -3,6 +3,11 @@ import dotenv from "dotenv";
 
 dotenv.config({ path: ".env.prod" });
 
+/**
+ * API Dicotech/Zegucom deshabilitada temporalmente.
+ * El cliente HTTP real queda comentado para no enviar peticiones externas.
+ */
+/*
 export const clientDico = axios.create({
   baseURL: process.env?.BASE_URL_API_DICOTECH || "",
   headers: {
@@ -24,6 +29,24 @@ clientDico.interceptors.request.use((config) => {
   }
   return config;
 });
+*/
+
+export const clientDico = {
+  post: async (url: string) => {
+    console.warn(
+      `[dicotech] Llamada bloqueada (${url}): API Dicotech deshabilitada temporalmente.`,
+    );
+    return {
+      status: 503,
+      data: {
+        response: {
+          result: false,
+          message: "API Dicotech deshabilitada temporalmente",
+        },
+      },
+    };
+  },
+} as unknown as ReturnType<typeof axios.create>;
 
 export const BRANCHES_DICO: { id: number; name: string }[] = [
   { id: 4, name: "Arboledas" },

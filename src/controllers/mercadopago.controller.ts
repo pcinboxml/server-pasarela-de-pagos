@@ -549,6 +549,11 @@ export const webHookMP = async (req: Request, res: Response) => {
               }),
           );
 
+          // --- Dicotech: create-purchase / set-tracking deshabilitado temporalmente ---
+          console.warn(
+            `[dicotech] MercadoPago orden ${slcOrder?.idOrder}: ${itemsProviderDicotech.length} línea(s) Dicotech sin enviar a API.`,
+          );
+          /*
           if (itemsProviderDicotech.length > 0) {
             const requests = itemsProviderDicotech.map((item) =>
               clientDico.post("/services/create-purchase", {
@@ -654,6 +659,7 @@ export const webHookMP = async (req: Request, res: Response) => {
               }
             });
           }
+          */
         } catch (error: any) {
           console.error(
             "Error en lógica post-transacción con Dicotech:",
