@@ -5,10 +5,10 @@ exports.validateCheckoutStockForItems = validateCheckoutStockForItems;
 exports.validateCheckoutStockForOrderSales = validateCheckoutStockForOrderSales;
 exports.shouldBlockCheckoutOnStockError = shouldBlockCheckoutOnStockError;
 exports.validateOrderStockBeforeWebhookFulfillment = validateOrderStockBeforeWebhookFulfillment;
-const dicotech_constants_1 = require("../constants/dicotech.constants");
-Object.defineProperty(exports, "DICOTECH_PROVIDER_ID", { enumerable: true, get: function () { return dicotech_constants_1.DICOTECH_PROVIDER_ID; } });
+const core_1 = require("@pcinbox/core");
+Object.defineProperty(exports, "DICOTECH_PROVIDER_ID", { enumerable: true, get: function () { return core_1.DICOTECH_PROVIDER_ID; } });
+Object.defineProperty(exports, "TECHSMART_PROVIDER_ID", { enumerable: true, get: function () { return core_1.TECHSMART_PROVIDER_ID; } });
 const techsmart_constants_1 = require("../constants/techsmart.constants");
-Object.defineProperty(exports, "TECHSMART_PROVIDER_ID", { enumerable: true, get: function () { return techsmart_constants_1.TECHSMART_PROVIDER_ID; } });
 const techsmart_logger_util_1 = require("../utils/techsmart-logger.util");
 const prismaClient_1 = require("../db/prismaClient");
 const paymentValidation_1 = require("./paymentValidation");
@@ -24,11 +24,6 @@ class CheckoutStockValidationError extends Error {
     }
 }
 exports.CheckoutStockValidationError = CheckoutStockValidationError;
-/** 1 = PCInBOX (stock BD), 2 = TechSmart (WS), 3 = Dicotech (API Zegucom) */
-const PCINBOX_PROVIDER_ID = 1;
-function filterItemsByProvider(items, providerId) {
-    return items.filter((item) => Number(item.providerId) === providerId);
-}
 /** providerId e idProductExt desde BD — no confiar en el payload del cliente. */
 async function resolveCheckoutStockItemsFromDb(items) {
     if (items.length === 0) {
@@ -99,7 +94,7 @@ async function validateTechSmartBranchesForCheckoutItems(items) {
     (0, techsmart_logger_util_1.logTechSmartService)("validateTechSmartBranchesForCheckoutItems", "in", {
         items,
     });
-    const techSmartItems = filterItemsByProvider(items, techsmart_constants_1.TECHSMART_PROVIDER_ID);
+    const techSmartItems = (0, core_1.filterItemsByProvider)(items, core_1.TECHSMART_PROVIDER_ID);
     if (techSmartItems.length === 0) {
         return;
     }
@@ -133,17 +128,27 @@ async function validateTechSmartBranchesForCheckoutItems(items) {
     });
 }
 async function validateStockByActiveProviders(resolvedItems, activeProviderIds, context) {
-    if (activeProviderIds.has(PCINBOX_PROVIDER_ID)) {
-        await validatePcinboxStockForCheckoutItems(filterItemsByProvider(resolvedItems, PCINBOX_PROVIDER_ID));
-    }
-    if (activeProviderIds.has(techsmart_constants_1.TECHSMART_PROVIDER_ID)) {
-        const techSmartItems = filterItemsByProvider(resolvedItems, techsmart_constants_1.TECHSMART_PROVIDER_ID);
-        await validateTechSmartBranchesForCheckoutItems(techSmartItems);
-        await (0, stock_validation_service_2.validateTechSmartStockForCheckoutItems)(techSmartItems, context);
-    }
-    if (activeProviderIds.has(dicotech_constants_1.DICOTECH_PROVIDER_ID)) {
-        console.log(`[dicotech] Validando stock para ${filterItemsByProvider(resolvedItems, dicotech_constants_1.DICOTECH_PROVIDER_ID).length} línea(s)`);
-        await (0, stock_validation_service_1.validateDicotechStockForCheckoutItems)(filterItemsByProvider(resolvedItems, dicotech_constants_1.DICOTECH_PROVIDER_ID));
+    for (const providerId of activeProviderIds) {
+        if (!(0, core_1.isKnownProviderId)(providerId)) {
+            continue;
+        }
+        const providerItems = (0, core_1.filterItemsByProvider)(resolvedItems, providerId);
+        if (providerItems.length === 0) {
+            continue;
+        }
+        if (providerId === core_1.PCINBOX_PROVIDER_ID) {
+            await validatePcinboxStockForCheckoutItems(providerItems);
+            continue;
+        }
+        if (providerId === core_1.TECHSMART_PROVIDER_ID) {
+            await validateTechSmartBranchesForCheckoutItems(providerItems);
+            await (0, stock_validation_service_2.validateTechSmartStockForCheckoutItems)(providerItems, context);
+            continue;
+        }
+        if (providerId === core_1.DICOTECH_PROVIDER_ID) {
+            console.log(`[dicotech] Validando stock para ${providerItems.length} línea(s)`);
+            await (0, stock_validation_service_1.validateDicotechStockForCheckoutItems)(providerItems);
+        }
     }
 }
 async function validateCheckoutStockForItems(items, context) {
