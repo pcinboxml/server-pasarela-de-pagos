@@ -335,6 +335,7 @@ export async function generarPedidoFromOrder(
     sessionId?: string;
     sendToWs?: boolean;
     failSilently?: boolean;
+    autoFulfill?: boolean;
   } = {},
 ) {
   logTechSmartService("generarPedidoFromOrder", "in", { idOrder, options });
@@ -392,6 +393,24 @@ export async function generarPedidoFromOrder(
         where: { orderId: BigInt(idOrder) },
         data: { status: "procesando" },
       });
+    }
+
+    const refreshedRecord = await loadOrderForTechSmart(idOrder);
+    const techsmartOrder = refreshedRecord.techsmart_orders
+      ? serializeTechsmartOrder(refreshedRecord.techsmart_orders)
+      : null;
+
+    if (!options.autoFulfill) {
+      const result = {
+        idOrder,
+        folioPedido,
+        xmlPedido: existingRecord?.xmlPedido || preview.xmlPedido,
+        pedido: preview.pedido,
+        techsmartOrder,
+        pendingAdminSteps: ["linkGuide", "invoice"] as const,
+      };
+      logTechSmartService("generarPedidoFromOrder", "out", result);
+      return result;
     }
 
     const trackingAssignments = await assignTrackingForTechSmartShipments(idOrder);
