@@ -1,3 +1,5 @@
+import { orderHasDicotechProducts } from "@pcinbox/core";
+export { orderHasDicotechProducts };
 type SaleRow = {
     productId: bigint | number;
     shipmentId?: bigint | number | null;
@@ -23,11 +25,6 @@ type ShipmentRow = {
     shipping_method?: string | null;
     trackingNumber?: string | null;
 };
-export declare function orderHasDicotechProducts(sales: Array<{
-    products?: {
-        providerId?: bigint | number | null;
-    } | null;
-}>): boolean;
 export declare function processDicotechOrderAfterPayment(orderId: number, sales: SaleRow[], shipments: ShipmentRow[]): Promise<{
     ok: true;
     skipped: true;
@@ -57,5 +54,4 @@ export declare function processDicotechOrderAfterPayment(orderId: number, sales:
     error: string;
     skipped?: never;
 }>;
-export {};
 //# sourceMappingURL=process-order-after-payment.d.ts.map
