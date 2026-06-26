@@ -14,11 +14,32 @@ export declare function generarPedidoFromOrder(idOrder: number, options?: BuildP
     sessionId?: string;
     sendToWs?: boolean;
     failSilently?: boolean;
+    autoFulfill?: boolean;
 }): Promise<{
     idOrder: number;
     pedido: import("../../interfaces/techsmart-pedido.interface").TechSmartPedidoTMMInput;
     xmlPedido: string;
     idProducts: number[];
+} | {
+    idOrder: number;
+    folioPedido: string;
+    xmlPedido: string;
+    pedido: import("../../interfaces/techsmart-pedido.interface").TechSmartPedidoTMMInput;
+    techsmartOrder: {
+        idTechsmartOrder: number;
+        idOrder: number;
+        folioPedido: string | null;
+        guiaPedido: string | null;
+        nombrePaqueteria: string | null;
+        folioFactura: string | null;
+        fechaFactura: string | null;
+        plazoFactura: string | null;
+        status: string;
+        wsError: string | null;
+        createdAt: Date;
+        updatedAt: Date;
+    } | null;
+    pendingAdminSteps: readonly ["linkGuide", "invoice"];
 } | {
     idOrder: number;
     folioPedido: string;
