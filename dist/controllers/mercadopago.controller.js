@@ -1,4 +1,7 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.checkoutReturnRedirect = exports.getPaymentById = exports.webHookMP = exports.preferencePago = void 0;
 exports.reconcileMercadoPagoPayment = reconcileMercadoPagoPayment;
@@ -6,15 +9,15 @@ const mercadopago_1 = require("mercadopago");
 const prismaClient_1 = require("../db/prismaClient");
 const socket_handler_1 = require("./../socket/socket.handler");
 const mercadopago_2 = require("../config/mercadopago");
-const process_order_after_payment_1 = require("../services/dicotech/process-order-after-payment");
-const utils_1 = require("../services/utils");
+const crypto_1 = __importDefault(require("crypto"));
+const post_payment_dispatch_service_1 = require("../services/post-payment-dispatch.service");
+const webhook_dedup_service_1 = require("../services/webhook-dedup.service");
 const paymentValidation_1 = require("../services/paymentValidation");
+const order_shipment_service_1 = require("../services/order-shipment.service");
 const nodemailer_1 = require("./../config/nodemailer");
-const process_order_after_payment_2 = require("../services/techsmart/process-order-after-payment");
 const checkout_stock_validation_service_1 = require("../services/checkout-stock-validation.service");
 const stock_validation_service_1 = require("../services/dicotech/stock-validation.service");
 const techsmart_service_1 = require("../services/techsmart/techsmart.service");
-const shipment_tracking_service_1 = require("../services/shipment-tracking.service");
 const mercadopago_helpers_1 = require("../utils/mercadopago.helpers");
 const preferencePago = async (req, res) => {
     const { userId, amount, dataProduct, requiredFactura } = req.body;
@@ -38,15 +41,7 @@ const preferencePago = async (req, res) => {
         });
     }
     const roundedAmount = calculated.grandTotal;
-    let newDataPurchase = Object.entries(dataPurchase).map((d) => {
-        let key = d[0].toString().split("-");
-        let objData = d[1];
-        return {
-            storeId: key[0],
-            provider: key[1],
-            data: objData,
-        };
-    });
+    const newDataPurchase = (0, order_shipment_service_1.parsePurchaseGroupEntries)(dataPurchase);
     try {
         await (0, checkout_stock_validation_service_1.validateCheckoutStockForItems)(dataProduct.map((item) => ({
             idProduct: Number(item.idProduct),
@@ -150,34 +145,12 @@ const preferencePago = async (req, res) => {
                     idPreferenceMP: response.id.toString(),
                 },
             });
-            await prismaClient_1.prisma.sales.createMany({
-                data: dataProduct.map((item) => {
-                    const dbProd = productMap.get(Number(item.idProduct));
-                    return {
-                        productId: Number(item.idProduct),
-                        orderId: Number(order.idOrder),
-                        userId: Number(order.userId),
-                        quantity: Number(item.quantity),
-                        total: Number(dbProd?.price || item.price) * Number(item.quantity),
-                        status: "pending",
-                    };
-                }),
-            });
-            await prismaClient_1.prisma?.shipments?.createMany({
-                //Esta si
-                data: dataProduct?.map((item) => {
-                    const findStoreId = newDataPurchase?.find((ndp) => (0, utils_1.normalizeStoreId)(ndp?.storeId) ===
-                        (0, utils_1.normalizeStoreId)(item?.storeId));
-                    return {
-                        orderId: Number(order?.idOrder),
-                        addressId: findStoreId?.data?.idAddress ?? null,
-                        status: "procesando",
-                        storeId: (0, utils_1.normalizeStoreId)(findStoreId?.storeId),
-                        shipping_method: findStoreId?.data?.shipping_method ?? null,
-                        createdAt: new Date(),
-                        requireInsurance: findStoreId?.data?.seguroEnvio === true ? 1 : 0,
-                    };
-                }),
+            await (0, order_shipment_service_1.createOrderSalesAndShipments)({
+                orderId: Number(order.idOrder),
+                userId: Number(order.userId),
+                dataProduct,
+                productMap,
+                purchaseGroups: newDataPurchase,
             });
             const slcUser = await prismaClient_1.prisma.users.findFirst({
                 where: {
@@ -267,7 +240,7 @@ const preferencePago = async (req, res) => {
                 data: {
                     ...response,
                     checkout_url: (0, mercadopago_helpers_1.resolveMercadoPagoCheckoutUrl)(response),
-                    is_sandbox: (0, mercadopago_helpers_1.isMercadoPagoSandbox)(),
+                    is_sandbox: (0, mercadopago_helpers_1.shouldUseMercadoPagoSandboxCheckoutUrl)(),
                     idOrder: Number(order.idOrder),
                 },
             });
@@ -299,37 +272,43 @@ exports.preferencePago = preferencePago;
 const webHookMP = async (req, res) => {
     try {
         const event = req.body;
+        const xSignature = req.headers["x-signature"];
+        const xRequestId = req.headers["x-request-id"];
+        const dataID = event?.data?.id ?? event?.id;
+        const webhookSecret = process.env.MP_CLIENT_SECRET || process.env.MP_WEBHOOK_SECRET;
+        const verifyWebhook = process.env.MP_WEBHOOK_VERIFY !== "false" && Boolean(webhookSecret);
+        if (verifyWebhook) {
+            if (!xSignature || !xRequestId || !dataID) {
+                return res.status(400).send("Invalid request");
+            }
+            const signatureHeader = Array.isArray(xSignature)
+                ? xSignature[0] ?? ""
+                : String(xSignature ?? "");
+            const parts = signatureHeader.split(",").map((part) => part.trim());
+            let ts = "";
+            let hash = "";
+            for (const part of parts) {
+                const [key, value] = part.split("=");
+                if (key === "ts")
+                    ts = value ?? "";
+                if (key === "v1")
+                    hash = value ?? "";
+            }
+            const manifest = `id:${dataID};request-id:${xRequestId};ts:${ts};`;
+            const calculatedHash = crypto_1.default
+                .createHmac("sha256", webhookSecret)
+                .update(manifest)
+                .digest("hex");
+            if (calculatedHash !== hash) {
+                console.error("HMAC verification failed", {
+                    calculatedHash,
+                    hash,
+                    manifest,
+                });
+                return res.status(400).send("Invalid signature");
+            }
+        }
         console.log("event: ", event);
-        // const xSignature = req.headers["x-signature"];
-        // const xRequestId = req.headers["x-request-id"];
-        // const dataID = event?.id;
-        // if (!xSignature || !xRequestId || !dataID) {
-        //   return res.status(400).send("Invalid request");
-        // }
-        // const parts = !Array.isArray(xSignature)
-        //   ? xSignature.split(",").map((p: any) => p.trim())
-        //   : xSignature.map((p: any) => p.trim());
-        // let ts = "";
-        // let hash = "";
-        // for (const part of parts) {
-        //   const [key, value] = part.split("=");
-        //   if (key === "ts") ts = value;
-        //   if (key === "v1") hash = value;
-        // }
-        // const secret = process.env.MP_CLIENT_SECRET!;
-        // const manifest = `id:${dataID};request-id:${xRequestId};ts:${ts};`;
-        // const calculatedHash = crypto
-        //   .createHmac("sha256", secret)
-        //   .update(manifest)
-        //   .digest("hex");
-        // if (calculatedHash !== hash) {
-        //   console.error("HMAC verification failed", {
-        //     calculatedHash,
-        //     hash,
-        //     manifest,
-        //   });
-        //   return res.status(400).send("Invalid signature");
-        // }
         const isPaymentNotification = event?.type === "payment" ||
             (typeof event?.action === "string" &&
                 event.action.startsWith("payment.")) ||
@@ -345,6 +324,15 @@ const webHookMP = async (req, res) => {
         const respPayment = await payment.get({
             id: paymentId,
         });
+        const webhookDedup = await (0, webhook_dedup_service_1.registerWebhookEvent)({
+            gateway: "mercadopago",
+            eventId: (0, webhook_dedup_service_1.buildMercadoPagoWebhookEventId)(paymentId, event),
+            orderId: null,
+        });
+        if (webhookDedup === "duplicate") {
+            console.log(`[webhook][mercadopago] Evento duplicado ignorado para pago ${paymentId}`);
+            return res.sendStatus(200);
+        }
         const paymentRecord = respPayment;
         const preferenceIdFromPayment = (0, mercadopago_helpers_1.getMercadoPagoPaymentPreferenceId)(paymentRecord);
         const status = respPayment.status;
@@ -553,34 +541,15 @@ const webHookMP = async (req, res) => {
         });
         if (postPaymentContext) {
             const { idOrder, slcSales, slcShipment } = postPaymentContext;
-            try {
-                await (0, shipment_tracking_service_1.assignCarrierTrackingNumbersForOrder)(idOrder);
-            }
-            catch (trackingError) {
-                console.error("Error al asignar números de guía para la orden:", idOrder, trackingError);
-            }
-            try {
-                if ((0, process_order_after_payment_1.orderHasDicotechProducts)(slcSales)) {
-                    const dicoResult = await (0, process_order_after_payment_1.processDicotechOrderAfterPayment)(idOrder, slcSales, slcShipment);
-                    if (!dicoResult.ok) {
-                        console.warn(`[dicotech] Post-pago incompleto para orden ${idOrder}; pago y BD registrados.`, dicoResult);
-                    }
-                }
-            }
-            catch (error) {
-                console.error("Error inesperado en lógica post-transacción con Dicotech:", error instanceof Error ? error.message : error);
-            }
-            if ((0, process_order_after_payment_2.orderHasTechSmartProducts)(slcSales)) {
-                try {
-                    const tsResult = await (0, process_order_after_payment_2.processTechSmartOrderAfterPayment)(idOrder);
-                    if (!tsResult.ok) {
-                        console.warn(`[techsmart] Post-pago incompleto para orden ${idOrder}; pago y BD registrados.`, tsResult);
-                    }
-                }
-                catch (error) {
-                    console.error("Error inesperado en lógica post-transacción con TechSmart:", error instanceof Error ? error.message : error);
-                }
-            }
+            void (0, post_payment_dispatch_service_1.dispatchPostPaymentOrder)({
+                orderId: idOrder,
+                gateway: "mercadopago",
+                paymentReference: paymentId?.toString() ?? null,
+                sales: slcSales,
+                shipments: slcShipment,
+            }).catch((error) => {
+                console.error(`[post-payment] Error al despachar orden ${idOrder}:`, error instanceof Error ? error.message : error);
+            });
         }
         return res.status(200).send("OK");
     }
