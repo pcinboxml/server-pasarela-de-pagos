@@ -1,0 +1,1 @@
+{"version":3,"file":"orders.route.js","sourceRoot":"","sources":["../../src/routes/orders.route.ts"],"names":[],"mappings":";;AAAA,qCAAiC;AACjC,gGAGsD;AACtD,qEAAiE;AAEjE,MAAM,MAAM,GAAG,IAAA,gBAAM,GAAE,CAAC;AAExB,MAAM,CAAC,IAAI,CAAC,cAAc,EAAE,kCAAe,EAAE,2CAAW,CAAC,CAAC;AAC1D,MAAM,CAAC,IAAI,CAAC,iBAAiB,EAAE,kCAAe,EAAE,8CAAc,CAAC,CAAC;AAEhE,kBAAe,MAAM,CAAC"}
