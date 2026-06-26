@@ -1,6 +1,9 @@
 import { DICOTECH_PROVIDER_ID } from "../../constants/dicotech.constants";
 import { logDicotechService } from "../../utils/dicotech-logger.util";
+import { orderHasDicotechProducts } from "@pcinbox/core";
 import { fulfillDicotechOrderFromSales } from "./dicotech-order.service";
+
+export { orderHasDicotechProducts };
 
 type SaleRow = {
   productId: bigint | number;
@@ -26,14 +29,6 @@ type ShipmentRow = {
   shipping_method?: string | null;
   trackingNumber?: string | null;
 };
-
-export function orderHasDicotechProducts(
-  sales: Array<{ products?: { providerId?: bigint | number | null } | null }>,
-): boolean {
-  return sales.some(
-    (sale) => Number(sale.products?.providerId) === DICOTECH_PROVIDER_ID,
-  );
-}
 
 export async function processDicotechOrderAfterPayment(
   orderId: number,
