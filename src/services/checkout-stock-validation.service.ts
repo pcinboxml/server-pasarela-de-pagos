@@ -1,8 +1,11 @@
-import { DICOTECH_PROVIDER_ID } from "../constants/dicotech.constants";
 import {
-  isTechSmartBranchDisabled,
+  DICOTECH_PROVIDER_ID,
+  filterItemsByProvider,
+  isKnownProviderId,
+  PCINBOX_PROVIDER_ID,
   TECHSMART_PROVIDER_ID,
-} from "../constants/techsmart.constants";
+} from "@pcinbox/core";
+import { isTechSmartBranchDisabled } from "../constants/techsmart.constants";
 import { logTechSmartService } from "../utils/techsmart-logger.util";
 import { prisma } from "../db/prismaClient";
 import { getCheckoutProviderIdsFromProducts } from "./paymentValidation";
@@ -34,16 +37,6 @@ export class CheckoutStockValidationError extends Error {
     super(message);
     this.name = "CheckoutStockValidationError";
   }
-}
-
-/** 1 = PCInBOX (stock BD), 2 = TechSmart (WS), 3 = Dicotech (API Zegucom) */
-const PCINBOX_PROVIDER_ID = 1;
-
-function filterItemsByProvider(
-  items: CheckoutStockItem[],
-  providerId: number,
-): CheckoutStockItem[] {
-  return items.filter((item) => Number(item.providerId) === providerId);
 }
 
 /** providerId e idProductExt desde BD — no confiar en el payload del cliente. */
@@ -201,28 +194,33 @@ async function validateStockByActiveProviders(
   activeProviderIds: Set<number>,
   context?: CheckoutStockValidationContext,
 ): Promise<void> {
-  if (activeProviderIds.has(PCINBOX_PROVIDER_ID)) {
-    await validatePcinboxStockForCheckoutItems(
-      filterItemsByProvider(resolvedItems, PCINBOX_PROVIDER_ID),
-    );
-  }
+  for (const providerId of activeProviderIds) {
+    if (!isKnownProviderId(providerId)) {
+      continue;
+    }
 
-  if (activeProviderIds.has(TECHSMART_PROVIDER_ID)) {
-    const techSmartItems = filterItemsByProvider(
-      resolvedItems,
-      TECHSMART_PROVIDER_ID,
-    );
-    await validateTechSmartBranchesForCheckoutItems(techSmartItems);
-    await validateTechSmartStockForCheckoutItems(techSmartItems, context);
-  }
+    const providerItems = filterItemsByProvider(resolvedItems, providerId);
+    if (providerItems.length === 0) {
+      continue;
+    }
 
-  if (activeProviderIds.has(DICOTECH_PROVIDER_ID)) {
-    console.log(
-      `[dicotech] Validando stock para ${filterItemsByProvider(resolvedItems, DICOTECH_PROVIDER_ID).length} línea(s)`,
-    );
-    await validateDicotechStockForCheckoutItems(
-      filterItemsByProvider(resolvedItems, DICOTECH_PROVIDER_ID),
-    );
+    if (providerId === PCINBOX_PROVIDER_ID) {
+      await validatePcinboxStockForCheckoutItems(providerItems);
+      continue;
+    }
+
+    if (providerId === TECHSMART_PROVIDER_ID) {
+      await validateTechSmartBranchesForCheckoutItems(providerItems);
+      await validateTechSmartStockForCheckoutItems(providerItems, context);
+      continue;
+    }
+
+    if (providerId === DICOTECH_PROVIDER_ID) {
+      console.log(
+        `[dicotech] Validando stock para ${providerItems.length} línea(s)`,
+      );
+      await validateDicotechStockForCheckoutItems(providerItems);
+    }
   }
 }
 
