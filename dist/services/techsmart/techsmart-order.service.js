@@ -273,6 +273,22 @@ async function generarPedidoFromOrder(idOrder, options = {}) {
                 data: { status: "procesando" },
             });
         }
+        const refreshedRecord = await loadOrderForTechSmart(idOrder);
+        const techsmartOrder = refreshedRecord.techsmart_orders
+            ? serializeTechsmartOrder(refreshedRecord.techsmart_orders)
+            : null;
+        if (!options.autoFulfill) {
+            const result = {
+                idOrder,
+                folioPedido,
+                xmlPedido: existingRecord?.xmlPedido || preview.xmlPedido,
+                pedido: preview.pedido,
+                techsmartOrder,
+                pendingAdminSteps: ["linkGuide", "invoice"],
+            };
+            (0, techsmart_logger_util_1.logTechSmartService)("generarPedidoFromOrder", "out", result);
+            return result;
+        }
         const trackingAssignments = await assignTrackingForTechSmartShipments(idOrder);
         const recipientName = `${order.users.name} ${order.users.lastname || ""}`.trim() || "CONTACTO PCINBOX";
         const fulfillment = await linkGuidesAndInvoice({
