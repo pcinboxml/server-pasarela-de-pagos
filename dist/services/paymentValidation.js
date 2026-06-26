@@ -9,6 +9,7 @@ exports.calculateOrderQuote = calculateOrderQuote;
 exports.calculateOrderTotal = calculateOrderTotal;
 const prismaClient_1 = require("../db/prismaClient");
 const shipping_eligibility_service_1 = require("./shipping-eligibility.service");
+const core_1 = require("@pcinbox/core");
 const shipping_constants_1 = require("../constants/shipping.constants");
 const TARIFAS_PAQUETE_EXPRESS = [
     { max: 5, price: 303 },
@@ -17,13 +18,8 @@ const TARIFAS_PAQUETE_EXPRESS = [
 ];
 const ESTAFETA_SHIPPING_PRICE = 178.0;
 const INSURANCE_RATE_PER_1000 = 17.4;
-const PROVIDER_LABELS = {
-    1: "PCInBOX",
-    2: "TechSmart",
-    3: "Dicotech",
-};
 function buildGroupLabel(group) {
-    const provider = PROVIDER_LABELS[group.providerId] || `Proveedor ${group.providerId}`;
+    const provider = (0, core_1.getProviderLabel)(group.providerId);
     const storeLabel = group.storeId && group.storeId !== "null"
         ? `sucursal ${group.storeId}`
         : "sin sucursal asignada";
