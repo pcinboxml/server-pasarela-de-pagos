@@ -1,7 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DICOTECH_SUPPORT_EMAIL = exports.DICOTECH_DEFAULT_RATE_PER_MINUTE = exports.DICOTECH_SET_TRACKING_RATE_PER_HOUR = exports.DICOTECH_GET_PURCHASE_RATE_PER_MINUTE = exports.DICOTECH_CREATE_PURCHASE_RATE_PER_HOUR = exports.DICOTECH_GET_PRODUCT_SHEET_RATE_PER_MINUTE = exports.DICOTECH_GET_PRODUCT_RATE_PER_MINUTE = exports.DICOTECH_RATE_LIMIT_MAX_RETRIES = exports.DICOTECH_CREATE_PURCHASE_MAX_ITEMS = exports.DICOTECH_GET_PRODUCT_BATCH_SIZE = exports.DICOTECH_PROVIDER_ID = void 0;
-exports.DICOTECH_PROVIDER_ID = 3;
+var core_1 = require("@pcinbox/core");
+Object.defineProperty(exports, "DICOTECH_PROVIDER_ID", { enumerable: true, get: function () { return core_1.DICOTECH_PROVIDER_ID; } });
 /** Máximo de ítems por petición get-product / get-product-sheet (guía Zegucom). */
 exports.DICOTECH_GET_PRODUCT_BATCH_SIZE = 50;
 /** Máximo de líneas por create-purchase (misma regla de lote que consultas). */
