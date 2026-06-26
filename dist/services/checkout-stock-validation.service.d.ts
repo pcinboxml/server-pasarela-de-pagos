@@ -1,5 +1,4 @@
-import { DICOTECH_PROVIDER_ID } from "../constants/dicotech.constants";
-import { TECHSMART_PROVIDER_ID } from "../constants/techsmart.constants";
+import { DICOTECH_PROVIDER_ID, TECHSMART_PROVIDER_ID } from "@pcinbox/core";
 export type CheckoutStockItem = {
     idProduct: number;
     idProductExt?: string | null;
