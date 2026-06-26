@@ -2,9 +2,13 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.isMercadoPagoSandbox = isMercadoPagoSandbox;
 exports.getMercadoPagoAccessToken = getMercadoPagoAccessToken;
-exports.isMercadoPagoCheckoutTestMode = isMercadoPagoCheckoutTestMode;
+exports.hasMercadoPagoAccessToken = hasMercadoPagoAccessToken;
+exports.getMercadoPagoCredentialKind = getMercadoPagoCredentialKind;
+exports.isMercadoPagoLegacyTestAccessToken = isMercadoPagoLegacyTestAccessToken;
 exports.isMercadoPagoTestAccessToken = isMercadoPagoTestAccessToken;
+exports.isMercadoPagoCheckoutTestMode = isMercadoPagoCheckoutTestMode;
 exports.assertMercadoPagoProductionCredentials = assertMercadoPagoProductionCredentials;
+exports.shouldUseMercadoPagoSandboxCheckoutUrl = shouldUseMercadoPagoSandboxCheckoutUrl;
 exports.resolveMercadoPagoCheckoutUrl = resolveMercadoPagoCheckoutUrl;
 exports.getAppClientBaseUrl = getAppClientBaseUrl;
 exports.getPasarelaPublicBaseUrl = getPasarelaPublicBaseUrl;
@@ -18,44 +22,73 @@ exports.getMercadoPagoRuntimeSummary = getMercadoPagoRuntimeSummary;
 exports.buildMercadoPagoPreferencePaymentMethods = buildMercadoPagoPreferencePaymentMethods;
 exports.getMercadoPagoPaymentPreferenceId = getMercadoPagoPaymentPreferenceId;
 /**
- * Checkout Pro (regla MP):
- * - SÍ: credenciales de la pestaña "Producción" (APP_USR-...) + usuarios de prueba.
- * - NO: credenciales "Test" (prefijo TEST-).
+ * Checkout Pro (Mercado Pago):
+ * - Válido: APP_USR-... del vendedor de prueba (pestaña Producción en Tu integración).
+ * - Obsoleto para Checkout Pro: prefijo TEST- (credenciales antiguas de la pestaña Test).
  *
- * En local, APP_USR del vendedor DE PRUEBA va en MP_TEST_ACCESS_TOKEN (MP_CHECKOUT_TEST=true).
- * APP_USR de la cuenta real de PCinBOX solo cuando el comprador también es real.
+ * MP_ACCESS_TOKEN acepta APP_USR de prueba o de producción real.
+ * MP_TEST_ACCESS_TOKEN es opcional (alias cuando MP_CHECKOUT_TEST=true).
  */
 function isMercadoPagoSandbox() {
     return process.env.MP_SANDBOX === "true";
 }
 function getMercadoPagoAccessToken() {
-    const testMode = process.env.MP_CHECKOUT_TEST === "true";
-    const testToken = process.env.MP_TEST_ACCESS_TOKEN?.trim();
+    const testToken = process.env.MP_TEST_ACCESS_TOKEN?.trim() || "";
     const prodToken = process.env.MP_ACCESS_TOKEN?.trim() || "";
-    if (testMode && testToken) {
-        return testToken;
+    if (process.env.MP_CHECKOUT_TEST === "true") {
+        return testToken || prodToken;
     }
-    return prodToken;
+    return prodToken || testToken;
 }
-function isMercadoPagoCheckoutTestMode() {
-    return (process.env.MP_CHECKOUT_TEST === "true" &&
-        Boolean(process.env.MP_TEST_ACCESS_TOKEN?.trim()));
+function hasMercadoPagoAccessToken() {
+    return Boolean(getMercadoPagoAccessToken().trim());
 }
-function isMercadoPagoTestAccessToken(token) {
+function getMercadoPagoCredentialKind() {
+    const token = getMercadoPagoAccessToken().trim();
+    if (!token)
+        return "missing";
+    if (token.startsWith("APP_USR-"))
+        return "APP_USR";
+    if (token.startsWith("TEST-"))
+        return "TEST-";
+    return "custom";
+}
+/** Prefijo TEST- (credenciales antiguas). APP_USR- también es válido en Mercado de pruebas. */
+function isMercadoPagoLegacyTestAccessToken(token) {
     const value = (token ?? getMercadoPagoAccessToken() ?? "").trim();
     return value.startsWith("TEST-");
 }
+/** @deprecated Usar isMercadoPagoLegacyTestAccessToken */
+function isMercadoPagoTestAccessToken(token) {
+    return isMercadoPagoLegacyTestAccessToken(token);
+}
+/**
+ * Checkout con usuarios/tarjetas de prueba.
+ * En local se activa automáticamente si hay token; en prod solo con MP_CHECKOUT_TEST=true.
+ */
+function isMercadoPagoCheckoutTestMode() {
+    if (process.env.MP_CHECKOUT_TEST === "false")
+        return false;
+    if (process.env.MP_CHECKOUT_TEST === "true")
+        return hasMercadoPagoAccessToken();
+    if (process.env.NODE_ENV === "local")
+        return hasMercadoPagoAccessToken();
+    return false;
+}
 function assertMercadoPagoProductionCredentials() {
-    const token = getMercadoPagoAccessToken();
-    if (isMercadoPagoTestAccessToken(token)) {
-        throw new Error("Mercado Pago: el access token es TEST-. Para Checkout Pro usa credenciales de Producción (APP_USR-...) del vendedor de prueba o de tu cuenta real.");
-    }
+    const token = getMercadoPagoAccessToken().trim();
     if (!token) {
-        throw new Error("Mercado Pago: falta MP_ACCESS_TOKEN o MP_TEST_ACCESS_TOKEN.");
+        throw new Error("Mercado Pago: falta MP_ACCESS_TOKEN.");
+    }
+    if (isMercadoPagoLegacyTestAccessToken(token)) {
+        throw new Error("Mercado Pago: el access token usa el prefijo obsoleto TEST-. Usa credenciales APP_USR- del vendedor de prueba (Tu integración → Cuentas de prueba → Producción).");
     }
 }
+function shouldUseMercadoPagoSandboxCheckoutUrl() {
+    return isMercadoPagoSandbox() || isMercadoPagoCheckoutTestMode();
+}
 function resolveMercadoPagoCheckoutUrl(preference) {
-    if (isMercadoPagoSandbox()) {
+    if (shouldUseMercadoPagoSandboxCheckoutUrl()) {
         return (preference.sandbox_init_point?.trim() ||
             preference.init_point?.trim() ||
             "");
@@ -159,8 +192,11 @@ function buildMercadoPagoPreferenceReturnConfig() {
 }
 function getMercadoPagoRuntimeSummary() {
     return {
+        hasToken: hasMercadoPagoAccessToken(),
+        credentialKind: getMercadoPagoCredentialKind(),
+        checkoutTest: isMercadoPagoCheckoutTestMode(),
         sandbox: isMercadoPagoSandbox(),
-        testToken: isMercadoPagoTestAccessToken(),
+        legacyTestPrefix: isMercadoPagoLegacyTestAccessToken(),
         webhookUrl: getMercadoPagoWebhookUrl(),
         backUrl: buildMercadoPagoReturnUrl(),
     };
