@@ -12,6 +12,7 @@ import {
   updateStatusShipByOrden,
   updateStatusPayByOrden,
 } from "../controllers/openpay.controller";
+import { canCancelOrder } from "../controllers/order-cancellation.controller";
 
 import { MiddleAuthRoute } from "../middleware/index.middleware";
 
@@ -28,6 +29,7 @@ router.post(
   MiddleAuthRoute,
   cancelledPaymantOpenPay,
 );
+router.post("/canCancelOrder", MiddleAuthRoute, canCancelOrder);
 
 router.post(
   "/changeStatusShipOrdenInvitado",
