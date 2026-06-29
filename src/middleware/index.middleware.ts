@@ -45,12 +45,16 @@ export const MiddleAuthRoute = async (
         });
 
         req.idUser = slcUser?.idUser;
+        if (!req.idUser) {
+          return res.status(401).json({ message: "Usuario no encontrado" });
+        }
         next();
         return;
       }
       req.idUser = decoded.idUser;
-      next();
-      return;
+      if (!req.idUser) {
+        return res.status(401).json({ message: "Usuario no autenticado" });
+      }
     } else {
       return res.status(401).json({ message: "Token expirado o invalido" });
     }

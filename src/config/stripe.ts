@@ -1,8 +1,15 @@
-import Stripe from "stripe";
-import dotenv from "dotenv";
+/** Stripe deshabilitado — no se usa en este proyecto. */
+const stripeDisabled = (): never => {
+  throw new Error("Stripe está deshabilitado en este entorno");
+};
 
-dotenv.config({ path: ".env.prod" });
-
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "");
+const stripe = new Proxy(
+  {},
+  {
+    get() {
+      return stripeDisabled;
+    },
+  },
+);
 
 export default stripe;

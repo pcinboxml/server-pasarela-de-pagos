@@ -7,23 +7,52 @@ import { emitEvent, emitToEvent } from "./../socket/socket.handler";
 import { sdkMp } from "../config/mercadopago";
 import crypto from "crypto";
 import { PreferenceI } from "../interface/mp.interface";
-import { clientDico, BRANCHES_DICO } from "./../config/dicotech";
 import { generateNumberFromUUID, normalizeStoreId } from "../services/utils";
+import { validatePaymentAmount } from "../services/shippingCalculation.service";
+import CustomRequestI from "../interface/customrequest.interface";
 
 dotenv.config({ path: ".env.prod" });
 
-export const preferencePago = async (req: Request, res: Response) => {
-  const { userId, dataPurchase, amount, dataProduct, requiredFactura } =
-    req.body;
+function resolveAuthenticatedUserId(req: CustomRequestI, bodyUserId: unknown): number | null {
+  const authUserId = Number(req.idUser);
+  if (!authUserId || Number.isNaN(authUserId)) return null;
+  const requested = Number(bodyUserId);
+  if (requested && !Number.isNaN(requested) && requested !== authUserId) {
+    return null;
+  }
+  return authUserId;
+}
+
+export const preferencePago = async (req: CustomRequestI, res: Response) => {
+  const { dataPurchase, amount, dataProduct, requiredFactura } = req.body;
+  const userId = resolveAuthenticatedUserId(req, req.body?.userId);
 
   if (!userId || !dataPurchase || !dataProduct) {
-    return res.status(400).json({
+    return res.status(userId ? 400 : 403).json({
       ok: false,
-      message: "Faltan campos por enviar",
+      message: userId ? "Faltan campos por enviar" : "Usuario no autorizado",
     });
   }
 
-  const roundedAmount = Math.round(Number(amount) * 100) / 100;
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    return res.status(400).json({ ok: false, message: "Monto inválido" });
+  }
+
+  const roundedAmount = Math.round(numericAmount * 100) / 100;
+
+  const amountValidation = await validatePaymentAmount(
+    roundedAmount,
+    dataProduct,
+    dataPurchase,
+  );
+
+  if (!amountValidation.ok) {
+    return res.status(400).json({
+      ok: false,
+      message: amountValidation.message,
+    });
+  }
 
   let newDataPurchase = Object.entries(dataPurchase).map((d: any) => {
     let key = d[0].toString().split("-");
@@ -49,14 +78,28 @@ export const preferencePago = async (req: Request, res: Response) => {
   });
 
   try {
+    const shippingExtras = Math.round((amountValidation.shippingExtras ?? 0) * 100) / 100;
+
+    const mpItems = dataProduct.map((product: any) => ({
+      id: String(product?.idProduct),
+      title: product?.name,
+      quantity: Number(product?.quantity),
+      unit_price: Number(product?.price),
+    }));
+
+    const roundedExtras = shippingExtras;
+    if (roundedExtras > 0) {
+      mpItems.push({
+        id: "envio-seguro",
+        title: "Envío y seguro",
+        quantity: 1,
+        unit_price: roundedExtras,
+      });
+    }
+
     const response = await new Preference(sdkMp).create({
       body: {
-        items: dataProduct.map((product: any) => ({
-          id: String(product?.idProduct),
-          title: product?.name,
-          quantity: Number(product?.quantity),
-          unit_price: Number(product?.price),
-        })),
+        items: mpItems,
 
         payment_methods: {
           excluded_payment_types: [
@@ -70,6 +113,8 @@ export const preferencePago = async (req: Request, res: Response) => {
         },
 
         metadata: {
+          id_order: Number(order.idOrder),
+          id_user: Number(userId),
           idOrder: Number(order.idOrder),
           idUser: Number(userId),
         },
@@ -372,113 +417,107 @@ export const webHookMP = async (req: Request, res: Response) => {
     const paymentId = event.data.id.toString();
     const status = respPayment.status;
     const metadata = respPayment.metadata;
+    const orderIdMeta = Number(metadata?.id_order ?? metadata?.idOrder);
+    const userIdMeta = Number(metadata?.id_user ?? metadata?.idUser);
 
     // 🔕 Ignorar todo lo que no sea pago final
     if (!["approved", "paid"].includes(status!)) {
       return res.sendStatus(200);
     }
 
-    if (!metadata?.id_order || !metadata?.id_user) {
+    if (!orderIdMeta || !userIdMeta) {
       console.error("Metadata incompleta", metadata);
       return res.sendStatus(200);
     }
 
+    const paidAmount = Number(respPayment.transaction_amount ?? 0);
+    const slcOrderPreview = await prisma.order.findFirst({
+      where: { idOrder: orderIdMeta },
+      select: { totalAmount: true },
+    });
+
+    if (slcOrderPreview?.totalAmount != null) {
+      const expected = Math.round(Number(slcOrderPreview.totalAmount) * 100) / 100;
+      if (Math.abs(paidAmount - expected) > 0.05) {
+        console.error("Monto MP no coincide con orden", {
+          paidAmount,
+          expected,
+          orderId: orderIdMeta,
+        });
+        return res.sendStatus(200);
+      }
+    }
+
     let dataNewStock: any[] = [];
 
-    await prisma.$transaction(async (tx) => {
-      const slcBranches = await prisma?.branches?.findMany();
-      // 🔐 CANDADO REAL (ANTI DUPLICADOS)
+    const resolveStatusPay = () =>
+      respPayment.status == "rejected"
+        ? "rejected"
+        : respPayment.status == "paid" || respPayment.status == "approved"
+          ? "paid"
+          : respPayment.status == "cancelled"
+            ? "cancelled"
+            : respPayment.status == "charged_back"
+              ? "charged_back"
+              : respPayment.status == "pending" ||
+                  respPayment.status == "payment_status" ||
+                  respPayment.status == "in_process"
+                ? "payment_pending"
+                : respPayment.status == "refunded"
+                  ? "refunded"
+                  : "rejected";
+
+    const postTxNotify = await prisma.$transaction(async (tx) => {
       const updatedOrder = await tx.order.updateMany({
         where: {
-          idOrder: Number(metadata.id_order),
+          idOrder: orderIdMeta,
           OR: [{ status: { not: "paid" } }, { idPayMP: null }],
         },
         data: {
           pay_method: "mercadopago",
           idPayMP: event?.data?.id.toString(),
-          status:
-            respPayment.status == "rejected"
-              ? "rejected"
-              : respPayment.status == "paid" || respPayment.status == "approved"
-                ? "paid"
-                : respPayment.status == "cancelled"
-                  ? "cancelled"
-                  : respPayment.status == "charged_back"
-                    ? "charged_back"
-                    : respPayment.status == "pending" ||
-                        respPayment.status == "payment_status" ||
-                        respPayment.status == "in_process"
-                      ? "payment_pending"
-                      : respPayment.status == "refunded"
-                        ? "refunded"
-                        : "rejected",
+          status: resolveStatusPay(),
           payment_plan: respPayment?.installments || null,
           updatedAt: respPayment?.date_approved?.toString() || "",
         },
       });
 
-      // 👉 Si nadie fue actualizado, otro webhook ya ganó
       if (updatedOrder.count === 0) {
-        // console.log("Webhook duplicado ignorado:", paymentId);
-        return;
+        return null;
       }
 
-      const slcOrder = await prisma.order.findFirst({
-        where: {
-          idOrder: Number(metadata?.id_order),
-        },
+      const slcOrder = await tx.order.findFirst({
+        where: { idOrder: orderIdMeta },
       });
 
-      const slcSales = await prisma.sales.findMany({
-        where: { orderId: Number(metadata?.id_order) },
-        include: {
-          products: true,
-        },
+      const slcSales = await tx.sales.findMany({
+        where: { orderId: orderIdMeta },
+        include: { products: true },
       });
 
-      // 2️⃣ Ventas
       await tx.sales.updateMany({
-        where: {
-          userId: Number(metadata?.id_user),
-          orderId: Number(metadata?.id_order),
-        },
+        where: { userId: userIdMeta, orderId: orderIdMeta },
         data: {
           status:
-            respPayment.status == "rejected"
-              ? "failed"
-              : respPayment.status == "paid" || respPayment.status == "approved"
-                ? "paid"
-                : respPayment.status == "cancelled"
-                  ? "cancelled"
-                  : respPayment.status == "charged_back"
-                    ? "failed"
-                    : respPayment.status == "pending" ||
-                        respPayment.status == "payment_status" ||
-                        respPayment.status == "in_process"
-                      ? "pending"
-                      : respPayment.status == "refunded"
-                        ? "failed"
-                        : "failed",
+            respPayment.status == "paid" || respPayment.status == "approved"
+              ? "paid"
+              : "failed",
         },
-      });
-
-      // 5️⃣ Envío
-      const slcShipment = await tx.shipments.findMany({
-        where: { orderId: Number(metadata?.id_order) },
       });
 
       if (respPayment.status == "paid" || respPayment.status == "approved") {
-        // 3️⃣ Stock (CRÍTICO)
         for (const sale of slcSales) {
-          await tx.products.updateMany({
+          const stockUpdate = await tx.products.updateMany({
             where: {
               idProduct: Number(sale.productId),
               stock: { gte: Number(sale.quantity) },
             },
-            data: {
-              stock: { decrement: Number(sale.quantity) },
-            },
+            data: { stock: { decrement: Number(sale.quantity) } },
           });
+
+          if (stockUpdate.count === 0) {
+            throw new Error(`Stock insuficiente para producto ${sale.productId}`);
+          }
 
           dataNewStock.push({
             idProduct: Number(sale.productId),
@@ -486,14 +525,12 @@ export const webHookMP = async (req: Request, res: Response) => {
           });
         }
 
-        // 4️⃣ Carrito
-        // -------- CARRITO --------
-        const slcCart = await prisma.carts.findFirst({
+        const slcCart = await tx.carts.findFirst({
           where: { userId: Number(slcOrder?.userId) },
         });
 
         if (slcCart) {
-          await prisma.cart_items.updateMany({
+          await tx.cart_items.updateMany({
             where: {
               carId: slcCart.idCart,
               productId: { in: slcSales.map((s) => Number(s.productId)) },
@@ -501,209 +538,47 @@ export const webHookMP = async (req: Request, res: Response) => {
             data: { active: 0, quantity: 0 },
           });
         }
-        try {
-          const providerBranches = slcBranches
-            ?.filter((b) => Number(b?.providerId) === 3)
-            .reduce(
-              (acc, branch) => {
-                acc[branch.name!] = branch;
-                return acc;
-              },
-              {} as Record<string, (typeof slcBranches)[0]>,
-            );
 
-          // Mapeo de nombres a storeId
-          const storeIdMap: Record<string, number> = {
-            santafe: 34,
-            leon2: 30,
-          };
-
-          const itemsProviderDicotech = await Promise.all(
-            slcSales
-              .filter((s) => Number(s.products?.providerId) === 3)
-              .map(async (s) => {
-                // Buscar branch correspondiente
-                const getNameBranche = BRANCHES_DICO?.find(
-                  (bd) => providerBranches[bd.name],
-                );
-
-                // Obtener precio de origen
-                const findPriceOrigin =
-                  await prisma?.products_providers?.findFirst({
-                    where: {
-                      idProductExt: s.products?.idProductExt!?.toString(),
-                      providerId: 3,
-                    },
-                  });
-
-                return {
-                  code: s.products?.idProductExt?.toString(),
-                  quantity: Number(s.quantity),
-                  price: findPriceOrigin
-                    ? Number(findPriceOrigin.price)
-                    : Number(s.products?.price),
-                  sucursal: getNameBranche?.name || null,
-                  storeId: storeIdMap[getNameBranche?.name || ""] || 0,
-                  idProduct: Number(s?.productId),
-                };
-              }),
-          );
-
-          // --- Dicotech: create-purchase / set-tracking deshabilitado temporalmente ---
+        const dicotechLines = slcSales.filter(
+          (s) => Number(s.products?.providerId) === 3,
+        ).length;
+        if (dicotechLines > 0) {
           console.warn(
-            `[dicotech] MercadoPago orden ${slcOrder?.idOrder}: ${itemsProviderDicotech.length} línea(s) Dicotech sin enviar a API.`,
-          );
-          /*
-          if (itemsProviderDicotech.length > 0) {
-            const requests = itemsProviderDicotech.map((item) =>
-              clientDico.post("/services/create-purchase", {
-                order: {
-                  id: String(slcOrder?.idOrder),
-                  //store: 4 //Pruebas,
-                  store: item?.storeId,
-                  items: [item],
-                },
-              }),
-            );
-
-            const responses = await Promise.all(requests);
-
-            // 👉 aquí tienes la data de cada petición
-            const dataResponses = responses.map((res) => res);
-
-            dataResponses.forEach(async (dataRes, index) => {
-              if (dataRes?.status === 200) {
-                await prisma.sales.updateMany({
-                  where: {
-                    orderId: Number(slcOrder?.idOrder),
-                    productId: Number(itemsProviderDicotech[index]?.idProduct),
-                  },
-                  data: {
-                    shipmentId: slcShipment[index]?.idShipment
-                      ? Number(slcShipment[index]?.idShipment)
-                      : 0,
-                    purchaseId:
-                      dataRes.data?.response?.data?.purchase_id.toString(),
-                    invoiceNumber:
-                      dataRes.data?.response?.data?.invoice_number.toString(),
-                  },
-                });
-
-                if (slcShipment) {
-                  for (let shipment of slcShipment) {
-                    if (
-                      ["paqueteexpress", "estafeta"].includes(
-                        shipment?.shipping_method!,
-                      )
-                    ) {
-                      let uniqueGuia: string | null = null;
-                      let exists = true;
-                      while (exists) {
-                        uniqueGuia = generateNumberFromUUID(10);
-                        // Esta consulta puede ser lenta si hay muchos envíos.
-                        // Considera un índice en `trackingNumber`.
-                        const result = await prisma.shipments.findFirst({
-                          where: { trackingNumber: uniqueGuia },
-                        });
-                        if (!result) exists = false;
-                      }
-
-                      try {
-                        const setTracking = await clientDico?.post(
-                          "/services/set-tracking",
-                          {
-                            orders: [
-                              {
-                                purchase_id:
-                                  dataRes.data.response.data.purchase_id,
-                                order_id: String(slcOrder?.idOrder),
-                                global_b64_pdf: "0",
-                                tracking_data: [
-                                  {
-                                    shipping_id: uniqueGuia,
-                                    tracking: uniqueGuia,
-                                    base64_pdf: "0",
-                                  },
-                                ],
-                              },
-                            ],
-                          },
-                        );
-
-                        if (setTracking?.status === 200) {
-                          await prisma.shipments.update({
-                            where: {
-                              idShipment: Number(shipment?.idShipment),
-                            },
-                            data: { trackingNumber: uniqueGuia },
-                          });
-
-                          //console.log(`Tracking actualizado: ${uniqueGuia}`);
-                        }
-
-                        // else {
-                        //   console.warn(
-                        //     `No se pudo actualizar tracking: ${uniqueGuia}`,
-                        //   );
-                        // }
-                      } catch (error) {
-                        console.error(
-                          "Error al enviar tracking a cliente externo:",
-                          error,
-                        );
-                        // Aquí podrías usar una cola de retrabajo (queue) para reintentar más tarde.
-                      }
-                    }
-                  }
-                }
-              }
-            });
-          }
-          */
-        } catch (error: any) {
-          console.error(
-            "Error en lógica post-transacción con Dicotech:",
-            error?.response || error,
+            `[dicotech] MercadoPago orden ${slcOrder?.idOrder}: ${dicotechLines} línea(s) Dicotech sin enviar a API.`,
           );
         }
       }
 
+      if (!slcOrder) {
+        return null;
+      }
+
+      return {
+        userId: Number(slcOrder.userId),
+        idOrder: Number(slcOrder.idOrder),
+        totalAmount: slcOrder.totalAmount,
+        statusPay: resolveStatusPay(),
+      };
+    });
+
+    if (postTxNotify) {
       emitEvent("updateOrder", {
-        idUser: Number(slcOrder?.userId),
-        idOrder: Number(slcOrder?.idOrder),
+        idUser: postTxNotify.userId,
+        idOrder: postTxNotify.idOrder,
         method_pay: "mercadopago",
-        totalAmount: slcOrder?.totalAmount,
-        statusPay:
-          respPayment.status == "rejected"
-            ? "rejected"
-            : respPayment.status == "paid" || respPayment.status == "approved"
-              ? "paid"
-              : respPayment.status == "cancelled"
-                ? "cancelled"
-                : respPayment.status == "charged_back"
-                  ? "charged_back"
-                  : respPayment.status == "pending" ||
-                      respPayment.status == "payment_status" ||
-                      respPayment.status == "in_process"
-                    ? "payment_pending"
-                    : respPayment.status == "refunded"
-                      ? "refunded"
-                      : "rejected", // Usa la variable que ya calculaste
+        totalAmount: postTxNotify.totalAmount,
+        statusPay: postTxNotify.statusPay,
         statusShip: "procesando",
       });
-      emitEvent("updatedStock", dataNewStock);
-      // console.log("enviando evento de removeStorageProgressPay2");
-      // console.log("slcOrder", slcOrder);
+      if (dataNewStock.length > 0) {
+        emitEvent("updatedStock", dataNewStock);
+      }
       emitToEvent(
-        `user-${Number(slcOrder?.userId)}`,
+        `user-${postTxNotify.userId}`,
         "removeStorageProgressPay2",
         true,
       );
-      // emitEvent("removeProgressPay", {
-      //   idUser: Number(slcOrder?.userId),
-      // });
-      dataNewStock = [];
-    });
+    }
 
     return res.status(200).send("OK");
   } catch (error: any) {

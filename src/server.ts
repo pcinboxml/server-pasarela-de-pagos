@@ -2,14 +2,13 @@ import express from "express";
 import http from "http";
 import cors from "cors";
 import dotenv from "dotenv";
-import routesStripe from "./routes/stripe.route";
+// import routesStripe from "./routes/stripe.route"; // Stripe deshabilitado
 import routesCodeOxxo from "./routes/codeOxxo.route";
 import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
 import routesOpenPay from "./routes/openpay.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
-import { weebHook } from "./controllers/stripe.controller";
 import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
@@ -32,6 +31,7 @@ const allowedOrigins = [
   "http://192.168.0.107:3000",
   "https://colt-fierce-eugena.ngrok-free.dev",
   "https://interpervasive-unbotanical-kinsley.ngrok-free.dev",
+  "https://certainly-slackness-treble.ngrok-free.dev",
 ];
 
 // ✅ SOLO UN app.use(cors()), antes de todo
@@ -68,8 +68,7 @@ app.post(
   webHookMP,
 );
 
-// 🚀 Rutas
-app.use("/api/v1/stripe", routesStripe);
+// 🚀 Rutas (Stripe deshabilitado — no se usa)
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
 app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
