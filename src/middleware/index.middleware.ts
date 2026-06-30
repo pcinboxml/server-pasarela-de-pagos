@@ -55,6 +55,8 @@ export const MiddleAuthRoute = async (
       if (!req.idUser) {
         return res.status(401).json({ message: "Usuario no autenticado" });
       }
+      next();
+      return;
     } else {
       return res.status(401).json({ message: "Token expirado o invalido" });
     }

@@ -12,13 +12,102 @@ import {
 import path from "path";
 import fs from "fs";
 import ejs from "ejs";
-import { link_pagos_status } from "@prisma/client";
+import { link_pagos_status, order_pay_method } from "@prisma/client";
 import { sdkMp } from "../config/mercadopago";
 import { Payment, PaymentRefund } from "mercadopago";
 import { validatePaymentAmount } from "../services/shippingCalculation.service";
 import CustomRequestI from "../interface/customrequest.interface";
 
 dotenv.config({ path: ".env.prod" });
+
+function resolveOpenPayMethod(event: any): order_pay_method {
+  if (event.transaction.method === "card") {
+    if (event.transaction.card?.type === "debit") return "tarjeta_de_debito";
+    if (event.transaction.card?.type === "credit") return "tarjeta_de_credito";
+    return "tarjeta_de_debito";
+  }
+
+  if (
+    event.transaction.method === "bank_transfer" ||
+    event.transaction.method === "bank_account"
+  ) {
+    return "transferencia_bancaria";
+  }
+
+  if (event.transaction.method === "store") {
+    return "oxxo";
+  }
+
+  return "esperando";
+}
+
+function isOfflineOpenPayTransaction(transaction: any) {
+  const method = transaction?.method ?? transaction?.payment_method?.type;
+  const paymentType = transaction?.payment_method?.type;
+
+  return (
+    method === "bank_transfer" ||
+    method === "bank_account" ||
+    method === "store" ||
+    paymentType === "bank_transfer" ||
+    paymentType === "bank_account" ||
+    paymentType === "store"
+  );
+}
+
+async function clearCartItemsForOrder(userId: bigint, productIds: number[]) {
+  if (!productIds.length) return;
+
+  const slcCart = await prisma.carts.findFirst({
+    where: { userId },
+  });
+
+  if (!slcCart) return;
+
+  await prisma.cart_items.updateMany({
+    where: {
+      carId: slcCart.idCart,
+      productId: { in: productIds },
+    },
+    data: { active: 0, quantity: 0 },
+  });
+}
+
+async function handleOfflinePaymentCreated(event: any, orderId: number) {
+  const slcOrder = await prisma.order.findFirst({
+    where: { idOrder: orderId },
+  });
+
+  if (!slcOrder) return;
+
+  const slcSales = await prisma.sales.findMany({
+    where: { orderId },
+  });
+
+  if (!slcSales.length) return;
+
+  const payMethod = resolveOpenPayMethod(event);
+
+  await prisma.order.updateMany({
+    where: { idOrder: orderId, status: { not: "paid" } },
+    data: {
+      pay_method: payMethod,
+      status: "payment_pending",
+      updatedAt: event.transaction?.operation_date ?? new Date(),
+    },
+  });
+
+  await clearCartItemsForOrder(
+    slcOrder.userId,
+    slcSales.map((sale) => Number(sale.productId)),
+  );
+
+  emitToEvent(
+    `user-${Number(slcOrder.userId)}`,
+    "removeStorageProgressPay2",
+    true,
+  );
+}
 
 function resolveAuthenticatedUserId(req: CustomRequestI, bodyUserId: unknown): number | null {
   const authUserId = Number(req.idUser);
@@ -242,7 +331,7 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
           },
         );
 
-        if (resp.status == 200) {
+        if (resp.status >= 200 && resp.status < 300) {
           const data = resp.data;
 
           const slcAddress = await prisma.shipments.findFirst({
@@ -334,8 +423,23 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
             },
           });
         }
+
+        return res.status(502).json({
+          ok: false,
+          message: "OpenPay no devolvió un enlace de pago válido",
+        });
       }
+
+      return res.status(404).json({
+        ok: false,
+        message: "Usuario no encontrado",
+      });
     }
+
+    return res.status(500).json({
+      ok: false,
+      message: "No se pudieron registrar los envíos de la orden",
+    });
   } catch (error: any) {
     console.log(error);
     return res.status(500).json({
@@ -556,6 +660,16 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
     const orderId = event?.transaction?.order_id;
     if (!orderId || !event?.transaction) return res.sendStatus(200);
 
+    const isOfflinePendingCharge =
+      event?.type === "charge.created" &&
+      ["in_progress", "charge_pending"].includes(event.transaction?.status) &&
+      isOfflineOpenPayTransaction(event.transaction);
+
+    if (isOfflinePendingCharge) {
+      await handleOfflinePaymentCreated(event, Number(orderId));
+      return res.sendStatus(200);
+    }
+
     const resolveOrderStatus = (status: string) => {
       switch (status) {
         case "completed":
@@ -572,29 +686,6 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
         default:
           return "rejected";
       }
-    };
-
-    const resolvePayMethod = (event: any) => {
-      if (event.transaction.method === "card") {
-        if (event.transaction.card?.type === "debit")
-          return "tarjeta_de_debito";
-        if (event.transaction.card?.type === "credit")
-          return "tarjeta_de_credito";
-        return "tarjeta";
-      }
-
-      if (
-        event.transaction.method === "bank_transfer" ||
-        event.transaction.method === "bank_account"
-      ) {
-        return "transferencia_bancaria";
-      }
-
-      if (event.transaction.method === "store") {
-        return "oxxo";
-      }
-
-      return "esperando";
     };
 
     const FINAL_EVENTS = [
@@ -630,7 +721,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
       return res.sendStatus(200);
     }
 
-    const pay_method: any = resolvePayMethod(event);
+    const pay_method: any = resolveOpenPayMethod(event);
 
     const slcSales = await prisma.sales.findMany({
       where: { orderId: Number(orderId) },
@@ -660,7 +751,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
       }
     }
 
-    const payMethod: any = resolvePayMethod(event);
+    const payMethod: any = resolveOpenPayMethod(event);
     const orderStatus = resolveOrderStatus(event.transaction.status);
     let dataNewStock: any[] = [];
 
@@ -779,31 +870,6 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
     // Si fallan, la venta ya quedó registrada en la BD, y podemos manejar el error
     // (ej: marcar la orden para revisión manual) sin deshacer la venta.
 
-    //Esta validacion solo es para metodos de pago de transferencia y efectivo en tiendas
-    if (
-      event?.type === "charge.created" &&
-      event.transaction.status === "in_progress" &&
-      (event.transaction?.payment_method?.type === "bank_transfer" ||
-        event.transaction?.payment_method?.type === "bank_account" ||
-        event.transaction?.payment_method?.type === "store")
-    ) {
-      emitEvent("updateOrder", {
-        idUser: Number(slcOrder.userId),
-        idOrder: Number(slcOrder.idOrder),
-        method_pay: resolvePayMethod(event),
-        totalAmount: slcOrder.totalAmount,
-        statusPay: orderStatus, // Usa la variable que ya calculaste
-        statusShip: "procesando",
-      });
-
-      emitEvent("updatedStock", dataNewStock);
-
-      emitToEvent(
-        `user-${Number(slcOrder.userId)}`,
-        "removeStorageProgressPay2",
-        true,
-      );
-    }
     if (
       event.type === "charge.succeeded" &&
       event.transaction.status !== "refunded"
@@ -825,11 +891,10 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
       }
     }
 
-    // Los eventos de socket se emiten al final, después de todo el proceso.
     emitEvent("updateOrder", {
       idUser: Number(slcOrder.userId),
       idOrder: Number(slcOrder.idOrder),
-      method_pay: resolvePayMethod(event),
+      method_pay: resolveOpenPayMethod(event),
       totalAmount: slcOrder.totalAmount,
       statusPay: orderStatus, // Usa la variable que ya calculaste
       statusShip: "procesando",
