@@ -7,8 +7,16 @@ import { emitEvent, emitToEvent } from "./../socket/socket.handler";
 import { sdkMp } from "../config/mercadopago";
 import crypto from "crypto";
 import { PreferenceI } from "../interface/mp.interface";
-import { generateNumberFromUUID, normalizeStoreId } from "../services/utils";
+import { generateNumberFromUUID, normalizeStoreId, resolveShipmentStoreId } from "../services/utils";
+import {
+  isMercadoPagoWebhookActionable,
+} from "../services/paymentWebhook.service";
 import { validatePaymentAmount } from "../services/shippingCalculation.service";
+import {
+  handleMercadoPagoWebhookRequest,
+  resolveMercadoPagoWebhookUrl,
+  syncMercadoPagoPaymentById,
+} from "../services/mercadopagoWebhook.service";
 import CustomRequestI from "../interface/customrequest.interface";
 
 dotenv.config({ path: ".env.prod" });
@@ -119,10 +127,7 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
           idUser: Number(userId),
         },
 
-        notification_url:
-          "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/mercadopago/webHookMP",
-        // notification_url:
-        //   "https://bbb4-177-245-254-110.ngrok-free.app/api/v1/mercadopago/webHookMP", //Pruebas
+        notification_url: resolveMercadoPagoWebhookUrl(),
 
         back_urls: {
           // success: "https://colt-fierce-eugena.ngrok-free.dev/estatusMP", //Pruebas
@@ -169,7 +174,7 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
 
             status: "procesando",
 
-            storeId: normalizeStoreId(findStoreId?.storeId),
+            storeId: resolveShipmentStoreId(item, newDataPurchase),
 
             shipping_method: findStoreId?.data?.shipping_method ?? null,
             createdAt: new Date(),
@@ -182,6 +187,29 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
           };
         }),
       });
+
+      const sales = await prisma.sales.findMany({
+        where: { orderId: Number(order.idOrder) },
+        orderBy: { idSale: "asc" },
+      });
+
+      const shipments = await prisma.shipments.findMany({
+        where: { orderId: Number(order.idOrder) },
+        orderBy: { idShipment: "asc" },
+      });
+
+      if (sales.length > 0 && shipments.length > 0) {
+        for (let index = 0; index < sales.length; index++) {
+          const sale = sales[index];
+          const shipment = shipments[index];
+          if (!sale || !shipment) continue;
+
+          await prisma.sales.update({
+            where: { idSale: Number(sale.idSale) },
+            data: { shipmentId: Number(shipment.idShipment) },
+          });
+        }
+      }
 
       const slcUser = await prisma.users.findFirst({
         where: {
@@ -364,226 +392,11 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
 
 export const webHookMP = async (req: Request, res: Response) => {
   try {
-    const event = req.body;
-    // const xSignature = req.headers["x-signature"];
-    // const xRequestId = req.headers["x-request-id"];
-    // const dataID = event?.id;
-
-    // if (!xSignature || !xRequestId || !dataID) {
-    //   return res.status(400).send("Invalid request");
-    // }
-
-    // const parts = !Array.isArray(xSignature)
-    //   ? xSignature.split(",").map((p: any) => p.trim())
-    //   : xSignature.map((p: any) => p.trim());
-
-    // let ts = "";
-    // let hash = "";
-
-    // for (const part of parts) {
-    //   const [key, value] = part.split("=");
-    //   if (key === "ts") ts = value;
-    //   if (key === "v1") hash = value;
-    // }
-
-    // const secret = process.env.MP_CLIENT_SECRET!;
-
-    // const manifest = `id:${dataID};request-id:${xRequestId};ts:${ts};`;
-
-    // const calculatedHash = crypto
-    //   .createHmac("sha256", secret)
-    //   .update(manifest)
-    //   .digest("hex");
-
-    // if (calculatedHash !== hash) {
-    //   console.error("HMAC verification failed", {
-    //     calculatedHash,
-    //     hash,
-    //     manifest,
-    //   });
-    //   return res.status(400).send("Invalid signature");
-    // }
-
-    if (event?.type !== "payment") {
-      return res.sendStatus(200);
-    }
-
-    const payment = new Payment(sdkMp);
-
-    const respPayment = await payment.get({
-      id: event.data.id,
-    });
-
-    const paymentId = event.data.id.toString();
-    const status = respPayment.status;
-    const metadata = respPayment.metadata;
-    const orderIdMeta = Number(metadata?.id_order ?? metadata?.idOrder);
-    const userIdMeta = Number(metadata?.id_user ?? metadata?.idUser);
-
-    // 🔕 Ignorar todo lo que no sea pago final
-    if (!["approved", "paid"].includes(status!)) {
-      return res.sendStatus(200);
-    }
-
-    if (!orderIdMeta || !userIdMeta) {
-      console.error("Metadata incompleta", metadata);
-      return res.sendStatus(200);
-    }
-
-    const paidAmount = Number(respPayment.transaction_amount ?? 0);
-    const slcOrderPreview = await prisma.order.findFirst({
-      where: { idOrder: orderIdMeta },
-      select: { totalAmount: true },
-    });
-
-    if (slcOrderPreview?.totalAmount != null) {
-      const expected = Math.round(Number(slcOrderPreview.totalAmount) * 100) / 100;
-      if (Math.abs(paidAmount - expected) > 0.05) {
-        console.error("Monto MP no coincide con orden", {
-          paidAmount,
-          expected,
-          orderId: orderIdMeta,
-        });
-        return res.sendStatus(200);
-      }
-    }
-
-    let dataNewStock: any[] = [];
-
-    const resolveStatusPay = () =>
-      respPayment.status == "rejected"
-        ? "rejected"
-        : respPayment.status == "paid" || respPayment.status == "approved"
-          ? "paid"
-          : respPayment.status == "cancelled"
-            ? "cancelled"
-            : respPayment.status == "charged_back"
-              ? "charged_back"
-              : respPayment.status == "pending" ||
-                  respPayment.status == "payment_status" ||
-                  respPayment.status == "in_process"
-                ? "payment_pending"
-                : respPayment.status == "refunded"
-                  ? "refunded"
-                  : "rejected";
-
-    const postTxNotify = await prisma.$transaction(async (tx) => {
-      const updatedOrder = await tx.order.updateMany({
-        where: {
-          idOrder: orderIdMeta,
-          OR: [{ status: { not: "paid" } }, { idPayMP: null }],
-        },
-        data: {
-          pay_method: "mercadopago",
-          idPayMP: event?.data?.id.toString(),
-          status: resolveStatusPay(),
-          payment_plan: respPayment?.installments || null,
-          updatedAt: respPayment?.date_approved?.toString() || "",
-        },
-      });
-
-      if (updatedOrder.count === 0) {
-        return null;
-      }
-
-      const slcOrder = await tx.order.findFirst({
-        where: { idOrder: orderIdMeta },
-      });
-
-      const slcSales = await tx.sales.findMany({
-        where: { orderId: orderIdMeta },
-        include: { products: true },
-      });
-
-      await tx.sales.updateMany({
-        where: { userId: userIdMeta, orderId: orderIdMeta },
-        data: {
-          status:
-            respPayment.status == "paid" || respPayment.status == "approved"
-              ? "paid"
-              : "failed",
-        },
-      });
-
-      if (respPayment.status == "paid" || respPayment.status == "approved") {
-        for (const sale of slcSales) {
-          const stockUpdate = await tx.products.updateMany({
-            where: {
-              idProduct: Number(sale.productId),
-              stock: { gte: Number(sale.quantity) },
-            },
-            data: { stock: { decrement: Number(sale.quantity) } },
-          });
-
-          if (stockUpdate.count === 0) {
-            throw new Error(`Stock insuficiente para producto ${sale.productId}`);
-          }
-
-          dataNewStock.push({
-            idProduct: Number(sale.productId),
-            stock: Number(sale.quantity),
-          });
-        }
-
-        const slcCart = await tx.carts.findFirst({
-          where: { userId: Number(slcOrder?.userId) },
-        });
-
-        if (slcCart) {
-          await tx.cart_items.updateMany({
-            where: {
-              carId: slcCart.idCart,
-              productId: { in: slcSales.map((s) => Number(s.productId)) },
-            },
-            data: { active: 0, quantity: 0 },
-          });
-        }
-
-        const dicotechLines = slcSales.filter(
-          (s) => Number(s.products?.providerId) === 3,
-        ).length;
-        if (dicotechLines > 0) {
-          console.warn(
-            `[dicotech] MercadoPago orden ${slcOrder?.idOrder}: ${dicotechLines} línea(s) Dicotech sin enviar a API.`,
-          );
-        }
-      }
-
-      if (!slcOrder) {
-        return null;
-      }
-
-      return {
-        userId: Number(slcOrder.userId),
-        idOrder: Number(slcOrder.idOrder),
-        totalAmount: slcOrder.totalAmount,
-        statusPay: resolveStatusPay(),
-      };
-    });
-
-    if (postTxNotify) {
-      emitEvent("updateOrder", {
-        idUser: postTxNotify.userId,
-        idOrder: postTxNotify.idOrder,
-        method_pay: "mercadopago",
-        totalAmount: postTxNotify.totalAmount,
-        statusPay: postTxNotify.statusPay,
-        statusShip: "procesando",
-      });
-      if (dataNewStock.length > 0) {
-        emitEvent("updatedStock", dataNewStock);
-      }
-      emitToEvent(
-        `user-${postTxNotify.userId}`,
-        "removeStorageProgressPay2",
-        true,
-      );
-    }
-
-    return res.status(200).send("OK");
-  } catch (error: any) {
-    console.error(error);
-    res.status(500).send("Error interno");
+    await handleMercadoPagoWebhookRequest(req);
+    return res.sendStatus(200);
+  } catch (error) {
+    console.warn("[webhook] MercadoPago error no fatal", error);
+    return res.sendStatus(200);
   }
 };
 
@@ -620,10 +433,23 @@ export const getPaymentById = async (req: Request, res: Response) => {
       return res.status(400).json({ ok: false, message: "Pago no encontrado" });
     }
 
+    let syncResult = null;
+    if (isMercadoPagoWebhookActionable(respPayment.status)) {
+      try {
+        syncResult = await syncMercadoPagoPaymentById(paymentId.toString());
+      } catch (error) {
+        console.warn("[mercadopago] Error al sincronizar pago en retorno", {
+          paymentId,
+          error,
+        });
+      }
+    }
+
     return res.status(200).json({
       ok: true,
       data: {
         data: respPayment,
+        sync: syncResult,
       },
     });
   } catch (error: any) {

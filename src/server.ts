@@ -13,7 +13,14 @@ import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
 
-dotenv.config({ path: ".env.prod" });
+dotenv.config({
+  path:
+    process.env.NODE_ENV === "local" ||
+    !process.env.NODE_ENV ||
+    process.env.NODE_ENV === "development"
+      ? ".env.local"
+      : ".env.prod",
+});
 
 const app = express();
 const server = http.createServer(app);
@@ -43,6 +50,14 @@ app.use(
   }),
 );
 
+// Webhook MP antes de express.json() para body crudo o parseado consistente
+app.post(
+  "/api/v1/mercadopago/webHookMP",
+  express.raw({ type: "application/json" }),
+  webHookMP,
+);
+app.get("/api/v1/mercadopago/webHookMP", webHookMP);
+
 // ⚙️ Otros middlewares
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
@@ -61,12 +76,6 @@ const io = new Server(server, {
 });
 app.set("socketio", io);
 setupSocket(io);
-
-app.post(
-  "/api/v1/mercadopago/webHookMP",
-  express.raw({ type: "application/json" }),
-  webHookMP,
-);
 
 // 🚀 Rutas (Stripe deshabilitado — no se usa)
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
