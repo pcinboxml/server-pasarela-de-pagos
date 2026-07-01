@@ -1601,6 +1601,11 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       where: {
         idShipment: Number(idShipment),
       },
+      include: {
+        order: {
+          select: { userId: true },
+        },
+      },
     });
 
     if (!slcShipment) {
@@ -1620,11 +1625,17 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       },
     });
 
-    emitToEvent(`user-${Number(idUser)}`, "changeStatusShipment", {
-      idShipment: Number(slcShipment?.idShipment),
-      idOrder: Number(slcShipment?.orderId),
-      status,
-    });
+    const targetUserId = Number(
+      idUser ?? slcShipment?.order?.userId ?? 0,
+    );
+
+    if (targetUserId) {
+      emitToEvent(`user-${targetUserId}`, "changeStatusShipment", {
+        idShipment: Number(slcShipment?.idShipment),
+        idOrder: Number(slcShipment?.orderId),
+        status,
+      });
+    }
 
     return res.status(200).json({
       ok: true,
