@@ -14,6 +14,7 @@ import {
   loadOrderSalesWithShipments,
   syncShipmentStoreIdsForOrder,
 } from "./paymentFulfillment.service";
+import { assignCourierTrackingNumbersForOrder } from "./trackingNumber.service";
 
 const AMOUNT_TOLERANCE = 0.05;
 
@@ -332,6 +333,8 @@ export async function processPaymentWebhook(
             data: { status: "procesando" },
           });
 
+          await assignCourierTrackingNumbersForOrder(input.orderId, tx);
+
           return fulfillSuccessfulPayment(tx, input.orderId, order.userId);
         },
         { maxWait: 10000, timeout: 30000 },
@@ -428,6 +431,10 @@ export async function processPaymentWebhook(
             where: { orderId: input.orderId },
             data: { status: shipmentStatus },
           });
+        }
+
+        if (isSuccessfulPayment(input.orderStatus)) {
+          await assignCourierTrackingNumbersForOrder(input.orderId, tx);
         }
       },
       { maxWait: 10000, timeout: 30000 },

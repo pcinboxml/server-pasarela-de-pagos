@@ -14,6 +14,37 @@ export class OrderCancellationError extends Error {
   }
 }
 
+export const ORDER_CANCELLATION_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export type OrderPaidAtSource = {
+  status?: order_status | null;
+  updatedAt?: Date | string | null;
+};
+
+export function resolveOrderPaidAt(order: OrderPaidAtSource): Date | null {
+  if (order.status === "paid" && order.updatedAt) {
+    return new Date(order.updatedAt);
+  }
+  return null;
+}
+
+export function assertOrderWithinCancellationWindow(
+  order: OrderPaidAtSource,
+): void {
+  if (!isPaidOrder(order.status)) return;
+
+  const paidAt = resolveOrderPaidAt(order);
+  if (!paidAt || Number.isNaN(paidAt.getTime())) return;
+
+  const elapsedMs = Date.now() - paidAt.getTime();
+  if (elapsedMs > ORDER_CANCELLATION_WINDOW_MS) {
+    throw new OrderCancellationError(
+      "Ya no es posible cancelar esta compra. El plazo de cancelación es de 24 horas después del pago.",
+      400,
+    );
+  }
+}
+
 export type CancelOrderWithRefundResult = {
   ok: true;
   message: string;
@@ -167,6 +198,8 @@ export async function cancelOrderWithRefund(params: {
       userId,
     };
   }
+
+  assertOrderWithinCancellationWindow(order);
 
   let refunded = false;
 
