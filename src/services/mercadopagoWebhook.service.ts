@@ -123,6 +123,7 @@ export async function handleMercadoPagoWebhookRequest(
   req: Request,
 ): Promise<PaymentWebhookResult | null> {
   const event = parseMercadoPagoWebhookEvent(req);
+  console.log("event", event);
 
   if (event.type !== "payment" && event.topic !== "payment") {
     return null;

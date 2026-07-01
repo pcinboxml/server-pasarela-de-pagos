@@ -141,6 +141,22 @@ function isSuccessfulPayment(orderStatus: order_status): boolean {
   return orderStatus === "paid";
 }
 
+function isIdempotentWebhookTransition(
+  currentStatus: order_status | null | undefined,
+  incomingStatus: order_status,
+): boolean {
+  if (!currentStatus) return false;
+  if (currentStatus === incomingStatus) return true;
+  if (currentStatus === "paid" && incomingStatus === "paid") return true;
+  if (currentStatus === "cancelled" && incomingStatus === "refunded") {
+    return true;
+  }
+  if (currentStatus === "refunded" && incomingStatus === "refunded") {
+    return true;
+  }
+  return false;
+}
+
 function amountsMatch(
   paidAmount: number | undefined,
   expectedAmount: unknown,
@@ -184,13 +200,20 @@ async function fulfillSuccessfulPayment(
 
   sales = await loadOrderSalesWithShipments(tx, orderId);
 
-  const pendingSales = sales.filter((sale: any) => sale.status !== "paid");
-  if (pendingSales.length === 0) {
+  // Debe ejecutarse ANTES de marcar sales como "paid" en processPaymentWebhook.
+  const salesPendingFulfillment = sales.filter(
+    (sale: any) => sale.status !== "paid",
+  );
+
+  if (salesPendingFulfillment.length === 0) {
     await clearCartItemsForOrder(tx, userId, sales);
     return [];
   }
 
-  const stockUpdates = await decrementProductStockForSales(tx, pendingSales);
+  const stockUpdates = await decrementProductStockForSales(
+    tx,
+    salesPendingFulfillment,
+  );
   await decrementBranchStockForSales(tx, sales, storeIdByProduct);
   await clearCartItemsForOrder(tx, userId, sales);
 
@@ -233,6 +256,44 @@ export async function processPaymentWebhook(
         reason: "order_closed",
         userId,
         statusPay: order.status,
+      });
+    }
+
+    if (
+      order.status === "cancelled" &&
+      input.orderStatus === "refunded"
+    ) {
+      await prisma.order.update({
+        where: { idOrder: input.orderId },
+        data: {
+          status: "refunded",
+          updatedAt: input.updatedAt ?? new Date(),
+        },
+      });
+
+      return {
+        processed: true,
+        skipped: false,
+        reason: "refund_confirmed_after_cancel",
+        orderId: input.orderId,
+        userId,
+        payMethod: input.payMethod,
+        totalAmount: Number(order.totalAmount),
+        statusPay: "refunded",
+        statusShip: "cancelado",
+        stockUpdates: [],
+        notifyClient: false,
+      };
+    }
+
+    if (
+      order.status === "refunded" &&
+      input.orderStatus === "refunded"
+    ) {
+      return emptyResult(input, {
+        reason: "already_refunded",
+        userId,
+        statusPay: "refunded",
       });
     }
 
@@ -295,12 +356,17 @@ export async function processPaymentWebhook(
         const orderUpdateWhere =
           input.orderStatus === "paid"
             ? { idOrder: input.orderId, status: { not: "paid" as const } }
-            : {
-                idOrder: input.orderId,
-                status: {
-                  notIn: ["refunded" as const, "cancelled" as const],
-                },
-              };
+            : input.orderStatus === "refunded"
+              ? {
+                  idOrder: input.orderId,
+                  status: { not: "refunded" as const },
+                }
+              : {
+                  idOrder: input.orderId,
+                  status: {
+                    notIn: ["refunded" as const, "cancelled" as const],
+                  },
+                };
 
         const orderData: Record<string, unknown> = {
           pay_method: input.payMethod,
@@ -326,10 +392,11 @@ export async function processPaymentWebhook(
             where: { idOrder: input.orderId },
           });
           if (
-            !current ||
-            (current.status === input.orderStatus &&
-              current.pay_method === input.payMethod) ||
-            (current.status === "paid" && input.orderStatus === "paid")
+            isIdempotentWebhookTransition(
+              current?.status,
+              input.orderStatus,
+            ) &&
+            (!current?.pay_method || current.pay_method === input.payMethod)
           ) {
             return;
           }
@@ -343,11 +410,6 @@ export async function processPaymentWebhook(
         const sales = await loadOrderSalesWithShipments(tx, input.orderId);
         if (sales.length === 0) return;
 
-        await tx.sales.updateMany({
-          where: { orderId: input.orderId },
-          data: { status: saleStatus },
-        });
-
         if (isSuccessfulPayment(input.orderStatus)) {
           stockUpdates = await fulfillSuccessfulPayment(
             tx,
@@ -355,6 +417,11 @@ export async function processPaymentWebhook(
             order.userId,
           );
         }
+
+        await tx.sales.updateMany({
+          where: { orderId: input.orderId },
+          data: { status: saleStatus },
+        });
 
         if (shipmentStatus) {
           await tx.shipments.updateMany({
