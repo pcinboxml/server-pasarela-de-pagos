@@ -1,21 +1,23 @@
 import axios from "axios";
 import dotenv from "dotenv";
 import { MercadoPagoConfig } from "mercadopago";
-import { getMercadoPagoAccessToken } from "../utils/mercadopago.helpers";
 
-const envFile =
-  process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
-dotenv.config({ path: envFile });
-
-const accessToken = getMercadoPagoAccessToken();
+dotenv.config({
+  path:
+    process.env.NODE_ENV === "local" ||
+    !process.env.NODE_ENV ||
+    process.env.NODE_ENV === "development"
+      ? ".env.local"
+      : ".env.prod",
+});
 
 export const sdkMp = new MercadoPagoConfig({
-  accessToken,
+  accessToken: process.env.MP_ACCESS_TOKEN || "",
 });
 
 export const clientMp = axios.create({
   baseURL: "https://api.mercadopago.com",
   headers: {
-    Authorization: `Bearer ${accessToken}`,
+    Authorization: `Bearer ${process.env.MP_ACCESS_TOKEN || ""}`,
   },
 });

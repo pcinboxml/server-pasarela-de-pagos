@@ -53,6 +53,11 @@ function resolveDicotechProxy(): AxiosProxyConfig | false | undefined {
 
 const dicotechProxy = resolveDicotechProxy();
 
+/**
+ * API Dicotech/Zegucom — DESHABILITADA TEMPORALMENTE.
+ * Descomentar el bloque inferior para reactivar el cliente HTTP.
+ */
+/*
 export const clientDico = axios.create({
   baseURL: process.env?.BASE_URL_API_DICOTECH || "",
   headers: {
@@ -76,5 +81,8 @@ clientDico.interceptors.request.use((config) => {
   }
   return config;
 });
+*/
+
+export const clientDico = null as unknown as ReturnType<typeof axios.create>;
 
 export { getDicotechBranches } from "../services/branches.service";

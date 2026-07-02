@@ -2,9 +2,7 @@ import express from "express";
 import http from "http";
 import cors from "cors";
 import dotenv from "dotenv";
-import routesCheckout from "./routes/checkout.route";
-import routesOperationalAlert from "./routes/operational-alert.route";
-import routesOrders from "./routes/orders.route";
+// import routesStripe from "./routes/stripe.route"; // Stripe deshabilitado
 import routesCodeOxxo from "./routes/codeOxxo.route";
 import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
@@ -14,39 +12,18 @@ import { setupSocket } from "./socket/socket.handler";
 import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
-import { loadDicotechBranchesFromDb } from "./services/branches.service";
-import {
-  getMercadoPagoRuntimeSummary,
-} from "./utils/mercadopago.helpers";
-import {
-  installOperationalConsoleHooks,
-  installProcessOperationalAlertHandlers,
-} from "./utils/operational-console.util";
-import {
-  applySecurityBaseline,
-  blockMaliciousProbePaths,
-  globalRateLimiter,
-  internalPathRateLimiter,
-  securityHeadersMiddleware,
-  strictApiPathRateLimiter,
-  webhookPathRateLimiter,
-} from "./middleware/security.middleware";
-import { isQueueEnabled } from "./config/redis";
-import { startPostPaymentWorker, stopPostPaymentWorker } from "./workers/post-payment.worker";
-import { closePostPaymentQueue } from "./queues/post-payment.queue";
-import { closeRedisConnection } from "./config/redis";
 
-const envFile =
-  process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
-dotenv.config({ path: envFile });
-
-installOperationalConsoleHooks("server-pasarela-de-pagos");
-installProcessOperationalAlertHandlers("server-pasarela-de-pagos");
+dotenv.config({
+  path:
+    process.env.NODE_ENV === "local" ||
+    !process.env.NODE_ENV ||
+    process.env.NODE_ENV === "development"
+      ? ".env.local"
+      : ".env.prod",
+});
 
 const app = express();
 const server = http.createServer(app);
-
-applySecurityBaseline(app);
 
 const allowedOrigins = [
   "http://localhost:3000",
@@ -61,16 +38,8 @@ const allowedOrigins = [
   "http://192.168.0.107:3000",
   "https://colt-fierce-eugena.ngrok-free.dev",
   "https://interpervasive-unbotanical-kinsley.ngrok-free.dev",
-  "https://bd26-177-245-224-110.ngrok-free.app",
   "https://certainly-slackness-treble.ngrok-free.dev",
 ];
-
-app.use(securityHeadersMiddleware);
-app.use(blockMaliciousProbePaths);
-app.use(globalRateLimiter.middleware);
-app.use(webhookPathRateLimiter);
-app.use(strictApiPathRateLimiter);
-app.use(internalPathRateLimiter);
 
 // ✅ SOLO UN app.use(cors()), antes de todo
 app.use(
@@ -81,9 +50,17 @@ app.use(
   }),
 );
 
+// Webhook MP antes de express.json() para body crudo o parseado consistente
+app.post(
+  "/api/v1/mercadopago/webHookMP",
+  express.raw({ type: "application/json" }),
+  webHookMP,
+);
+app.get("/api/v1/mercadopago/webHookMP", webHookMP);
+
 // ⚙️ Otros middlewares
-app.use(express.urlencoded({ extended: true, limit: "2mb" }));
-app.use(express.json({ limit: "2mb" }));
+app.use(express.urlencoded({ extended: true }));
+app.use(express.json());
 
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
@@ -100,20 +77,11 @@ const io = new Server(server, {
 app.set("socketio", io);
 setupSocket(io);
 
-app.post(
-  "/api/v1/mercadopago/webHookMP",
-  webHookMP,
-);
-app.get("/api/v1/mercadopago/webHookMP", webHookMP);
-
-// 🚀 Rutas
+// 🚀 Rutas (Stripe deshabilitado — no se usa)
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
 app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
 app.use("/api/v1/openpay", routesOpenPay);
-app.use("/api/v1/checkout", routesCheckout);
-app.use("/api/v1/orders", routesOrders);
-app.use("/api/v1", routesOperationalAlert);
 
 // app.post("/api/v1/testNodeMailer", async (req, res) => {
 //   try {
@@ -133,52 +101,8 @@ app.use("/api/v1", routesOperationalAlert);
 // });
 
 // 🔊 Start server
-loadDicotechBranchesFromDb().finally(async () => {
-  if (isQueueEnabled()) {
-    try {
-      await startPostPaymentWorker();
-    } catch (error) {
-      console.error(
-        "[worker][post-payment] No se pudo iniciar el worker:",
-        error instanceof Error ? error.message : error,
-      );
-    }
-  } else {
-    console.log(
-      "[queue] Colas desactivadas (QUEUE_ENABLED=false o sin REDIS_URL). Post-pago sync.",
-    );
-  }
-
-  server.listen(process.env.PORT, () => {
-    const mp = getMercadoPagoRuntimeSummary();
-    console.log(
-      `Server running in the port ${process.env.PORT} pasarela de pagos`,
-    );
-    console.log(
-      `[Mercado Pago] credential=${mp.credentialKind} checkoutTest=${mp.checkoutTest} sandbox=${mp.sandbox} webhook=${mp.webhookUrl}`,
-    );
-    if (!mp.hasToken) {
-      console.warn("[Mercado Pago] Falta MP_ACCESS_TOKEN en el entorno activo.");
-    }
-    if (mp.legacyTestPrefix) {
-      console.warn(
-        "[Mercado Pago] Token con prefijo TEST- (obsoleto para Checkout Pro). Usa APP_USR- del vendedor de prueba.",
-      );
-    }
-  });
-});
-
-async function shutdownQueues(reason: string): Promise<void> {
-  console.log(`[shutdown] ${reason}`);
-  await stopPostPaymentWorker();
-  await closePostPaymentQueue();
-  await closeRedisConnection();
-}
-
-process.on("SIGINT", () => {
-  void shutdownQueues("SIGINT recibido").finally(() => process.exit(0));
-});
-
-process.on("SIGTERM", () => {
-  void shutdownQueues("SIGTERM recibido").finally(() => process.exit(0));
+server.listen(process.env.PORT, () => {
+  console.log(
+    `Server running in the port ${process.env.PORT} pasarela de pagos`,
+  );
 });
