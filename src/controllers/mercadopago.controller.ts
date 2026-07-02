@@ -53,6 +53,7 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
     roundedAmount,
     dataProduct,
     dataPurchase,
+    userId,
   );
 
   if (!amountValidation.ok) {
@@ -62,7 +63,10 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
     });
   }
 
-  let newDataPurchase = Object.entries(dataPurchase).map((d: any) => {
+  const trustedPurchase = amountValidation.dataPurchase ?? dataPurchase;
+  const trustedProducts = amountValidation.dataProduct ?? dataProduct;
+
+  let newDataPurchase = Object.entries(trustedPurchase).map((d: any) => {
     let key = d[0].toString().split("-");
     let objData = d[1];
 
@@ -88,7 +92,7 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
   try {
     const shippingExtras = Math.round((amountValidation.shippingExtras ?? 0) * 100) / 100;
 
-    const mpItems = dataProduct.map((product: any) => ({
+    const mpItems = trustedProducts.map((product: any) => ({
       id: String(product?.idProduct),
       title: product?.name,
       quantity: Number(product?.quantity),
@@ -148,7 +152,7 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
       });
 
       await prisma.sales.createMany({
-        data: dataProduct.map((item: any) => ({
+        data: trustedProducts.map((item: any) => ({
           productId: Number(item.idProduct),
           orderId: Number(order.idOrder),
           userId: Number(order.userId),
@@ -160,7 +164,7 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
 
       await prisma?.shipments?.createMany({
         //Esta si
-        data: dataProduct?.map((item: any) => {
+        data: trustedProducts?.map((item: any) => {
           const findStoreId = newDataPurchase?.find(
             (ndp) =>
               normalizeStoreId(ndp?.storeId) ===

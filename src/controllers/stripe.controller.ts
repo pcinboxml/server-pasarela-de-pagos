@@ -7,6 +7,10 @@ import { parseBigInts } from "./../services/utils";
 import { querySales } from "./../query/sales.query";
 import { sendEmail } from "./../services/utils";
 import { emitToEvent, emitEvent } from "./../socket/socket.handler";
+import {
+  validatePickupPaymentAmount,
+  validateSimpleShippingPayment,
+} from "../services/shippingCalculation.service";
 dotenv.config({ path: ".env.prod" });
 const fechaLocal = DateTime.now().setZone("America/Mexico_City");
 
@@ -41,6 +45,27 @@ export const createOrderCash = async (req: Request, res: Response) => {
       });
     }
 
+    const amountValidation = await validateSimpleShippingPayment(
+      Number(totalAmount),
+      dataProduct,
+      Number(userId),
+      {
+        shipping_method,
+        idAddress: idAddress != 0 ? Number(idAddress) : null,
+        wantsInsurance: "no",
+      },
+    );
+
+    if (!amountValidation.ok) {
+      return res.status(400).json({
+        ok: false,
+        message: amountValidation.message,
+      });
+    }
+
+    const trustedProducts = amountValidation.dataProduct ?? dataProduct;
+    const validatedAmount = amountValidation.expectedAmount ?? Number(totalAmount);
+
     // 3. Crear método de pago con Stripe
     const paymentMethod = await stripe.paymentMethods.create({
       type: "oxxo",
@@ -56,7 +81,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
 
     // 4. Crear PaymentIntent con Stripe
     const paymentIntent = await stripe.paymentIntents.create({
-      amount: Math.round(totalAmount * 100), // en centavos
+      amount: Math.round(validatedAmount * 100), // en centavos
       currency: "mxn",
       payment_method: paymentMethod.id,
       payment_method_types: ["oxxo"],
@@ -80,7 +105,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
         status: "payment_pending",
         pay_method: "oxxo",
         shipping_method: shipping_method,
-        totalAmount,
+        totalAmount: validatedAmount,
         userId,
         stripePaymentIntentId: paymentIntent.id,
         paidAtOxxo: 0,
@@ -91,7 +116,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
     });
 
     await prisma.sales.createMany({
-      data: dataProduct.map((item: any) => ({
+      data: trustedProducts.map((item: any) => ({
         productId: Number(item.idProduct),
         orderId: Number(order.idOrder),
         userId: Number(order.userId),
@@ -111,7 +136,7 @@ export const createOrderCash = async (req: Request, res: Response) => {
       where: {
         carId: slcCart!.idCart,
         productId: {
-          in: dataProduct.map((item: any) => Number(item.idProduct)),
+          in: trustedProducts.map((item: any) => Number(item.idProduct)),
         },
       },
       data: {
@@ -144,12 +169,12 @@ export const createOrderCash = async (req: Request, res: Response) => {
         slcUser.lastname == null ? "" : slcUser.lastname
       }`,
       method_pay: "oxxo",
-      products: dataProduct.map((item: any) => ({
+      products: trustedProducts.map((item: any) => ({
         quantity: Number(item.quantity),
         description: item.description,
         productName: item.name,
       })),
-      totalAmount: totalAmount,
+      totalAmount: validatedAmount,
       address:
         idAddress == 0
           ? ""
@@ -631,11 +656,39 @@ export const paymentWithCard = async (req: Request, res: Response) => {
       });
     }
 
+    if (!dataProduct?.length) {
+      return res.status(400).json({
+        ok: false,
+        message: "Faltan productos en la compra",
+      });
+    }
+
+    const amountValidation = await validateSimpleShippingPayment(
+      Number(amount),
+      dataProduct,
+      Number(userId),
+      {
+        shipping_method: optionEnvio ?? "sucursal",
+        idAddress: idAddress == 0 ? null : Number(idAddress),
+        wantsInsurance: "no",
+      },
+    );
+
+    if (!amountValidation.ok) {
+      return res.status(400).json({
+        ok: false,
+        message: amountValidation.message,
+      });
+    }
+
+    const trustedProducts = amountValidation.dataProduct ?? dataProduct;
+    const validatedAmount = amountValidation.expectedAmount ?? Number(amount);
+
     // 2. Crear orden en la base de datos (status: 'pending')
     const order = await prisma.order.create({
       data: {
         userId: user.idUser,
-        totalAmount: amount,
+        totalAmount: validatedAmount,
         status: "payment_pending",
         shipping_method: optionEnvio,
         pay_method: "tarjeta_de_debito",
@@ -646,8 +699,8 @@ export const paymentWithCard = async (req: Request, res: Response) => {
     });
 
     // 3. Crear PaymentIntent con la tarjeta guardada
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: amount, // en centavos (ej. 10000 = $100.00)
+  const paymentIntent = await stripe.paymentIntents.create({
+      amount: Math.round(validatedAmount * 100),
       currency,
       customer: user.customerId,
       payment_method: paymentMethodId,
@@ -707,12 +760,12 @@ export const paymentWithCard = async (req: Request, res: Response) => {
         slcUser?.lastname == null ? "" : slcUser.lastname
       }`,
       method_pay: "tarjeta_de_debito",
-      products: dataProduct?.map((item: any) => ({
+      products: trustedProducts?.map((item: any) => ({
         quantity: Number(item.quantity ?? 1),
         description: item.description,
         productName: item.name,
       })),
-      totalAmount: amount / 100,
+      totalAmount: validatedAmount,
       address:
         idAddress == 0
           ? ""
@@ -771,10 +824,33 @@ export const paymentInSucursal = async (req: Request, res: Response) => {
       });
     }
 
+    if (!dataCart?.length) {
+      return res.status(400).json({
+        ok: false,
+        message: "Faltan productos en la compra",
+      });
+    }
+
+    const amountValidation = await validatePickupPaymentAmount(
+      Number(amount),
+      dataCart,
+      Number(userId),
+    );
+
+    if (!amountValidation.ok) {
+      return res.status(400).json({
+        ok: false,
+        message: amountValidation.message,
+      });
+    }
+
+    const trustedProducts = amountValidation.dataProduct ?? dataCart;
+    const validatedAmount = amountValidation.expectedAmount ?? Number(amount);
+
     const order = await prisma.order.create({
       data: {
         userId: slcUser.idUser,
-        totalAmount: amount,
+        totalAmount: validatedAmount,
         status: "payment_pending",
         pay_method:
           methodPay == "efectivo_al_recoger"
@@ -786,12 +862,13 @@ export const paymentInSucursal = async (req: Request, res: Response) => {
 
     if (order) {
       await prisma.sales.createMany({
-        data: dataCart.map((product: any) => ({
+        data: trustedProducts.map((product: any) => ({
           userId: Number(slcUser.idUser),
           productId: Number(product.idProduct),
           orderId: Number(order.idOrder),
           quantity: Number(product.quantity),
-          total: amount,
+          total:
+            Number(product.price) * Number(product.quantity),
           status: "pending",
         })),
       });
@@ -812,7 +889,7 @@ export const paymentInSucursal = async (req: Request, res: Response) => {
         where: {
           carId: slcCart.idCart,
           productId: {
-            in: dataCart.map((item: any) => Number(item.idProduct)),
+            in: trustedProducts.map((item: any) => Number(item.idProduct)),
           },
         },
         data: {
@@ -841,12 +918,12 @@ export const paymentInSucursal = async (req: Request, res: Response) => {
           methodPay == "efectivo_al_recoger"
             ? "efectivo_sucursal"
             : "tarjeta_sucursal",
-        products: dataCart?.map((item: any) => ({
+        products: trustedProducts?.map((item: any) => ({
           quantity: Number(item.quantity),
           description: item.description,
           productName: item.name,
         })),
-        totalAmount: amount,
+        totalAmount: validatedAmount,
         address: "",
         statusPay: "payment_pending",
         statusShip: "procesando",

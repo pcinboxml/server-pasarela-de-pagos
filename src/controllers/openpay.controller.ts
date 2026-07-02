@@ -131,6 +131,7 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
       roundedAmount,
       dataProduct,
       dataPurchase,
+      userId,
     );
 
     if (!amountValidation.ok) {
@@ -140,7 +141,10 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
       });
     }
 
-    let newDataPurchase = Object.entries(dataPurchase).map((d: any) => {
+    const trustedPurchase = amountValidation.dataPurchase ?? dataPurchase;
+    const trustedProducts = amountValidation.dataProduct ?? dataProduct;
+
+    let newDataPurchase = Object.entries(trustedPurchase).map((d: any) => {
       let key = d[0].toString().split("-");
       let objData = d[1];
 
@@ -210,7 +214,7 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
     });
 
     await prisma.sales.createMany({
-      data: dataProduct.map((item: any) => ({
+      data: trustedProducts.map((item: any) => ({
         productId: Number(item.idProduct),
         orderId: Number(order.idOrder),
         userId: Number(order.userId),
@@ -222,7 +226,7 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
 
     await prisma?.shipments?.createMany({
       //Esta si
-      data: dataProduct?.map((item: any) => {
+      data: trustedProducts?.map((item: any) => {
         const findStoreId = newDataPurchase?.find(
           (ndp) =>
             normalizeStoreId(ndp?.storeId) === normalizeStoreId(item?.storeId),
@@ -350,12 +354,12 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
             },
 
             method_pay: "esperando",
-            products: dataProduct?.map((item: any) => ({
+            products: trustedProducts?.map((item: any) => ({
               quantity: Number(item.quantity ?? 1),
               description: item.description,
               productName: item.name,
             })),
-            totalAmount: amount,
+            totalAmount: roundedAmount,
             address: !slcAddress
               ? ""
               : {
