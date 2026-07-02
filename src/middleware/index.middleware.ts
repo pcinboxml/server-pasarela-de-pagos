@@ -1,12 +1,8 @@
 import { NextFunction, Response } from "express";
 import jwt from "jsonwebtoken";
-import dotenv from "dotenv";
+import "../config/loadEnv";
 import CustomRequestI from "./../interface/customrequest.interface";
 import { prisma } from "./../db/prismaClient";
-
-const envFile =
-  process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
-dotenv.config({ path: envFile });
 
 export const MiddleAuthRoute = async (
   req: CustomRequestI,

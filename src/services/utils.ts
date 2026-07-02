@@ -1,11 +1,10 @@
-import dotenv from "dotenv";
+import "../config/loadEnv";
 import { v4 as uuidv4 } from "uuid";
 import sgMail from "@sendgrid/mail";
 import { customAlphabet } from "nanoid";
 
 sgMail.setApiKey(process.env.KEY_SENDGRID || "");
 
-dotenv.config({ path: ".env.prod" });
 export function mapBrandToPaymentMethodId(brand: string): string | null {
   const map: Record<string, string> = {
     visa: "visa",

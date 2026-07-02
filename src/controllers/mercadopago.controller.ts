@@ -1,7 +1,6 @@
 import { Request, Response } from "express";
 import { Preference, Payment, MerchantOrder } from "mercadopago";
 import { prisma } from "../db/prismaClient";
-import dotenv from "dotenv";
 import { DateTime } from "luxon";
 import { emitEvent, emitToEvent } from "./../socket/socket.handler";
 import { sdkMp } from "../config/mercadopago";
@@ -17,9 +16,8 @@ import {
   resolveMercadoPagoWebhookUrl,
   syncMercadoPagoPaymentById,
 } from "../services/mercadopagoWebhook.service";
+import { buildMercadoPagoClientReturnUrl } from "../utils/mercadopago.helpers";
 import CustomRequestI from "../interface/customrequest.interface";
-
-dotenv.config({ path: ".env.prod" });
 
 function resolveAuthenticatedUserId(req: CustomRequestI, bodyUserId: unknown): number | null {
   const authUserId = Number(req.idUser);
@@ -463,4 +461,12 @@ export const getPaymentById = async (req: Request, res: Response) => {
       error: error.message,
     });
   }
+};
+
+/** Redirección inmediata a /estatusMP en el cliente (sin HTML intermedio). */
+export const checkoutReturnRedirect = (req: Request, res: Response) => {
+  const queryString = new URLSearchParams(
+    req.query as Record<string, string>,
+  ).toString();
+  return res.redirect(302, buildMercadoPagoClientReturnUrl(queryString));
 };

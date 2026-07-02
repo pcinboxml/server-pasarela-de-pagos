@@ -2,7 +2,6 @@ import { Request, Response } from "express";
 import { prisma } from "../db/prismaClient";
 import ApiOpenPay from "../config/openpay";
 import { emitEvent, emitToEvent } from "./../socket/socket.handler";
-import dotenv from "dotenv";
 import { querySalesWithStatus } from "../query/sales.query";
 import {
   parseBigInts,
@@ -28,8 +27,6 @@ import {
 } from "../services/orderCancellation.service";
 import { validatePaymentAmount } from "../services/shippingCalculation.service";
 import CustomRequestI from "../interface/customrequest.interface";
-
-dotenv.config({ path: ".env.prod" });
 
 function resolveOpenPayMethod(event: any): order_pay_method {
   if (event.transaction.method === "card") {

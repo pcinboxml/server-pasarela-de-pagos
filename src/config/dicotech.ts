@@ -1,9 +1,5 @@
 import axios, { AxiosProxyConfig } from "axios";
-import dotenv from "dotenv";
-
-const envFile =
-  process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
-dotenv.config({ path: envFile });
+import "../config/loadEnv";
 
 /**
  * IP de salida fija para whitelist Zegucom.

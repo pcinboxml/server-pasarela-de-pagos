@@ -1,10 +1,9 @@
+import "./config/loadEnv";
 import express from "express";
 import http from "http";
 import cors from "cors";
-import dotenv from "dotenv";
-// import routesStripe from "./routes/stripe.route"; // Stripe deshabilitado
-import routesCodeOxxo from "./routes/codeOxxo.route";
-import routesMercadoPago from "./routes/mercadopago.route";
+import { getDatabaseHostLabel } from "./config/loadEnv";
+import routesCodeOxxo from "./routes/codeOxxo.route";import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
 import routesOpenPay from "./routes/openpay.route";
 import { Server } from "socket.io";
@@ -12,15 +11,6 @@ import { setupSocket } from "./socket/socket.handler";
 import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
-
-dotenv.config({
-  path:
-    process.env.NODE_ENV === "local" ||
-    !process.env.NODE_ENV ||
-    process.env.NODE_ENV === "development"
-      ? ".env.local"
-      : ".env.prod",
-});
 
 const app = express();
 const server = http.createServer(app);
@@ -77,7 +67,7 @@ const io = new Server(server, {
 app.set("socketio", io);
 setupSocket(io);
 
-// 🚀 Rutas (Stripe deshabilitado — no se usa)
+// 🚀 Rutas
 app.use("/api/v1/codeOxxo", routesCodeOxxo);
 app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
@@ -105,4 +95,5 @@ server.listen(process.env.PORT, () => {
   console.log(
     `Server running in the port ${process.env.PORT} pasarela de pagos`,
   );
+  console.log(`[pasarela] Base de datos: ${getDatabaseHostLabel()}`);
 });

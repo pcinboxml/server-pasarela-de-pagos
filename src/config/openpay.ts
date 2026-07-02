@@ -1,7 +1,5 @@
-import dotev from "dotenv";
+import "../config/loadEnv";
 import axios from "axios";
-
-dotev.config({ path: ".env.prod" });
 
 const ApiOpenPay = axios.create({
   baseURL: process.env.BASE_URL_OPENPAY || "",
