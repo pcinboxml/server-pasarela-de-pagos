@@ -230,7 +230,9 @@ function resolvePcinboxEmisorDefaults() {
   return {
     RFC: process.env.TECHSMART_EMISOR_RFC?.trim() || "RFC_PENDIENTE",
     CveCliente: resolveTechSmartCveCliente(),
-    RazonSocial: process.env.TECHSMART_EMISOR_RAZON_SOCIAL?.trim() || "PCINBOX",
+    RazonSocial:
+      process.env.TECHSMART_EMISOR_RAZON_SOCIAL?.trim() ||
+      "ORDAZ CAMACHO LIZBETH",
   };
 }
 

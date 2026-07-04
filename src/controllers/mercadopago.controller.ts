@@ -12,6 +12,10 @@ import {
 } from "../services/paymentWebhook.service";
 import { validatePaymentAmount } from "../services/shippingCalculation.service";
 import {
+  buildShipmentCreateRowsForProductLines,
+  parsePurchaseGroupEntries,
+} from "../services/order-shipment.service";
+import {
   handleMercadoPagoWebhookRequest,
   resolveMercadoPagoWebhookUrl,
   syncMercadoPagoPaymentById,
@@ -64,16 +68,7 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
   const trustedPurchase = amountValidation.dataPurchase ?? dataPurchase;
   const trustedProducts = amountValidation.dataProduct ?? dataProduct;
 
-  let newDataPurchase = Object.entries(trustedPurchase).map((d: any) => {
-    let key = d[0].toString().split("-");
-    let objData = d[1];
-
-    return {
-      storeId: key[0],
-      provider: key[1],
-      data: objData,
-    };
-  });
+  const newDataPurchase = parsePurchaseGroupEntries(trustedPurchase);
 
   const order = await prisma.order.create({
     data: {
@@ -161,32 +156,12 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
       });
 
       await prisma?.shipments?.createMany({
-        //Esta si
-        data: trustedProducts?.map((item: any) => {
-          const findStoreId = newDataPurchase?.find(
-            (ndp) =>
-              normalizeStoreId(ndp?.storeId) ===
-              normalizeStoreId(item?.storeId),
-          );
-
-          return {
-            orderId: Number(order?.idOrder),
-
-            addressId: findStoreId?.data?.idAddress ?? null,
-
-            status: "procesando",
-
-            storeId: resolveShipmentStoreId(item, newDataPurchase),
-
-            shipping_method: findStoreId?.data?.shipping_method ?? null,
-            createdAt: new Date(),
-
-            requireInsurance:
-              findStoreId?.data?.costoSeguroEnvio &&
-              Number(findStoreId.data.costoSeguroEnvio) > 0
-                ? 1
-                : 0,
-          };
+        data: buildShipmentCreateRowsForProductLines({
+          orderId: Number(order.idOrder),
+          products: trustedProducts,
+          purchaseGroups: newDataPurchase,
+          resolveStoreId: (item) =>
+            resolveShipmentStoreId(item, newDataPurchase),
         }),
       });
 

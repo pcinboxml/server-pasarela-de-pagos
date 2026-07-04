@@ -30,14 +30,19 @@ export function buildCheckoutGroupKey(
   return `${normalizedStoreId}-${Number(providerId)}`;
 }
 
+export type PurchaseLineData = {
+  idAddress?: number | string | null;
+  shipping_method?: string | null;
+  seguroEnvio?: boolean;
+  wantsInsurance?: string | null;
+  costoEnvioProductByZone?: number | null;
+  costoSeguroEnvio?: number | null;
+};
+
 export type PurchaseGroupEntry = {
   storeId: string;
   provider: string;
-  data: {
-    idAddress?: number | string | null;
-    shipping_method?: string | null;
-    seguroEnvio?: boolean;
-  };
+  data: PurchaseLineData;
 };
 
 export function parsePurchaseGroupEntries(
@@ -48,9 +53,41 @@ export function parsePurchaseGroupEntries(
     return {
       storeId: keyParts[0] ?? "null",
       provider: keyParts[1] ?? "0",
-      data: (objData ?? {}) as PurchaseGroupEntry["data"],
+      data: (objData ?? {}) as PurchaseLineData,
     };
   });
+}
+
+export function findPurchaseEntryForProduct(
+  purchaseGroups: PurchaseGroupEntry[],
+  item: { storeId?: unknown; providerId?: unknown },
+): PurchaseGroupEntry | undefined {
+  const targetKey = buildCheckoutGroupKey(item.storeId, item.providerId);
+  return purchaseGroups.find(
+    (entry) =>
+      buildCheckoutGroupKey(entry.storeId, entry.provider) === targetKey,
+  );
+}
+
+export function resolveShipmentCostsFromPurchaseData(
+  data?: PurchaseLineData | null,
+): {
+  shippingCost: number;
+  insuranceCost: number;
+  requireInsurance: number;
+} {
+  const shippingCost =
+    Math.round(Number(data?.costoEnvioProductByZone ?? 0) * 100) / 100;
+  const insuranceCost =
+    Math.round(Number(data?.costoSeguroEnvio ?? 0) * 100) / 100;
+  const requireInsurance =
+    data?.wantsInsurance === "si" ||
+    data?.seguroEnvio === true ||
+    insuranceCost > 0
+      ? 1
+      : 0;
+
+  return { shippingCost, insuranceCost, requireInsurance };
 }
 
 function resolveShipmentAddressId(value: unknown): number | null {
@@ -59,6 +96,44 @@ function resolveShipmentAddressId(value: unknown): number | null {
   }
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+export type ShipmentProductLine = {
+  storeId?: unknown;
+  providerId?: unknown;
+};
+
+export function buildShipmentCreateRowsForProductLines(params: {
+  orderId: number;
+  products: ShipmentProductLine[];
+  purchaseGroups: PurchaseGroupEntry[];
+  resolveStoreId: (item: ShipmentProductLine) => number | null;
+}) {
+  const seenGroups = new Set<string>();
+  const { orderId, products, purchaseGroups, resolveStoreId } = params;
+
+  return products.map((item) => {
+    const purchaseEntry = findPurchaseEntryForProduct(purchaseGroups, item);
+    const groupKey = buildCheckoutGroupKey(item.storeId, item.providerId);
+    const isFirstInGroup = !seenGroups.has(groupKey);
+    seenGroups.add(groupKey);
+
+    const costs = resolveShipmentCostsFromPurchaseData(purchaseEntry?.data);
+
+    return {
+      orderId: Number(orderId),
+      addressId: resolveShipmentAddressId(purchaseEntry?.data?.idAddress),
+      status: "procesando" as const,
+      storeId: resolveStoreId(item),
+      shipping_method: resolveShippingMethod(
+        purchaseEntry?.data?.shipping_method,
+      ),
+      createdAt: new Date(),
+      requireInsurance: costs.requireInsurance,
+      shippingCost: isFirstInGroup ? costs.shippingCost : 0,
+      insuranceCost: isFirstInGroup ? costs.insuranceCost : 0,
+    };
+  });
 }
 
 type ProductLine = {
@@ -108,6 +183,7 @@ export async function createOrderSalesAndShipments(params: {
         (entry) =>
           buildCheckoutGroupKey(entry.storeId, entry.provider) === groupKey,
       );
+      const costs = resolveShipmentCostsFromPurchaseData(purchase?.data);
 
       const storeToken = groupKey.split("-")[0] ?? "null";
       const shipment = await tx.shipments.create({
@@ -116,9 +192,13 @@ export async function createOrderSalesAndShipments(params: {
           addressId: resolveShipmentAddressId(purchase?.data?.idAddress),
           status: "procesando",
           storeId: normalizeStoreId(storeToken === "null" ? null : storeToken),
-          shipping_method: resolveShippingMethod(purchase?.data?.shipping_method),
+          shipping_method: resolveShippingMethod(
+            purchase?.data?.shipping_method,
+          ),
           createdAt: new Date(),
-          requireInsurance: purchase?.data?.seguroEnvio === true ? 1 : 0,
+          requireInsurance: costs.requireInsurance,
+          shippingCost: costs.shippingCost,
+          insuranceCost: costs.insuranceCost,
         },
       });
 

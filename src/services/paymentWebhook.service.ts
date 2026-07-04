@@ -484,6 +484,13 @@ export function emitPaymentWebhookSideEffects(
     statusShip: result.statusShip ?? "procesando",
   });
 
+  if (result.statusPay === "paid" && result.payMethod === "oxxo") {
+    emitEvent("paidOxxo", {
+      idUser: result.userId,
+      idOrder: result.orderId,
+    });
+  }
+
   if (result.stockUpdates.length > 0) {
     emitEvent("updatedStock", result.stockUpdates);
   }

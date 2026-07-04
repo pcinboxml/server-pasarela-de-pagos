@@ -3,6 +3,10 @@ import {
   isCarrierShippingProvider,
   isPcinboxProvider,
 } from "../constants/shipping.constants";
+import {
+  isEstafetaAvailableForGroup,
+  isPaqueteExpressAvailableForGroup,
+} from "./techsmart-gabinete-shipping.util";
 
 export const LEON_MIN_ORDER_AMOUNT = 1000;
 
@@ -98,6 +102,10 @@ export function buildGroupShippingEligibility(group: {
   providerId: number;
   subtotal: number;
   products: Array<{
+    name?: string | null;
+    sku?: string | null;
+    description?: string | null;
+    providerId?: number | null;
     largo?: number | null;
     width?: number | null;
     height?: number | null;
@@ -105,9 +113,16 @@ export function buildGroupShippingEligibility(group: {
   }>;
 }): GroupShippingEligibility {
   const volumetricKg = computeVolumetricKg(group.products);
-  const tarifa = TARIFAS_PAQUETE_EXPRESS.find((t) => volumetricKg <= t.max);
-  const volumeExceeded = volumetricKg > MAX_PE_VOLUMETRIC_KG || !tarifa;
   const carrierShipping = isCarrierShippingProvider(group.providerId);
+  const peAvailable =
+    carrierShipping && isPaqueteExpressAvailableForGroup(group.products);
+  const estafetaAvailable =
+    carrierShipping && isEstafetaAvailableForGroup(group.products);
+
+  const peTarifa = peAvailable
+    ? TARIFAS_PAQUETE_EXPRESS.find((t) => volumetricKg <= t.max) ??
+      TARIFAS_PAQUETE_EXPRESS[0]
+    : null;
 
   return {
     providerId: group.providerId,
@@ -133,27 +148,31 @@ export function buildGroupShippingEligibility(group: {
           : {}),
       },
       paqueteexpress: {
-        available: carrierShipping && !volumeExceeded,
-        exceeded: volumeExceeded,
+        available: peAvailable,
+        exceeded: !peAvailable,
         volumetricKg,
-        estimatedCost: tarifa?.price ?? null,
-        ...(volumeExceeded
+        estimatedCost: peTarifa?.price ?? null,
+        ...(!peAvailable
           ? {
-              reason: `Volumen (${volumetricKg} kg) excede límite Paquete Express`,
+              reason:
+                "Algún paquete excede el límite de Paquete Express (15 kg por guía)",
             }
           : {}),
       },
       estafeta: {
-        available:
-          carrierShipping &&
-          !volumeExceeded &&
-          volumetricKg <= MAX_ESTAFETA_VOLUMETRIC_KG,
-        exceeded: volumeExceeded,
+        available: estafetaAvailable,
+        exceeded: !estafetaAvailable,
         volumetricKg,
-        estimatedCost: ESTAFETA_SHIPPING_PRICE,
+        estimatedCost: estafetaAvailable ? ESTAFETA_SHIPPING_PRICE : null,
+        ...(!estafetaAvailable
+          ? {
+              reason:
+                "Algún paquete excede el límite de Estafeta (5 kg por guía)",
+            }
+          : {}),
       },
     },
-    insuranceAvailable: carrierShipping && !volumeExceeded && Boolean(tarifa),
+    insuranceAvailable: carrierShipping && peAvailable,
   };
 }
 

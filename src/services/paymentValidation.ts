@@ -6,6 +6,11 @@ import {
 } from "./shipping-eligibility.service";
 import { getProviderLabel } from "@pcinbox/core";
 import { isCarrierShippingProvider, isPcinboxProvider } from "../constants/shipping.constants";
+import {
+  isTechSmartGabineteProduct,
+  splitProductsByTechSmartGabinete,
+  sumInsuranceWithGabineteUnits,
+} from "./techsmart-gabinete-shipping.util";
 
 const TARIFAS_PAQUETE_EXPRESS = [
   { max: 5, price: 303 },
@@ -152,7 +157,29 @@ function serializeCheckoutLineProduct(
 }
 
 function isInsuranceEnabled(purchaseOption: any): boolean {
-  return purchaseOption?.seguroEnvio === true;
+  return (
+    purchaseOption?.seguroEnvio === true ||
+    purchaseOption?.wantsInsurance === "si"
+  );
+}
+
+function calcPaqueteExpressShipping(products: any[]): number {
+  let totalVolWeight = 0;
+  for (const p of products) {
+    const volWeight =
+      (Number(p.largo || 0) * Number(p.width || 0) * Number(p.height || 0)) /
+      5000;
+    totalVolWeight += Number(volWeight.toFixed(2)) * Math.max(1, Number(p.quantity || 1));
+  }
+
+  const tarifa = TARIFAS_PAQUETE_EXPRESS.find((t) => totalVolWeight <= t.max);
+  if (tarifa) {
+    return tarifa.price;
+  }
+  if (totalVolWeight > 15) {
+    return 396;
+  }
+  return 0;
 }
 
 async function calculateGroupShipping(
@@ -207,40 +234,52 @@ async function calculateGroupShipping(
   }
 
   if (shipping_method === "paqueteexpress") {
-    let totalVolWeight = 0;
-    for (const p of group.products) {
-      const volWeight =
-        (Number(p.largo || 0) * Number(p.width || 0) * Number(p.height || 0)) /
-        5000;
-      totalVolWeight += Number(volWeight.toFixed(2)) * p.quantity;
-    }
+    const { gabineteUnits, otherProducts } = splitProductsByTechSmartGabinete(
+      group.products,
+    );
 
-    const tarifa = TARIFAS_PAQUETE_EXPRESS.find((t) => totalVolWeight <= t.max);
-    if (tarifa) {
-      return tarifa.price;
+    let shipping = 0;
+    for (const unit of gabineteUnits) {
+      shipping += calcPaqueteExpressShipping([unit]);
     }
-    if (totalVolWeight > 15) {
-      return 396;
+    if (otherProducts.length > 0) {
+      shipping += calcPaqueteExpressShipping(otherProducts);
     }
-    return 0;
+    return shipping;
   }
 
   if (shipping_method === "estafeta") {
-    return ESTAFETA_SHIPPING_PRICE;
+    const { gabineteUnits, otherProducts } = splitProductsByTechSmartGabinete(
+      group.products,
+    );
+    let shipping = gabineteUnits.length * ESTAFETA_SHIPPING_PRICE;
+    if (otherProducts.length > 0) {
+      shipping += ESTAFETA_SHIPPING_PRICE;
+    }
+    return shipping;
   }
 
   return 0;
 }
 
 function calculateGroupInsurance(
-  group: { providerId: number; subtotal: number },
+  group: { providerId: number; products: any[]; subtotal: number },
   purchaseOption: any,
 ): number {
   if (
     isCarrierShippingProvider(group.providerId) &&
     isInsuranceEnabled(purchaseOption)
   ) {
-    return Math.ceil(group.subtotal / 1000) * INSURANCE_RATE_PER_1000;
+    const { gabineteUnits, otherProducts } = splitProductsByTechSmartGabinete(
+      group.products,
+    );
+
+    let insurance = sumInsuranceWithGabineteUnits(
+      gabineteUnits,
+      otherProducts,
+      INSURANCE_RATE_PER_1000,
+    );
+    return insurance;
   }
   return 0;
 }

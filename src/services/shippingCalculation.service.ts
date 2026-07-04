@@ -9,6 +9,13 @@ import {
   type ValidatedPurchaseEntry,
 
 } from "./checkoutDraft.service";
+import {
+  isEstafetaAvailableForGroup,
+  isPaqueteExpressAvailableForGroup,
+  splitProductsByTechSmartGabinete,
+  sumInsuranceForProducts,
+  sumInsuranceWithGabineteUnits,
+} from "./techsmart-gabinete-shipping.util";
 
 
 
@@ -93,13 +100,19 @@ export type PaymentAmountValidation = {
 
 
 export function calcInsuranceCost(subtotal: number): number {
-
   if (subtotal < 1) return 0;
+  return sumInsuranceForProducts([{ price: subtotal, quantity: 1 }], 17.4);
+}
 
-  const bloque = Math.ceil(subtotal / 1000);
-
-  return Math.round(bloque * 17.4 * 100) / 100;
-
+function calcPaqueteExpressShippingForProducts(
+  products: ShippingProductInput[],
+): number {
+  const volume = sumProductVolume(products);
+  const volumetric = calcVolumetricShipping(volume);
+  if (volumetric.excede) {
+    return 0;
+  }
+  return volumetric.price;
 }
 
 
@@ -261,51 +274,84 @@ export async function calculateGroupCosts(
 
 
   if (method === "estafeta") {
+    if (!isEstafetaAvailableForGroup(products)) {
+      if (isPaqueteExpressAvailableForGroup(products)) {
+        return {
+          shippingCost: 0,
+          insuranceCost: 0,
+          totalExtra: 0,
+          error:
+            "Estafeta ya no aplica por el peso del paquete (máx. 5 kg por guía). Elige Paquete Express u otra opción.",
+        };
+      }
+      return {
+        shippingCost: 0,
+        insuranceCost: 0,
+        totalExtra: 0,
+        error:
+          "Estafeta ya no aplica por el peso del paquete. Configura otra forma de entrega.",
+      };
+    }
 
-    shippingCost = ESTAFETA_FIXED_COST;
-
+    const { gabineteUnits, otherProducts } =
+      splitProductsByTechSmartGabinete(products);
+    shippingCost =
+      gabineteUnits.length * ESTAFETA_FIXED_COST +
+      (otherProducts.length > 0 ? ESTAFETA_FIXED_COST : 0);
   } else if (method === "envioLeon") {
 
     shippingCost = await getZoneShippingCost(selection.idAddress, userId);
 
   } else if (method === "paqueteexpress") {
-
-    const volume = sumProductVolume(products);
-
-    const volumetric = calcVolumetricShipping(volume);
-
-    if (volumetric.excede) {
-
+    if (!isPaqueteExpressAvailableForGroup(products)) {
       return {
-
         shippingCost: 0,
-
         insuranceCost: 0,
-
         totalExtra: 0,
-
         error: "Peso volumétrico excede el límite de Paquete Express",
-
       };
-
     }
 
-    shippingCost = volumetric.price;
+    const { gabineteUnits, otherProducts } =
+      splitProductsByTechSmartGabinete(products);
 
+    let gabineteShipping = 0;
+    for (const unit of gabineteUnits) {
+      gabineteShipping += calcPaqueteExpressShippingForProducts([unit]);
+    }
+
+    let otherShipping = 0;
+    if (otherProducts.length > 0) {
+      const volume = sumProductVolume(otherProducts);
+      const volumetric = calcVolumetricShipping(volume);
+      if (volumetric.excede) {
+        return {
+          shippingCost: 0,
+          insuranceCost: 0,
+          totalExtra: 0,
+          error: "Peso volumétrico excede el límite de Paquete Express",
+        };
+      }
+      otherShipping = volumetric.price;
+    }
+
+    shippingCost = gabineteShipping + otherShipping;
   }
 
 
 
   if (
-
     (method === "paqueteexpress" || method === "estafeta") &&
-
     selection.wantsInsurance === "si"
-
   ) {
+    const { gabineteUnits, otherProducts } =
+      splitProductsByTechSmartGabinete(products);
 
-    insuranceCost = calcInsuranceCost(sumGroupSubtotal(products));
-
+    insuranceCost = sumInsuranceWithGabineteUnits(
+      gabineteUnits,
+      otherProducts,
+      17.4,
+    );
   }
 
 

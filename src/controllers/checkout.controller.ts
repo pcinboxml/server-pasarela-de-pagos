@@ -14,11 +14,79 @@ import { TechSmartValidationError } from "../services/techsmart/techsmart.servic
 import { DicotechValidationError } from "../services/dicotech/stock-validation.service";
 import { parseBigInts } from "../services/utils";
 import CustomRequestI from "../interface/customrequest.interface";
+import {
+  calculateGroupCosts,
+  resolveProductsFromDatabase,
+} from "../services/shippingCalculation.service";
 
 /**
  * Cotización server-side: precios de productos, envío y seguro.
  * Con `partial: true` calcula solo grupos con método de envío seleccionado.
  */
+export const getCalculateGroupQuote = async (
+  req: CustomRequestI,
+  res: Response,
+) => {
+  const { products, selection } = req.body;
+
+  if (!Array.isArray(products) || products.length === 0) {
+    return res.status(400).json({
+      ok: false,
+      message: "La lista de productos no puede estar vacía.",
+    });
+  }
+
+  if (!selection || typeof selection !== "object") {
+    return res.status(400).json({
+      ok: false,
+      message: "Faltan opciones de entrega para el grupo.",
+    });
+  }
+
+  try {
+    const resolved = await resolveProductsFromDatabase(
+      products,
+      Number(req.idUser),
+    );
+
+    if (!resolved.ok || !resolved.products) {
+      return res.status(400).json({
+        ok: false,
+        message: resolved.message || "Productos inválidos",
+      });
+    }
+
+    const costs = await calculateGroupCosts(
+      resolved.products,
+      {
+        shipping_method: String(selection.shipping_method || ""),
+        idAddress: selection.idAddress ?? null,
+        wantsInsurance: selection.wantsInsurance ?? "no",
+      },
+      Number(req.idUser),
+    );
+
+    if ((costs as { error?: string }).error) {
+      return res.status(400).json({
+        ok: false,
+        message: (costs as { error?: string }).error,
+      });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      message: "OK",
+      data: parseBigInts(costs),
+    });
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "No se pudo calcular el envío del grupo.";
+    return res.status(400).json({ ok: false, message });
+  }
+};
+
 export const getCheckoutQuote = async (req: CustomRequestI, res: Response) => {
   const { dataProduct, dataPurchase, partial } = req.body;
 
