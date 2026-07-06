@@ -9,6 +9,7 @@ import {
   type ValidatedPurchaseEntry,
 
 } from "./checkoutDraft.service";
+import { validateCheckoutStockForItems } from "./checkout-stock-validation.service";
 import {
   isEstafetaAvailableForGroup,
   isPaqueteExpressAvailableForGroup,
@@ -767,6 +768,26 @@ export async function validatePaymentAmount(
 
 
   const products = resolvedProducts.products;
+
+  try {
+    await validateCheckoutStockForItems(
+      products.map((item) => ({
+        idProduct: Number(item.idProduct),
+        quantity: Number(item.quantity),
+        providerId:
+          item.providerId != null ? Number(item.providerId) : null,
+        storeId: item.storeId ?? null,
+      })),
+    );
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : "Stock insuficiente para completar la compra",
+    };
+  }
 
   const grouped = groupProducts(products);
 
