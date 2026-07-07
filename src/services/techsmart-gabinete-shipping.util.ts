@@ -1,7 +1,7 @@
 import { TECHSMART_PROVIDER_ID } from "@pcinbox/core";
 
 type ProductLike = {
-  name?: string;
+  name?: string | null;
   sku?: string | null;
   description?: string | null;
   providerId?: number | string | null;
