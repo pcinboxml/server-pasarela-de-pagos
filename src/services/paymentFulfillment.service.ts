@@ -61,7 +61,7 @@ export async function syncShipmentStoreIdsForOrder(
   });
 
   const cartItems = slcCart
-    ? await tx.cart_items.findMany({
+    ? await (tx?.cart_items || tx.cartItems).findMany({
         where: {
           carId: slcCart.idCart,
           productId: { in: sales.map((s) => Number(s.productId)) },
@@ -209,7 +209,7 @@ export async function clearCartItemsForOrder(
 
   if (productIds.length === 0) return;
 
-  await tx.cart_items.updateMany({
+  await ((tx as any).cart_items || (tx as any).cartItems).updateMany({
     where: {
       carId: slcCart.idCart,
       active: 1,

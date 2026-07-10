@@ -391,7 +391,7 @@ async function loadActiveCartItems(userId: number) {
 
 
 
-  return prisma.cart_items.findMany({
+  return ((prisma as any).cart_items || (prisma as any).cartItems).findMany({
 
     where: { carId: cart.idCart, active: 1 },
 
@@ -515,7 +515,7 @@ export async function resolveProductsFromDatabase(
 
       const cartItem = cartItems.find(
 
-        (cartRow) => Number(cartRow.productId) === idProduct,
+        (cartRow: any) => Number(cartRow.productId) === idProduct,
 
       );
 

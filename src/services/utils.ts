@@ -116,7 +116,7 @@ export async function syncShipmentStoreIdsFromCart(
   });
   if (!slcCart) return storeIdByProduct;
 
-  const cartItems = await tx.cart_items.findMany({
+  const cartItems = await ((tx as any).cart_items || (tx as any).cartItems).findMany({
     where: {
       carId: slcCart.idCart,
       productId: { in: sales.map((s) => Number(s.productId)) },
