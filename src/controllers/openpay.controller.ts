@@ -30,6 +30,7 @@ import {
   buildShipmentCreateRowsForProductLines,
   parsePurchaseGroupEntries,
 } from "../services/order-shipment.service";
+import { rollbackCreatedOrder } from "../utils/order-rollback.util";
 import CustomRequestI from "../interface/customrequest.interface";
 
 function resolveOpenPayMethod(event: any): order_pay_method {
@@ -124,6 +125,7 @@ function resolveAuthenticatedUserId(req: CustomRequestI, bodyUserId: unknown): n
 }
 
 export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) => {
+  let createdOrderId: number | null = null;
   try {
     const { dataPurchase, amount, dataProduct, requiredFactura } = req.body;
     const userId = resolveAuthenticatedUserId(req, req.body?.userId);
@@ -218,6 +220,7 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
         requiredFactura: requiredFactura == true ? 1 : 0,
       },
     });
+    createdOrderId = Number(order.idOrder);
 
     await prisma.sales.createMany({
       data: trustedProducts.map((item: any) => ({
@@ -402,30 +405,36 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
             data: {
               data: {
                 checkout_link: data.checkout_link,
-                idOrder: order.idOrder,
+                idOrder: Number(order.idOrder),
               },
             },
           });
         }
 
+        await rollbackCreatedOrder(Number(order.idOrder));
         return res.status(502).json({
           ok: false,
           message: "OpenPay no devolvió un enlace de pago válido",
         });
       }
 
+      await rollbackCreatedOrder(Number(order.idOrder));
       return res.status(404).json({
         ok: false,
         message: "Usuario no encontrado",
       });
     }
 
+    await rollbackCreatedOrder(Number(order.idOrder));
     return res.status(500).json({
       ok: false,
       message: "No se pudieron registrar los envíos de la orden",
     });
   } catch (error: any) {
     console.log(error);
+    if (createdOrderId) {
+      await rollbackCreatedOrder(createdOrderId);
+    }
     return res.status(500).json({
       ok: false,
       message: "Error interno del servidor",

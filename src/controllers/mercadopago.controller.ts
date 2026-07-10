@@ -5,6 +5,7 @@ import { DateTime } from "luxon";
 import { emitEvent, emitToEvent } from "./../socket/socket.handler";
 import { sdkMp } from "../config/mercadopago";
 import crypto from "crypto";
+import { rollbackCreatedOrder } from "../utils/order-rollback.util";
 import { PreferenceI } from "../interface/mp.interface";
 import { generateNumberFromUUID, normalizeStoreId, resolveShipmentStoreId } from "../services/utils";
 import {
@@ -34,55 +35,57 @@ function resolveAuthenticatedUserId(req: CustomRequestI, bodyUserId: unknown): n
 }
 
 export const preferencePago = async (req: CustomRequestI, res: Response) => {
-  const { dataPurchase, amount, dataProduct, requiredFactura } = req.body;
-  const userId = resolveAuthenticatedUserId(req, req.body?.userId);
-
-  if (!userId || !dataPurchase || !dataProduct) {
-    return res.status(userId ? 400 : 403).json({
-      ok: false,
-      message: userId ? "Faltan campos por enviar" : "Usuario no autorizado",
-    });
-  }
-
-  const numericAmount = Number(amount);
-  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-    return res.status(400).json({ ok: false, message: "Monto inválido" });
-  }
-
-  const roundedAmount = Math.round(numericAmount * 100) / 100;
-
-  const amountValidation = await validatePaymentAmount(
-    roundedAmount,
-    dataProduct,
-    dataPurchase,
-    userId,
-  );
-
-  if (!amountValidation.ok) {
-    return res.status(400).json({
-      ok: false,
-      message: amountValidation.message,
-    });
-  }
-
-  const trustedPurchase = amountValidation.dataPurchase ?? dataPurchase;
-  const trustedProducts = amountValidation.dataProduct ?? dataProduct;
-
-  const newDataPurchase = parsePurchaseGroupEntries(trustedPurchase);
-
-  const order = await prisma.order.create({
-    data: {
-      userId: Number(userId),
-      totalAmount: roundedAmount,
-      status: "payment_pending",
-      pay_method: "mercadopago",
-      createdAt: new Date(),
-      paidAtOxxo: null,
-      requiredFactura: requiredFactura == true ? 1 : 0,
-    },
-  });
-
+  let createdOrderId: number | null = null;
   try {
+    const { dataPurchase, amount, dataProduct, requiredFactura } = req.body;
+    const userId = resolveAuthenticatedUserId(req, req.body?.userId);
+
+    if (!userId || !dataPurchase || !dataProduct) {
+      return res.status(userId ? 400 : 403).json({
+        ok: false,
+        message: userId ? "Faltan campos por enviar" : "Usuario no autorizado",
+      });
+    }
+
+    const numericAmount = Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({ ok: false, message: "Monto inválido" });
+    }
+
+    const roundedAmount = Math.round(numericAmount * 100) / 100;
+
+    const amountValidation = await validatePaymentAmount(
+      roundedAmount,
+      dataProduct,
+      dataPurchase,
+      userId,
+    );
+
+    if (!amountValidation.ok) {
+      return res.status(400).json({
+        ok: false,
+        message: amountValidation.message,
+      });
+    }
+
+    const trustedPurchase = amountValidation.dataPurchase ?? dataPurchase;
+    const trustedProducts = amountValidation.dataProduct ?? dataProduct;
+
+    const newDataPurchase = parsePurchaseGroupEntries(trustedPurchase);
+
+    const order = await prisma.order.create({
+      data: {
+        userId: Number(userId),
+        totalAmount: roundedAmount,
+        status: "payment_pending",
+        pay_method: "mercadopago",
+        createdAt: new Date(),
+        paidAtOxxo: null,
+        requiredFactura: requiredFactura == true ? 1 : 0,
+      },
+    });
+    createdOrderId = Number(order.idOrder);
+
     const shippingExtras = Math.round((amountValidation.shippingExtras ?? 0) * 100) / 100;
 
     const mpItems = trustedProducts.map((product: any) => ({
@@ -197,6 +200,7 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
         },
       });
       if (!slcUser) {
+        if (createdOrderId) await rollbackCreatedOrder(createdOrderId);
         return res
           .status(400)
           .json({ ok: false, message: `Usuario ${userId} no encontrado` });
@@ -358,7 +362,14 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
         data: response,
       });
     }
+
+    if (createdOrderId) await rollbackCreatedOrder(createdOrderId);
+    return res.status(502).json({
+      ok: false,
+      message: "MercadoPago no devolvió una preferencia de pago válida",
+    });
   } catch (error: any) {
+    if (createdOrderId) await rollbackCreatedOrder(createdOrderId);
     return res.status(500).json({
       ok: false,
       message: "Error interno del servidor",
