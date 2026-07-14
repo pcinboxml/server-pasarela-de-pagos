@@ -153,6 +153,7 @@ export async function postDicotechService<T = unknown>(
       });
 
       const response = await clientDico.post<T>(path, requestBody);
+      console.log(`[Dicotech API] Response for ${path}:`, JSON.stringify(response.data, null, 2));
       const payload = (response.data as { response?: Record<string, unknown> })
         ?.response;
 

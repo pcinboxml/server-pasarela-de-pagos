@@ -49,11 +49,13 @@ export function calcularVolumen(product: any) {
   return product.width * product.height * product.length;
 }
 
-// Función que genera un número de guía a partir de UUID
+// Función que genera un número de guía a partir de UUID garantizando la longitud
 export function generateNumberFromUUID(length = 10) {
-  const uuid = uuidv4(); // ej: '3b12f1df-5232-4c75-b2e1-5f3a1c4d3f87'
-  const numbersOnly = uuid.replace(/\D/g, ""); // elimina letras
-  return numbersOnly.slice(0, length); // recortamos a la longitud deseada
+  let numbersOnly = "";
+  while (numbersOnly.length < length) {
+    numbersOnly += uuidv4().replace(/\D/g, "");
+  }
+  return numbersOnly.slice(0, length);
 }
 
 export async function generateUniqueTrackingNumber(

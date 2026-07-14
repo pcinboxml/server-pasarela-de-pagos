@@ -228,7 +228,15 @@ async function syncDicotechCarrierTrackingBatch(jobs: TrackingSyncJob[]) {
       String(currentShipment?.trackingNumber || "").trim() || null;
 
     if (!trackingNumber) {
-      trackingNumber = await generateUniqueTrackingNumber(prisma);
+      let trackingLength = 10;
+      const methodStr = String(job.shipment.shipping_method || "").toLowerCase();
+      if (methodStr === "paqueteexpress" || methodStr === "paquete express") {
+        trackingLength = 12;
+      } else if (methodStr === "estafeta") {
+        trackingLength = 22;
+      }
+
+      trackingNumber = await generateUniqueTrackingNumber(prisma, trackingLength);
       await prisma.shipments.update({
         where: { idShipment: Number(job.shipment.idShipment) },
         data: { trackingNumber },

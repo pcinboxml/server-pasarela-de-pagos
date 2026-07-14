@@ -37,7 +37,15 @@ export async function assignCarrierTrackingNumbersForOrder(idOrder: number) {
       continue;
     }
 
-    const trackingNumber = await generateUniqueTrackingNumber(prisma);
+    let trackingLength = 10;
+    const methodStr = String(shipment.shipping_method || "").toLowerCase();
+    if (methodStr === "paqueteexpress" || methodStr === "paquete express") {
+      trackingLength = 12;
+    } else if (methodStr === "estafeta") {
+      trackingLength = 22;
+    }
+
+    const trackingNumber = await generateUniqueTrackingNumber(prisma, trackingLength);
     await prisma.shipments.update({
       where: { idShipment: shipment.idShipment },
       data: { trackingNumber },

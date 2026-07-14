@@ -32,6 +32,7 @@ import {
 } from "../services/order-shipment.service";
 import { rollbackCreatedOrder } from "../utils/order-rollback.util";
 import CustomRequestI from "../interface/customrequest.interface";
+import { validateDicotechStockForCheckoutItems } from "../services/dicotech/stock-validation.service";
 
 function resolveOpenPayMethod(event: any): order_pay_method {
   if (event.transaction.method === "card") {
@@ -163,51 +164,24 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
 
     const newDataPurchase = parsePurchaseGroupEntries(trustedPurchase);
 
-    //Validar si existe stock de x product de su x sucursal (Dicotech).
-    // import { clientDico } from "../config/dicotech";
-    // let getStoresId = dataProduct
-    //   .filter((product: any) => Number(product.providerId) === 3)
-    //   .map((productMap: any) => {
-    //     return {
-    //       code: productMap?.idProductExt,
-    //       store: Number(productMap?.storeId),
-    //     };
-    //   });
+    // Validar stock en Dicotech
+    try {
+      await validateDicotechStockForCheckoutItems(
+        trustedProducts.map((item: any) => ({
+          idProduct: Number(item.idProduct),
+          idProductExt: item.idProductExt?.toString() ?? null,
+          quantity: Number(item.quantity),
+          storeId: item.storeId ?? null,
+        }))
+      );
+    } catch (error: any) {
+      if (createdOrderId) await rollbackCreatedOrder(createdOrderId);
+      return res.status(400).json({
+        ok: false,
+        message: error.message || "Stock insuficiente en Dicotech",
+      });
+    }
 
-    // if (getStoresId && getStoresId?.length > 0) {
-    //   const branches = await prisma.branches.findMany({
-    //     where: {
-    //       providerId: 3,
-    //       idBranche: {
-    //         in: getStoresId.map((getStoreId: any) => getStoreId?.store),
-    //       },
-    //     },
-    //   });
-
-    //   if (branches.length > 0) {
-    //     const requestDicoTech = await clientDico.post("/services/get-product", {
-    //       items: getStoresId.map((getStoreId: any) => {
-    //         let findIdBrancheIdExt = branches.find(
-    //           (branch) =>
-    //             Number(branch.idBranche) === Number(getStoreId?.store),
-    //         );
-    //         if (findIdBrancheIdExt) {
-    //           return {
-    //             code: getStoreId?.code,
-    //             store: findIdBrancheIdExt?.idBrancheExt,
-    //           };
-    //         }
-    //       }),
-    //     });
-
-    //     if (requestDicoTech.status == 200) {
-    //       const data = await requestDicoTech.data;
-    //       console.log(data.response.data);
-    //     }
-    //   }
-
-    //   console.log(branches);
-    // }
 
     const order = await prisma.order.create({
       data: {
