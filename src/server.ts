@@ -11,6 +11,7 @@ import { setupSocket } from "./socket/socket.handler";
 import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
+import { startRetrySupplierOrdersCron } from "./cron/retry-supplier-orders.cron";
 
 const app = express();
 const server = http.createServer(app);
@@ -96,4 +97,8 @@ server.listen(process.env.PORT, () => {
     `Server running in the port ${process.env.PORT} pasarela de pagos`,
   );
   console.log(`[pasarela] Base de datos: ${getDatabaseHostLabel()}`);
+
+  // ⏰ Iniciar el CRON de reintento de proveedores
+  // DESACTIVADO TEMPORALMENTE A PETICIÓN DEL USUARIO
+  // startRetrySupplierOrdersCron();
 });
