@@ -513,11 +513,14 @@ export async function resolveProductsFromDatabase(
 
     } else {
 
-      const cartItem = cartItems.find(
-
-        (cartRow: any) => Number(cartRow.productId) === idProduct,
-
-      );
+      const cartItem = cartItems.find((cartRow: any) => {
+        const isProductMatch = Number(cartRow.productId) === idProduct;
+        if (!isProductMatch) return false;
+        if (storeId != null && cartRow.storeId != null) {
+          return Number(cartRow.storeId) === Number(storeId);
+        }
+        return true;
+      });
 
 
 

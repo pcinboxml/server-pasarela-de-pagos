@@ -84,13 +84,6 @@ export async function syncShipmentStoreIdsForOrder(
 
     const productId = Number(sale.productId);
 
-    const cartStoreId = normalizeStoreId(
-      cartItems.find(
-        (ci: { productId: bigint; storeId: number | null }) =>
-          Number(ci.productId) === productId,
-      )?.storeId,
-    );
-
     const linkedShipment =
       sale.shipments ??
       (sale.shipmentId
@@ -101,7 +94,17 @@ export async function syncShipmentStoreIdsForOrder(
         : shipments[index]);
 
     const existingStoreId = normalizeStoreId(linkedShipment?.storeId);
-    const resolvedStoreId = cartStoreId ?? existingStoreId;
+
+    const matchingCartItem = cartItems.find((ci: { productId: bigint; storeId: number | null }) => {
+      if (Number(ci.productId) !== productId) return false;
+      if (existingStoreId != null && ci.storeId != null) {
+        return Number(ci.storeId) === existingStoreId;
+      }
+      return true;
+    });
+
+    const cartStoreId = normalizeStoreId(matchingCartItem?.storeId);
+    const resolvedStoreId = existingStoreId ?? cartStoreId;
     storeIdByProduct.set(productId, resolvedStoreId);
 
     const shipmentId = linkedShipment?.idShipment
