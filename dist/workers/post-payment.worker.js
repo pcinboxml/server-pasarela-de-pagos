@@ -42,7 +42,7 @@ async function startPostPaymentWorker() {
     if (!(0, redis_1.isQueueEnabled)() || postPaymentWorker) {
         return;
     }
-    const connection = (0, redis_1.getRedisConnection)();
+    const connection = (0, redis_1.getRedisConnectionOptions)();
     if (!connection) {
         console.warn("[worker][post-payment] Redis no disponible; worker no iniciado.");
         return;

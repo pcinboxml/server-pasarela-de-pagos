@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.resolveOrderCancellationGateway = resolveOrderCancellationGateway;
 exports.executeOrderCancellation = executeOrderCancellation;
+exports.executeAdminOrderCancellation = executeAdminOrderCancellation;
 const openpay_1 = __importDefault(require("../config/openpay"));
 const mercadopago_1 = require("../config/mercadopago");
 const prismaClient_1 = require("../db/prismaClient");
@@ -25,7 +26,7 @@ function resolveOrderCancellationGateway(order) {
     }
     return "manual";
 }
-async function markOrderCancelledLocally(idOrder, userId) {
+async function markOrderCancelledLocally(idOrder, userId, meta) {
     await prismaClient_1.prisma.order.update({
         where: { idOrder: Number(idOrder) },
         data: {
@@ -48,6 +49,9 @@ async function markOrderCancelledLocally(idOrder, userId) {
         idOrder: Number(idOrder),
         idUser: Number(userId),
         status: "cancelado",
+        cancelReason: meta?.cancelReason ?? null,
+        manualOverride: meta?.manualOverride === true,
+        adminUserId: meta?.adminUserId ?? null,
     });
 }
 async function refundMercadoPagoPayment(paymentId) {
@@ -104,6 +108,60 @@ async function executeOrderCancellation(params) {
         idUser: userId,
         status: "cancelado",
         gateway,
+    };
+}
+async function executeAdminOrderCancellation(params) {
+    const { idOrder, adminUserId, cancelReason, manualOverride = false } = params;
+    const order = await prismaClient_1.prisma.order.findFirst({
+        where: { idOrder: Number(idOrder) },
+    });
+    if (!order) {
+        throw new Error(`Orden ${idOrder} no encontrada`);
+    }
+    const orderUserId = Number(order.userId);
+    const orderStatus = String(order.status || "").toLowerCase();
+    if (!manualOverride) {
+        const eligibility = await (0, order_cancellation_service_1.getAdminOrderCancellationStatus)(idOrder);
+        if (!eligibility?.canCancel) {
+            throw new Error(eligibility?.reason || "No es posible cancelar la compra");
+        }
+    }
+    else {
+        const eligibility = await (0, order_cancellation_service_1.getAdminOrderCancellationStatus)(idOrder);
+        if (eligibility &&
+            !eligibility.canCancel &&
+            (eligibility.code === "TECHSMART_WINDOW" ||
+                eligibility.code === "TECHSMART_SENT")) {
+            throw new Error(eligibility.reason || "No es posible cancelar la compra");
+        }
+    }
+    const gateway = resolveOrderCancellationGateway(order);
+    const isPaid = orderStatus === "paid" || orderStatus === "approved";
+    if (isPaid) {
+        if (gateway === "mercadopago") {
+            const paymentId = order.idPayMP?.toString();
+            if (!paymentId) {
+                throw new Error("La orden no tiene un pago de Mercado Pago asociado");
+            }
+            await refundMercadoPagoPayment(paymentId);
+        }
+        else if (gateway === "openpay") {
+            await refundOpenPayCharge(idOrder);
+        }
+    }
+    console.info(`[admin-cancel] order=${idOrder} customer=${orderUserId} admin=${adminUserId} override=${manualOverride} reason=${cancelReason}`);
+    await markOrderCancelledLocally(idOrder, orderUserId, {
+        cancelReason,
+        manualOverride,
+        adminUserId,
+    });
+    return {
+        idOrder,
+        idUser: orderUserId,
+        status: "cancelado",
+        gateway,
+        cancelReason,
+        manualOverride,
     };
 }
 //# sourceMappingURL=order-cancellation.executor.js.map

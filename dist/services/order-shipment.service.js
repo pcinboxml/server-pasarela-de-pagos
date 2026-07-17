@@ -2,6 +2,9 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.buildCheckoutGroupKey = buildCheckoutGroupKey;
 exports.parsePurchaseGroupEntries = parsePurchaseGroupEntries;
+exports.findPurchaseEntryForProduct = findPurchaseEntryForProduct;
+exports.resolveShipmentCostsFromPurchaseData = resolveShipmentCostsFromPurchaseData;
+exports.buildShipmentCreateRowsForProductLines = buildShipmentCreateRowsForProductLines;
 exports.createOrderSalesAndShipments = createOrderSalesAndShipments;
 const client_1 = require("@prisma/client");
 const prismaClient_1 = require("../db/prismaClient");
@@ -32,12 +35,48 @@ function parsePurchaseGroupEntries(dataPurchase) {
         };
     });
 }
+function findPurchaseEntryForProduct(purchaseGroups, item) {
+    const targetKey = buildCheckoutGroupKey(item.storeId, item.providerId);
+    return purchaseGroups.find((entry) => buildCheckoutGroupKey(entry.storeId, entry.provider) === targetKey);
+}
+function resolveShipmentCostsFromPurchaseData(data) {
+    const shippingCost = Math.round(Number(data?.costoEnvioProductByZone ?? 0) * 100) / 100;
+    const insuranceCost = Math.round(Number(data?.costoSeguroEnvio ?? 0) * 100) / 100;
+    const requireInsurance = data?.wantsInsurance === "si" ||
+        data?.seguroEnvio === true ||
+        insuranceCost > 0
+        ? 1
+        : 0;
+    return { shippingCost, insuranceCost, requireInsurance };
+}
 function resolveShipmentAddressId(value) {
     if (value == null || value === "" || value === 0 || value === "0") {
         return null;
     }
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+function buildShipmentCreateRowsForProductLines(params) {
+    const seenGroups = new Set();
+    const { orderId, products, purchaseGroups, resolveStoreId } = params;
+    return products.map((item) => {
+        const purchaseEntry = findPurchaseEntryForProduct(purchaseGroups, item);
+        const groupKey = buildCheckoutGroupKey(item.storeId, item.providerId);
+        const isFirstInGroup = !seenGroups.has(groupKey);
+        seenGroups.add(groupKey);
+        const costs = resolveShipmentCostsFromPurchaseData(purchaseEntry?.data);
+        return {
+            orderId: Number(orderId),
+            addressId: resolveShipmentAddressId(purchaseEntry?.data?.idAddress),
+            status: "procesando",
+            storeId: resolveStoreId(item),
+            shipping_method: resolveShippingMethod(purchaseEntry?.data?.shipping_method),
+            createdAt: new Date(),
+            requireInsurance: costs.requireInsurance,
+            shippingCost: isFirstInGroup ? costs.shippingCost : 0,
+            insuranceCost: isFirstInGroup ? costs.insuranceCost : 0,
+        };
+    });
 }
 async function createOrderSalesAndShipments(params) {
     const { orderId, userId, dataProduct, productMap, purchaseGroups } = params;
@@ -58,6 +97,7 @@ async function createOrderSalesAndShipments(params) {
     await prismaClient_1.prisma.$transaction(async (tx) => {
         for (const groupKey of groupKeysInOrder) {
             const purchase = purchaseGroups.find((entry) => buildCheckoutGroupKey(entry.storeId, entry.provider) === groupKey);
+            const costs = resolveShipmentCostsFromPurchaseData(purchase?.data);
             const storeToken = groupKey.split("-")[0] ?? "null";
             const shipment = await tx.shipments.create({
                 data: {
@@ -67,7 +107,9 @@ async function createOrderSalesAndShipments(params) {
                     storeId: (0, utils_1.normalizeStoreId)(storeToken === "null" ? null : storeToken),
                     shipping_method: resolveShippingMethod(purchase?.data?.shipping_method),
                     createdAt: new Date(),
-                    requireInsurance: purchase?.data?.seguroEnvio === true ? 1 : 0,
+                    requireInsurance: costs.requireInsurance,
+                    shippingCost: costs.shippingCost,
+                    insuranceCost: costs.insuranceCost,
                 },
             });
             shipmentIdByGroupKey.set(groupKey, Number(shipment.idShipment));

@@ -5,9 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getDicotechBranches = exports.clientDico = void 0;
 const axios_1 = __importDefault(require("axios"));
-const dotenv_1 = __importDefault(require("dotenv"));
-const envFile = process.env.NODE_ENV === "local" ? ".env.local" : ".env.prod";
-dotenv_1.default.config({ path: envFile });
+require("../config/loadEnv");
 /**
  * IP de salida fija para whitelist Zegucom.
  * En Heroku (IPs dinámicas) usa QuotaGuard Static o Fixie:

@@ -9,6 +9,7 @@ type SaleRow = {
   productId: bigint | number;
   shipmentId?: bigint | number | null;
   quantity: number | null;
+  purchaseId?: string | null;
   products?: {
     providerId?: bigint | number | null;
     idProductExt?: string | null;
@@ -57,6 +58,7 @@ export async function processDicotechOrderAfterPayment(
         productId: sale.productId,
         shipmentId: sale.shipmentId ?? null,
         quantity: sale.quantity,
+        purchaseId: sale.purchaseId ?? null,
         products: {
           idProduct: sale.products!.idProduct ?? sale.productId,
           idProductExt: sale.products!.idProductExt ?? null,

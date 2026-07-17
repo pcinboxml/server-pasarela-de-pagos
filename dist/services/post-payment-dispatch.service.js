@@ -5,10 +5,11 @@ const post_payment_queue_1 = require("../queues/post-payment.queue");
 const redis_1 = require("../config/redis");
 const process_order_after_payment_service_1 = require("./process-order-after-payment.service");
 async function dispatchPostPaymentOrder(params) {
+    const paymentReference = String(params.paymentReference || "").trim();
     const jobData = {
         orderId: params.orderId,
         gateway: params.gateway,
-        paymentReference: params.paymentReference ?? null,
+        ...(paymentReference ? { paymentReference } : {}),
     };
     if ((0, redis_1.isQueueEnabled)()) {
         const enqueued = await (0, post_payment_queue_1.enqueuePostPaymentJob)(jobData);

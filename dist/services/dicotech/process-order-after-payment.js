@@ -26,6 +26,7 @@ async function processDicotechOrderAfterPayment(orderId, sales, shipments) {
             productId: sale.productId,
             shipmentId: sale.shipmentId ?? null,
             quantity: sale.quantity,
+            purchaseId: sale.purchaseId ?? null,
             products: {
                 idProduct: sale.products.idProduct ?? sale.productId,
                 idProductExt: sale.products.idProductExt ?? null,

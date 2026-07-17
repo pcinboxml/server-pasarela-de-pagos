@@ -1,37 +1,28 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.isQueueEnabled = isQueueEnabled;
+exports.getRedisConnectionOptions = getRedisConnectionOptions;
 exports.getRedisConnection = getRedisConnection;
 exports.closeRedisConnection = closeRedisConnection;
-const ioredis_1 = __importDefault(require("ioredis"));
-let sharedConnection = null;
 function isQueueEnabled() {
     return (process.env.QUEUE_ENABLED !== "false" &&
         Boolean(process.env.REDIS_URL?.trim()));
 }
-function getRedisConnection() {
+function getRedisConnectionOptions() {
     if (!isQueueEnabled()) {
         return null;
     }
-    if (!sharedConnection) {
-        sharedConnection = new ioredis_1.default(process.env.REDIS_URL, {
-            maxRetriesPerRequest: null,
-            enableReadyCheck: false,
-        });
-        sharedConnection.on("error", (error) => {
-            console.error("[redis] Error de conexión:", error.message);
-        });
-    }
-    return sharedConnection;
+    return {
+        url: process.env.REDIS_URL.trim(),
+        maxRetriesPerRequest: null,
+        enableReadyCheck: false,
+    };
+}
+/** @deprecated Usar getRedisConnectionOptions; BullMQ crea sus propias conexiones ioredis. */
+function getRedisConnection() {
+    return getRedisConnectionOptions();
 }
 async function closeRedisConnection() {
-    if (!sharedConnection) {
-        return;
-    }
-    await sharedConnection.quit();
-    sharedConnection = null;
+    // Las conexiones Redis las cierran Queue.close() y Worker.close().
 }
 //# sourceMappingURL=redis.js.map

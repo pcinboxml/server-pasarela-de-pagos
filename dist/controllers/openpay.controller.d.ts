@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
-export declare const generateLinkOpenPay: (req: Request, res: Response) => Promise<Response<any, Record<string, any>> | undefined>;
+import CustomRequestI from "../interface/customrequest.interface";
+export declare const generateLinkOpenPay: (req: CustomRequestI, res: Response) => Promise<Response<any, Record<string, any>>>;
 export declare const getDataOrderOpenPay: (req: Request, res: Response) => Promise<Response<any, Record<string, any>> | undefined>;
 export declare const WebhookOpenPay: (req: Request, res: Response) => Promise<Response<any, Record<string, any>>>;
 export declare const retryPaymentOpenPay: (req: Request, res: Response) => Promise<Response<any, Record<string, any>> | undefined>;

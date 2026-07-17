@@ -1,14 +1,47 @@
 export declare function buildCheckoutGroupKey(storeId: unknown, providerId: unknown): string;
+export type PurchaseLineData = {
+    idAddress?: number | string | null;
+    shipping_method?: string | null;
+    seguroEnvio?: boolean;
+    wantsInsurance?: string | null;
+    costoEnvioProductByZone?: number | null;
+    costoSeguroEnvio?: number | null;
+};
 export type PurchaseGroupEntry = {
     storeId: string;
     provider: string;
-    data: {
-        idAddress?: number | string | null;
-        shipping_method?: string | null;
-        seguroEnvio?: boolean;
-    };
+    data: PurchaseLineData;
 };
 export declare function parsePurchaseGroupEntries(dataPurchase: Record<string, unknown>): PurchaseGroupEntry[];
+export declare function findPurchaseEntryForProduct(purchaseGroups: PurchaseGroupEntry[], item: {
+    storeId?: unknown;
+    providerId?: unknown;
+}): PurchaseGroupEntry | undefined;
+export declare function resolveShipmentCostsFromPurchaseData(data?: PurchaseLineData | null): {
+    shippingCost: number;
+    insuranceCost: number;
+    requireInsurance: number;
+};
+export type ShipmentProductLine = {
+    storeId?: unknown;
+    providerId?: unknown;
+};
+export declare function buildShipmentCreateRowsForProductLines(params: {
+    orderId: number;
+    products: ShipmentProductLine[];
+    purchaseGroups: PurchaseGroupEntry[];
+    resolveStoreId: (item: ShipmentProductLine) => number | null;
+}): {
+    orderId: number;
+    addressId: number | null;
+    status: "procesando";
+    storeId: number | null;
+    shipping_method: import("@prisma/client").$Enums.shipments_shipping_method | null;
+    createdAt: Date;
+    requireInsurance: number;
+    shippingCost: number;
+    insuranceCost: number;
+}[];
 type ProductLine = {
     idProduct: number;
     quantity: number;
@@ -42,6 +75,8 @@ export declare function createOrderSalesAndShipments(params: {
         lastUpdated: Date | null;
         storeId: number | null;
         requireInsurance: number | null;
+        shippingCost: import("@prisma/client/runtime/library").Decimal | null;
+        insuranceCost: import("@prisma/client/runtime/library").Decimal | null;
     }[];
     sales: {
         userId: bigint;
@@ -53,9 +88,9 @@ export declare function createOrderSalesAndShipments(params: {
         shipmentId: bigint | null;
         purchaseId: string | null;
         invoiceNumber: string | null;
-        techsmartReference: string | null;
         quantity: number | null;
         total: import("@prisma/client/runtime/library").Decimal | null;
+        techsmartReference: string | null;
     }[];
 }>;
 export {};

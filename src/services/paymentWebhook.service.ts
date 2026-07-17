@@ -311,8 +311,8 @@ export async function processPaymentWebhook(
       return emptyResult(input, { reason: "amount_mismatch", userId });
     }
 
-    const saleStatus = resolveSaleStatus(input.orderStatus);
-    const shipmentStatus = resolveShipmentStatus(input.orderStatus);
+    let saleStatus = resolveSaleStatus(input.orderStatus);
+    let shipmentStatus = resolveShipmentStatus(input.orderStatus);
     const orderWasAlreadyPaid = order.status === "paid";
     let stockUpdates: Array<{ idProduct: number; stock: number }> = [];
     let didUpdate = false;
@@ -414,11 +414,17 @@ export async function processPaymentWebhook(
         if (sales.length === 0) return;
 
         if (isSuccessfulPayment(input.orderStatus)) {
-          stockUpdates = await fulfillSuccessfulPayment(
-            tx,
-            input.orderId,
-            order.userId,
-          );
+          try {
+            stockUpdates = await fulfillSuccessfulPayment(
+              tx,
+              input.orderId,
+              order.userId,
+            );
+          } catch (e: any) {
+            console.error(`[webhook] Falla evitada: Falta de stock detectada POST-PAGO para la orden ${input.orderId}. El pago sí se guardará pero la orden no podrá ser enviada.`, e);
+            shipmentStatus = "cancelado";
+            saleStatus = "pending"; // Se queda como pendiente de cumplimiento para que el admin lo resuelva
+          }
         }
 
         await tx.sales.updateMany({
@@ -433,7 +439,7 @@ export async function processPaymentWebhook(
           });
         }
 
-        if (isSuccessfulPayment(input.orderStatus)) {
+        if (saleStatus === "paid") {
           await assignCourierTrackingNumbersForOrder(input.orderId, tx);
         }
       },

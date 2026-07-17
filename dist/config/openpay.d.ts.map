@@ -1,1 +1,1 @@
-{"version":3,"file":"openpay.d.ts","sourceRoot":"","sources":["../../src/config/openpay.ts"],"names":[],"mappings":"AACA,OAAO,KAAK,MAAM,OAAO,CAAC;AAI1B,QAAA,MAAM,UAAU,qBASd,CAAC;AAEH,eAAe,UAAU,CAAC"}
+{"version":3,"file":"openpay.d.ts","sourceRoot":"","sources":["../../src/config/openpay.ts"],"names":[],"mappings":"AAAA,OAAO,mBAAmB,CAAC;AAC3B,OAAO,KAAK,MAAM,OAAO,CAAC;AAE1B,QAAA,MAAM,UAAU,qBAUd,CAAC;AAEH,eAAe,UAAU,CAAC"}

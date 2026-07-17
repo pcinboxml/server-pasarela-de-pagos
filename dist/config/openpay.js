@@ -3,11 +3,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-const dotenv_1 = __importDefault(require("dotenv"));
+require("../config/loadEnv");
 const axios_1 = __importDefault(require("axios"));
-dotenv_1.default.config({ path: ".env.prod" });
 const ApiOpenPay = axios_1.default.create({
     baseURL: process.env.BASE_URL_OPENPAY || "",
+    timeout: 25000,
     auth: {
         username: process.env.PRIVATE_KEY_OPENPAY || "",
         password: "", // obligatorio dejarlo vacío

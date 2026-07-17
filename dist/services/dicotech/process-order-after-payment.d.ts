@@ -4,6 +4,7 @@ type SaleRow = {
     productId: bigint | number;
     shipmentId?: bigint | number | null;
     quantity: number | null;
+    purchaseId?: string | null;
     products?: {
         providerId?: bigint | number | null;
         idProductExt?: string | null;

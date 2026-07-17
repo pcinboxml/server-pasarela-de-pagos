@@ -12,4 +12,17 @@ export declare function executeOrderCancellation(params: {
     status: "cancelado";
     gateway: OrderCancellationGateway;
 }>;
+export declare function executeAdminOrderCancellation(params: {
+    idOrder: number;
+    adminUserId: number;
+    cancelReason: string;
+    manualOverride?: boolean;
+}): Promise<{
+    idOrder: number;
+    idUser: number;
+    status: "cancelado";
+    gateway: OrderCancellationGateway;
+    cancelReason: string;
+    manualOverride: boolean;
+}>;
 //# sourceMappingURL=order-cancellation.executor.d.ts.map

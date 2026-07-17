@@ -14,6 +14,7 @@ type SaleWithProduct = {
   productId: bigint | number;
   shipmentId?: bigint | number | null;
   quantity: number | null;
+  purchaseId?: string | null;
   products: {
     idProduct: bigint | number;
     idProductExt: string | null;
@@ -82,7 +83,9 @@ export async function buildDicotechPurchaseItems(
   });
 
   const dicotechSales = sales.filter(
-    (sale) => Number(sale.products.providerId) === DICOTECH_PROVIDER_ID,
+    (sale) => 
+      Number(sale.products.providerId) === DICOTECH_PROVIDER_ID &&
+      (!sale.purchaseId || sale.purchaseId.trim() === "")
   );
 
   if (dicotechSales.length === 0) {

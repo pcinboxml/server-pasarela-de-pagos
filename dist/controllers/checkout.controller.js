@@ -1,15 +1,63 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.validateCheckout = exports.validateDelivery = exports.getCheckoutEligibility = exports.getCheckoutQuote = void 0;
+exports.validateCheckout = exports.validateDelivery = exports.getCheckoutEligibility = exports.getCheckoutQuote = exports.getCalculateGroupQuote = void 0;
 const paymentValidation_1 = require("../services/paymentValidation");
 const checkout_stock_validation_service_1 = require("../services/checkout-stock-validation.service");
 const techsmart_service_1 = require("../services/techsmart/techsmart.service");
 const stock_validation_service_1 = require("../services/dicotech/stock-validation.service");
 const utils_1 = require("../services/utils");
+const shippingCalculation_service_1 = require("../services/shippingCalculation.service");
 /**
  * Cotización server-side: precios de productos, envío y seguro.
  * Con `partial: true` calcula solo grupos con método de envío seleccionado.
  */
+const getCalculateGroupQuote = async (req, res) => {
+    const { products, selection } = req.body;
+    if (!Array.isArray(products) || products.length === 0) {
+        return res.status(400).json({
+            ok: false,
+            message: "La lista de productos no puede estar vacía.",
+        });
+    }
+    if (!selection || typeof selection !== "object") {
+        return res.status(400).json({
+            ok: false,
+            message: "Faltan opciones de entrega para el grupo.",
+        });
+    }
+    try {
+        const resolved = await (0, shippingCalculation_service_1.resolveProductsFromDatabase)(products, Number(req.idUser));
+        if (!resolved.ok || !resolved.products) {
+            return res.status(400).json({
+                ok: false,
+                message: resolved.message || "Productos inválidos",
+            });
+        }
+        const costs = await (0, shippingCalculation_service_1.calculateGroupCosts)(resolved.products, {
+            shipping_method: String(selection.shipping_method || ""),
+            idAddress: selection.idAddress ?? null,
+            wantsInsurance: selection.wantsInsurance ?? "no",
+        }, Number(req.idUser));
+        if (costs.error) {
+            return res.status(400).json({
+                ok: false,
+                message: costs.error,
+            });
+        }
+        return res.status(200).json({
+            ok: true,
+            message: "OK",
+            data: (0, utils_1.parseBigInts)(costs),
+        });
+    }
+    catch (error) {
+        const message = error instanceof Error
+            ? error.message
+            : "No se pudo calcular el envío del grupo.";
+        return res.status(400).json({ ok: false, message });
+    }
+};
+exports.getCalculateGroupQuote = getCalculateGroupQuote;
 const getCheckoutQuote = async (req, res) => {
     const { dataProduct, dataPurchase, partial } = req.body;
     if (!Array.isArray(dataProduct) || dataProduct.length === 0) {

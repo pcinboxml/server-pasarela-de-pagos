@@ -2,6 +2,7 @@ type SaleWithProduct = {
     productId: bigint | number;
     shipmentId?: bigint | number | null;
     quantity: number | null;
+    purchaseId?: string | null;
     products: {
         idProduct: bigint | number;
         idProductExt: string | null;

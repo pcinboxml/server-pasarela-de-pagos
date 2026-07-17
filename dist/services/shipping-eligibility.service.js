@@ -7,6 +7,7 @@ exports.buildGroupShippingEligibility = buildGroupShippingEligibility;
 exports.validateAddressForShippingMethod = validateAddressForShippingMethod;
 const prismaClient_1 = require("../db/prismaClient");
 const shipping_constants_1 = require("../constants/shipping.constants");
+const techsmart_gabinete_shipping_util_1 = require("./techsmart-gabinete-shipping.util");
 exports.LEON_MIN_ORDER_AMOUNT = 1000;
 exports.LEON_DELIVERY_CITIES = [
     "León de los Aldama",
@@ -59,9 +60,13 @@ function computeVolumetricKg(products) {
 }
 function buildGroupShippingEligibility(group) {
     const volumetricKg = computeVolumetricKg(group.products);
-    const tarifa = TARIFAS_PAQUETE_EXPRESS.find((t) => volumetricKg <= t.max);
-    const volumeExceeded = volumetricKg > MAX_PE_VOLUMETRIC_KG || !tarifa;
     const carrierShipping = (0, shipping_constants_1.isCarrierShippingProvider)(group.providerId);
+    const peAvailable = carrierShipping && (0, techsmart_gabinete_shipping_util_1.isPaqueteExpressAvailableForGroup)(group.products);
+    const estafetaAvailable = carrierShipping && (0, techsmart_gabinete_shipping_util_1.isEstafetaAvailableForGroup)(group.products);
+    const peTarifa = peAvailable
+        ? TARIFAS_PAQUETE_EXPRESS.find((t) => volumetricKg <= t.max) ??
+            TARIFAS_PAQUETE_EXPRESS[0]
+        : null;
     return {
         providerId: group.providerId,
         storeId: group.storeId,
@@ -85,26 +90,29 @@ function buildGroupShippingEligibility(group) {
                     : {}),
             },
             paqueteexpress: {
-                available: carrierShipping && !volumeExceeded,
-                exceeded: volumeExceeded,
+                available: peAvailable,
+                exceeded: !peAvailable,
                 volumetricKg,
-                estimatedCost: tarifa?.price ?? null,
-                ...(volumeExceeded
+                estimatedCost: peTarifa?.price ?? null,
+                ...(!peAvailable
                     ? {
-                        reason: `Volumen (${volumetricKg} kg) excede límite Paquete Express`,
+                        reason: "Algún paquete excede el límite de Paquete Express (15 kg por guía)",
                     }
                     : {}),
             },
             estafeta: {
-                available: carrierShipping &&
-                    !volumeExceeded &&
-                    volumetricKg <= MAX_ESTAFETA_VOLUMETRIC_KG,
-                exceeded: volumeExceeded,
+                available: estafetaAvailable,
+                exceeded: !estafetaAvailable,
                 volumetricKg,
-                estimatedCost: ESTAFETA_SHIPPING_PRICE,
+                estimatedCost: estafetaAvailable ? ESTAFETA_SHIPPING_PRICE : null,
+                ...(!estafetaAvailable
+                    ? {
+                        reason: "Algún paquete excede el límite de Estafeta (5 kg por guía)",
+                    }
+                    : {}),
             },
         },
-        insuranceAvailable: carrierShipping && !volumeExceeded && Boolean(tarifa),
+        insuranceAvailable: carrierShipping && peAvailable,
     };
 }
 function resolveIdAddress(value) {

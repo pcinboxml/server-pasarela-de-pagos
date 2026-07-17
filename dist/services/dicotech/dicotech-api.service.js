@@ -108,6 +108,7 @@ async function postDicotechService(path, requestBody, options) {
                 body: (0, dicotech_logger_util_1.sanitizeDicotechLogPayload)(requestBody),
             });
             const response = await dicotech_1.clientDico.post(path, requestBody);
+            console.log(`[Dicotech API] Response for ${path}:`, JSON.stringify(response.data, null, 2));
             const payload = response.data
                 ?.response;
             (0, dicotech_logger_util_1.logDicotechApi)("response", operation, {

@@ -16,7 +16,7 @@ function getPostPaymentQueue() {
     if (!(0, redis_1.isQueueEnabled)()) {
         return null;
     }
-    const connection = (0, redis_1.getRedisConnection)();
+    const connection = (0, redis_1.getRedisConnectionOptions)();
     if (!connection) {
         return null;
     }

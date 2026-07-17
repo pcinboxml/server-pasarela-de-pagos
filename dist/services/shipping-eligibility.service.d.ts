@@ -38,6 +38,10 @@ export declare function buildGroupShippingEligibility(group: {
     providerId: number;
     subtotal: number;
     products: Array<{
+        name?: string | null;
+        sku?: string | null;
+        description?: string | null;
+        providerId?: number | null;
         largo?: number | null;
         width?: number | null;
         height?: number | null;

@@ -31,7 +31,8 @@ async function buildDicotechPurchaseItems(sales, allShipments) {
     (0, dicotech_logger_util_1.logDicotechService)("buildDicotechPurchaseItems", "in", {
         salesCount: sales.length,
     });
-    const dicotechSales = sales.filter((sale) => Number(sale.products.providerId) === dicotech_constants_1.DICOTECH_PROVIDER_ID);
+    const dicotechSales = sales.filter((sale) => Number(sale.products.providerId) === dicotech_constants_1.DICOTECH_PROVIDER_ID &&
+        (!sale.purchaseId || sale.purchaseId.trim() === ""));
     if (dicotechSales.length === 0) {
         (0, dicotech_logger_util_1.logDicotechService)("buildDicotechPurchaseItems", "out", { items: [] });
         return [];
@@ -126,7 +127,15 @@ async function syncDicotechCarrierTrackingBatch(jobs) {
         });
         let trackingNumber = String(currentShipment?.trackingNumber || "").trim() || null;
         if (!trackingNumber) {
-            trackingNumber = await (0, utils_1.generateUniqueTrackingNumber)(prismaClient_1.prisma);
+            let trackingLength = 10;
+            const methodStr = String(job.shipment.shipping_method || "").toLowerCase();
+            if (methodStr === "paqueteexpress" || methodStr === "paquete express") {
+                trackingLength = 12;
+            }
+            else if (methodStr === "estafeta") {
+                trackingLength = 22;
+            }
+            trackingNumber = await (0, utils_1.generateUniqueTrackingNumber)(prismaClient_1.prisma, trackingLength);
             await prismaClient_1.prisma.shipments.update({
                 where: { idShipment: Number(job.shipment.idShipment) },
                 data: { trackingNumber },
