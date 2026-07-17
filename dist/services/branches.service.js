@@ -6,7 +6,7 @@ exports.getDicotechBranches = getDicotechBranches;
 exports.resolveDicotechZegucomStoreId = resolveDicotechZegucomStoreId;
 const prismaClient_1 = require("../db/prismaClient");
 const DICOTECH_BRANCH_NAMES_BY_ENV = {
-    local: ["Arboledas", "dicoags2", "gdl"],
+    local: ["santafe", "leon2"],
     prod: ["santafe", "leon2"],
 };
 exports.DICOTECH_EXTERNAL_STORE_BY_NAME = {
@@ -21,16 +21,10 @@ exports.DICOTECH_EXTERNAL_STORE_BY_NAME = {
     pn: 35,
     santafe: 34,
 };
-const FALLBACK_BRANCHES = process.env.NODE_ENV === "local"
-    ? [
-        { id: 4, name: "Arboledas" },
-        { id: 26, name: "dicoags2" },
-        { id: 16, name: "gdl" },
-    ]
-    : [
-        { id: 34, name: "santafe" },
-        { id: 30, name: "leon2" },
-    ];
+const FALLBACK_BRANCHES = [
+    { id: 34, name: "santafe" },
+    { id: 30, name: "leon2" },
+];
 let cachedDicotechBranches = FALLBACK_BRANCHES;
 async function loadDicotechBranchesFromDb() {
     try {

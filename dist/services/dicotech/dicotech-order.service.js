@@ -11,9 +11,7 @@ const dicotech_logger_util_1 = require("../../utils/dicotech-logger.util");
 const dicotech_api_service_1 = require("./dicotech-api.service");
 const CARRIER_SHIPPING_METHODS = new Set(["paqueteexpress", "estafeta"]);
 function getZegucomStoreIdMap() {
-    return process.env.NODE_ENV !== "local"
-        ? { santafe: 34, leon2: 30 }
-        : { dicoags2: 26, Arboledas: 4 };
+    return { santafe: 34, leon2: 30 };
 }
 function resolveSaleShipment(sale, allShipments) {
     if (sale.shipments?.idShipment != null) {
@@ -47,9 +45,7 @@ async function buildDicotechPurchaseItems(sales, allShipments) {
         return acc;
     }, {});
     const storeIdMap = getZegucomStoreIdMap();
-    const preferredBranchNames = process.env.NODE_ENV !== "local"
-        ? ["santafe", "leon2"]
-        : ["dicoags2", "Arboledas"];
+    const preferredBranchNames = ["santafe", "leon2"];
     const items = [];
     for (const sale of dicotechSales) {
         const shipment = resolveSaleShipment(sale, allShipments);
