@@ -48,9 +48,7 @@ export type DicotechPurchaseItem = {
 };
 
 function getZegucomStoreIdMap(): Record<string, number> {
-  return process.env.NODE_ENV !== "local"
-    ? { santafe: 34, leon2: 30 }
-    : { dicoags2: 26, Arboledas: 4 };
+  return { santafe: 34, leon2: 30 };
 }
 
 function resolveSaleShipment(
@@ -107,10 +105,7 @@ export async function buildDicotechPurchaseItems(
     );
 
   const storeIdMap = getZegucomStoreIdMap();
-  const preferredBranchNames =
-    process.env.NODE_ENV !== "local"
-      ? ["santafe", "leon2"]
-      : ["dicoags2", "Arboledas"];
+  const preferredBranchNames = ["santafe", "leon2"];
 
   const items: DicotechPurchaseItem[] = [];
 

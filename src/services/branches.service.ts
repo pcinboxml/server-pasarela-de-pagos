@@ -3,7 +3,7 @@ import { prisma } from "../db/prismaClient";
 export type DicotechBranchMapping = { id: number; name: string };
 
 const DICOTECH_BRANCH_NAMES_BY_ENV: Record<string, string[]> = {
-  local: ["Arboledas", "dicoags2", "gdl"],
+  local: ["santafe", "leon2"],
   prod: ["santafe", "leon2"],
 };
 
@@ -20,17 +20,10 @@ export const DICOTECH_EXTERNAL_STORE_BY_NAME: Record<string, number> = {
   santafe: 34,
 };
 
-const FALLBACK_BRANCHES: DicotechBranchMapping[] =
-  process.env.NODE_ENV === "local"
-    ? [
-        { id: 4, name: "Arboledas" },
-        { id: 26, name: "dicoags2" },
-        { id: 16, name: "gdl" },
-      ]
-    : [
-        { id: 34, name: "santafe" },
-        { id: 30, name: "leon2" },
-      ];
+const FALLBACK_BRANCHES: DicotechBranchMapping[] = [
+  { id: 34, name: "santafe" },
+  { id: 30, name: "leon2" },
+];
 
 let cachedDicotechBranches: DicotechBranchMapping[] = FALLBACK_BRANCHES;
 
