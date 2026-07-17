@@ -14,8 +14,8 @@ export declare function dispatchPostPaymentOrder(params: {
     orderId: number;
     gateway: PostPaymentGateway;
     paymentReference?: string | null;
-    sales: SaleRow;
-    shipments: ShipmentRow;
+    sales?: SaleRow;
+    shipments?: ShipmentRow;
 }): Promise<PostPaymentDispatchResult>;
 export {};
 //# sourceMappingURL=post-payment-dispatch.service.d.ts.map

@@ -8,6 +8,7 @@ import {
   processOrderAfterPayment,
   ProcessOrderAfterPaymentResult,
 } from "./process-order-after-payment.service";
+import { prisma } from "../db/prismaClient";
 
 type SaleRow = Parameters<typeof processOrderAfterPayment>[0]["sales"];
 type ShipmentRow = Parameters<typeof processOrderAfterPayment>[0]["shipments"];
@@ -27,8 +28,8 @@ export async function dispatchPostPaymentOrder(params: {
   orderId: number;
   gateway: PostPaymentGateway;
   paymentReference?: string | null;
-  sales: SaleRow;
-  shipments: ShipmentRow;
+  sales?: SaleRow;
+  shipments?: ShipmentRow;
 }): Promise<PostPaymentDispatchResult> {
   const paymentReference = String(params.paymentReference || "").trim();
   const jobData: PostPaymentJobData = {
@@ -50,12 +51,29 @@ export async function dispatchPostPaymentOrder(params: {
     console.warn(
       `[post-payment] Cola no disponible para orden ${params.orderId}; ejecutando sync.`,
     );
+  } else {
+    console.warn(
+      `[post-payment] Cola deshabilitada para orden ${params.orderId}; ejecutando sync.`,
+    );
   }
+
+  const sales =
+    params.sales ??
+    (await prisma.sales.findMany({
+      where: { orderId: params.orderId },
+      include: { products: true, shipments: true },
+    }));
+
+  const shipments =
+    params.shipments ??
+    (await prisma.shipments.findMany({
+      where: { orderId: params.orderId },
+    }));
 
   const result = await processOrderAfterPayment({
     orderId: params.orderId,
-    sales: params.sales,
-    shipments: params.shipments,
+    sales,
+    shipments,
   });
 
   return {

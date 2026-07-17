@@ -476,7 +476,7 @@ export async function processPaymentWebhook(
   }
 }
 
-import { enqueuePostPaymentJob } from "../queues/post-payment.queue";
+import { dispatchPostPaymentOrder } from "./post-payment-dispatch.service";
 
 export function emitPaymentWebhookSideEffects(
   result: PaymentWebhookResult,
@@ -484,10 +484,12 @@ export function emitPaymentWebhookSideEffects(
   if (!result.processed || !result.notifyClient || !result.userId) return;
 
   if (result.statusPay === "paid") {
-    enqueuePostPaymentJob({
+    dispatchPostPaymentOrder({
       orderId: result.orderId,
       gateway: (result.payMethod as any) || "mercadopago",
-    }).catch(err => console.error("[webhook] Error encolando post-pago:", err));
+    }).catch((err) =>
+      console.error("[webhook] Error procesando post-pago:", err),
+    );
   }
 
   emitEvent("updateOrder", {

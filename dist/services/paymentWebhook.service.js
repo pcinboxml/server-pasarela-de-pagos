@@ -332,15 +332,15 @@ async function processPaymentWebhook(input) {
         return emptyResult(input, { reason: "internal_error" });
     }
 }
-const post_payment_queue_1 = require("../queues/post-payment.queue");
+const post_payment_dispatch_service_1 = require("./post-payment-dispatch.service");
 function emitPaymentWebhookSideEffects(result) {
     if (!result.processed || !result.notifyClient || !result.userId)
         return;
     if (result.statusPay === "paid") {
-        (0, post_payment_queue_1.enqueuePostPaymentJob)({
+        (0, post_payment_dispatch_service_1.dispatchPostPaymentOrder)({
             orderId: result.orderId,
             gateway: result.payMethod || "mercadopago",
-        }).catch(err => console.error("[webhook] Error encolando post-pago:", err));
+        }).catch((err) => console.error("[webhook] Error procesando post-pago:", err));
     }
     (0, socket_handler_1.emitEvent)("updateOrder", {
         idUser: result.userId,
