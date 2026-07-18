@@ -143,6 +143,7 @@ async function syncDicotechCarrierTrackingBatch(jobs) {
             orderId: job.orderId,
             carrier: job.shipment.shipping_method || "Generica",
             purchaseId: job.purchaseId,
+            ...(job.invoiceId ? { invoiceId: job.invoiceId } : {}),
         });
         prepared.push({ job, trackingNumber, pdfBase64 });
     }
@@ -249,6 +250,7 @@ async function createDicotechPurchasesForOrder(params) {
                         trackingJobs.push({
                             orderId: params.orderId,
                             purchaseId: String(purchaseId),
+                            ...(invoiceNumber ? { invoiceId: String(invoiceNumber) } : {}),
                             shipment,
                         });
                     }
