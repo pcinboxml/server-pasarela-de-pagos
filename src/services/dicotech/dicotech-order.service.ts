@@ -7,6 +7,7 @@ import { getDicotechBranches } from "../../config/dicotech";
 import { generateUniqueTrackingNumber } from "../utils";
 import { logDicotechService } from "../../utils/dicotech-logger.util";
 import { postDicotechService } from "./dicotech-api.service";
+import { generateShippingGuidePdfBase64 } from "../techsmart/guide-pdf.service";
 
 const CARRIER_SHIPPING_METHODS = new Set(["paqueteexpress", "estafeta"]);
 
@@ -214,6 +215,7 @@ async function syncDicotechCarrierTrackingBatch(jobs: TrackingSyncJob[]) {
   const prepared: Array<{
     job: TrackingSyncJob;
     trackingNumber: string;
+    pdfBase64: string;
   }> = [];
 
   for (const job of jobs) {
@@ -241,7 +243,14 @@ async function syncDicotechCarrierTrackingBatch(jobs: TrackingSyncJob[]) {
       });
     }
 
-    prepared.push({ job, trackingNumber });
+    const pdfBase64 = await generateShippingGuidePdfBase64({
+      trackingNumber,
+      orderId: job.orderId,
+      carrier: job.shipment.shipping_method || "Generica",
+      purchaseId: job.purchaseId,
+    });
+
+    prepared.push({ job, trackingNumber, pdfBase64 });
   }
 
   const setTracking = await postDicotechService<{
@@ -249,7 +258,7 @@ async function syncDicotechCarrierTrackingBatch(jobs: TrackingSyncJob[]) {
   }>(
     "/services/set-tracking",
     {
-      orders: prepared.map(({ job, trackingNumber }) => ({
+      orders: prepared.map(({ job, trackingNumber, pdfBase64 }) => ({
         purchase_id: job.purchaseId,
         order_id: String(job.orderId),
         global_b64_pdf: "0",
@@ -257,7 +266,7 @@ async function syncDicotechCarrierTrackingBatch(jobs: TrackingSyncJob[]) {
           {
             shipping_id: trackingNumber,
             tracking: trackingNumber,
-            base64_pdf: "0",
+            base64_pdf: pdfBase64,
           },
         ],
       })),

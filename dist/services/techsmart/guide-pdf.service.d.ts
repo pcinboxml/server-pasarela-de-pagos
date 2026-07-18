@@ -3,5 +3,7 @@ export declare function generateShippingGuidePdfBase64(params: {
     orderId: number;
     carrier: string;
     recipientName?: string;
-}): string;
+    purchaseId?: string;
+    invoiceId?: string;
+}): Promise<string>;
 //# sourceMappingURL=guide-pdf.service.d.ts.map

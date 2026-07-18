@@ -178,7 +178,7 @@ async function linkGuidesAndInvoice(params) {
         };
     }
     for (const assignment of params.trackingAssignments) {
-        const pdfBase64 = (0, guide_pdf_service_1.generateShippingGuidePdfBase64)({
+        const pdfBase64 = await (0, guide_pdf_service_1.generateShippingGuidePdfBase64)({
             trackingNumber: assignment.trackingNumber,
             orderId: params.idOrder,
             carrier: assignment.nombrePaqueteria,

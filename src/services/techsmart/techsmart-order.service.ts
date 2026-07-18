@@ -267,7 +267,7 @@ async function linkGuidesAndInvoice(params: {
   }
 
   for (const assignment of params.trackingAssignments) {
-    const pdfBase64 = generateShippingGuidePdfBase64({
+    const pdfBase64 = await generateShippingGuidePdfBase64({
       trackingNumber: assignment.trackingNumber,
       orderId: params.idOrder,
       carrier: assignment.nombrePaqueteria,

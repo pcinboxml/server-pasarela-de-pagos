@@ -9,6 +9,7 @@ const dicotech_1 = require("../../config/dicotech");
 const utils_1 = require("../utils");
 const dicotech_logger_util_1 = require("../../utils/dicotech-logger.util");
 const dicotech_api_service_1 = require("./dicotech-api.service");
+const guide_pdf_service_1 = require("../techsmart/guide-pdf.service");
 const CARRIER_SHIPPING_METHODS = new Set(["paqueteexpress", "estafeta"]);
 function getZegucomStoreIdMap() {
     return { santafe: 34, leon2: 30 };
@@ -137,10 +138,16 @@ async function syncDicotechCarrierTrackingBatch(jobs) {
                 data: { trackingNumber },
             });
         }
-        prepared.push({ job, trackingNumber });
+        const pdfBase64 = await (0, guide_pdf_service_1.generateShippingGuidePdfBase64)({
+            trackingNumber,
+            orderId: job.orderId,
+            carrier: job.shipment.shipping_method || "Generica",
+            purchaseId: job.purchaseId,
+        });
+        prepared.push({ job, trackingNumber, pdfBase64 });
     }
     const setTracking = await (0, dicotech_api_service_1.postDicotechService)("/services/set-tracking", {
-        orders: prepared.map(({ job, trackingNumber }) => ({
+        orders: prepared.map(({ job, trackingNumber, pdfBase64 }) => ({
             purchase_id: job.purchaseId,
             order_id: String(job.orderId),
             global_b64_pdf: "0",
@@ -148,7 +155,7 @@ async function syncDicotechCarrierTrackingBatch(jobs) {
                 {
                     shipping_id: trackingNumber,
                     tracking: trackingNumber,
-                    base64_pdf: "0",
+                    base64_pdf: pdfBase64,
                 },
             ],
         })),

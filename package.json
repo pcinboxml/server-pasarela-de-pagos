@@ -61,6 +61,7 @@
     "nanoid": "^5.1.6",
     "nodemailer": "^8.0.1",
     "openpay": "^1.0.5",
+    "pdf-lib": "^1.17.1",
     "puppeteer": "^24.34.0",
     "puppeteer-core": "^10.4.0",
     "socket.io": "^4.8.1",
