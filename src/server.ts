@@ -3,7 +3,7 @@ import express from "express";
 import http from "http";
 import cors from "cors";
 import { getDatabaseHostLabel } from "./config/loadEnv";
-import routesCodeOxxo from "./routes/codeOxxo.route";import routesMercadoPago from "./routes/mercadopago.route";
+import routesCodeOxxo from "./routes/codeOxxo.route"; import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
 import routesOpenPay from "./routes/openpay.route";
 import { Server } from "socket.io";
@@ -33,7 +33,8 @@ const allowedOrigins = [
   "http://2.25.81.247:8080",
   "http://2.25.81.247",
   "https://admin-qa.pcinbox.com.mx",
-  "https://client-qa.pcinbox.com.mx"
+  "https://client-qa.pcinbox.com.mx",
+  "http://admon.pcinbox.com.mx"
 
 ];
 
