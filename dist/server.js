@@ -35,7 +35,9 @@ const allowedOrigins = [
     "http://2.25.81.247:8080",
     "http://2.25.81.247",
     "https://admin-qa.pcinbox.com.mx",
-    "https://client-qa.pcinbox.com.mx"
+    "https://client-qa.pcinbox.com.mx",
+    "https://admon.pcinbox.com.mx",
+    "http://2.25.81.247:3004"
 ];
 // ✅ SOLO UN app.use(cors()), antes de todo
 app.use((0, cors_1.default)({
