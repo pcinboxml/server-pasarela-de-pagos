@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { Preference, Payment, MerchantOrder } from "mercadopago";
+import { Preference, Payment } from "mercadopago";
 import { prisma } from "../db/prismaClient";
 import { DateTime } from "luxon";
 import { emitEvent, emitToEvent } from "./../socket/socket.handler";
@@ -23,6 +23,7 @@ import {
 } from "../services/mercadopagoWebhook.service";
 import { buildMercadoPagoClientReturnUrl } from "../utils/mercadopago.helpers";
 import CustomRequestI from "../interface/customrequest.interface";
+import axios from "axios";
 
 function resolveAuthenticatedUserId(req: CustomRequestI, bodyUserId: unknown): number | null {
   const authUserId = Number(req.idUser);
@@ -292,9 +293,8 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
         idUser: Number(userId),
         // idShipment: Number(createShipment?.idShipment),
         idOrder: Number(order.idOrder),
-        name: `${slcUser?.name} ${
-          slcUser?.lastname == null ? "" : slcUser.lastname
-        }`,
+        name: `${slcUser?.name} ${slcUser?.lastname == null ? "" : slcUser.lastname
+          }`,
         dataUser: {
           name: slcUser?.name,
           lastName: slcUser?.lastname,
@@ -313,14 +313,14 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
         address: !slcAddress
           ? ""
           : {
-              city: slcAddress?.addresses?.city,
-              noExt: slcAddress?.addresses?.noExt,
-              noInt: slcAddress?.addresses?.noInt,
-              state: slcAddress?.addresses?.state,
-              street: slcAddress?.addresses?.street,
-              cologne: slcAddress?.addresses?.cologne,
-              country: "México",
-            },
+            city: slcAddress?.addresses?.city,
+            noExt: slcAddress?.addresses?.noExt,
+            noInt: slcAddress?.addresses?.noInt,
+            state: slcAddress?.addresses?.state,
+            street: slcAddress?.addresses?.street,
+            cologne: slcAddress?.addresses?.cologne,
+            country: "México",
+          },
 
         statusPay: "pending",
         statusShip: "procesando",
@@ -331,30 +331,30 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
         billing:
           slcUser?.billing && slcUser?.billing?.length > 0
             ? [
-                {
-                  userId: Number(slcUser?.billing?.[0]?.userId),
-                  orden: Number(order.idOrder),
-                  email: slcUser.email || "",
-                  correo: slcUser.email || "",
-                  street: slcUser?.billing?.[0]?.street || "",
-                  noExt: slcUser?.billing?.[0]?.noExt || "",
-                  noInt: slcUser?.billing?.[0]?.noInt || "",
-                  cologne: slcUser?.billing?.[0]?.cologne || "",
-                  city: slcUser?.billing?.[0]?.city || "",
-                  state: slcUser?.billing?.[0]?.state || "",
-                  country: "México",
-                  createdAt:
-                    slcUser?.billing?.[0]?.createdAt?.toLocaleString() || "",
-                  idBilling: Number(slcUser?.billing?.[0]?.idBilling),
-                  companyName: slcUser?.billing?.[0]?.companyName || "",
-                  rfc: slcUser?.billing?.[0]?.rfc || "",
-                  cfdi: slcUser?.billing?.[0]?.cfdi || "",
-                  taxRegimen: slcUser?.billing?.[0]?.taxRegimen || "",
-                  methodPay: slcUser?.billing?.[0]?.methodPay,
-                  codePostal: slcUser?.billing?.[0]?.codePostal || "",
-                  observations: slcUser?.billing?.[0]?.observations || "",
-                },
-              ]
+              {
+                userId: Number(slcUser?.billing?.[0]?.userId),
+                orden: Number(order.idOrder),
+                email: slcUser.email || "",
+                correo: slcUser.email || "",
+                street: slcUser?.billing?.[0]?.street || "",
+                noExt: slcUser?.billing?.[0]?.noExt || "",
+                noInt: slcUser?.billing?.[0]?.noInt || "",
+                cologne: slcUser?.billing?.[0]?.cologne || "",
+                city: slcUser?.billing?.[0]?.city || "",
+                state: slcUser?.billing?.[0]?.state || "",
+                country: "México",
+                createdAt:
+                  slcUser?.billing?.[0]?.createdAt?.toLocaleString() || "",
+                idBilling: Number(slcUser?.billing?.[0]?.idBilling),
+                companyName: slcUser?.billing?.[0]?.companyName || "",
+                rfc: slcUser?.billing?.[0]?.rfc || "",
+                cfdi: slcUser?.billing?.[0]?.cfdi || "",
+                taxRegimen: slcUser?.billing?.[0]?.taxRegimen || "",
+                methodPay: slcUser?.billing?.[0]?.methodPay,
+                codePostal: slcUser?.billing?.[0]?.codePostal || "",
+                observations: slcUser?.billing?.[0]?.observations || "",
+              },
+            ]
             : [],
       });
 
@@ -455,4 +455,47 @@ export const checkoutReturnRedirect = (req: Request, res: Response) => {
     req.query as Record<string, string>,
   ).toString();
   return res.redirect(302, buildMercadoPagoClientReturnUrl(queryString));
+};
+
+
+export const getPaymentInstallments = async (req: Request, res: Response) => {
+  try {
+    const { amount } = req.query;
+
+    if (!amount) {
+      return res.status(400).json({ ok: false, message: "Falta el monto" });
+    }
+
+    // Usaremos "visa" como estándar para consultar las cuotas generales
+    // de la cuenta, ya que MP suele configurarlas globalmente para las tarjetas de crédito.
+    const response = await axios.get(
+      `https://api.mercadopago.com/v1/payment_methods/installments?public_key=${process.env.MP_PUBLIC_KEY}&amount=${amount}&payment_method_id=visa`,
+      {
+        headers: {
+          "Content-Type": "application/json",
+        },
+      }
+    );
+
+    if (response.status === 200) {
+      // Retornamos directamente el primer elemento, que contiene el array `payer_costs`
+      const data = response.data && response.data.length > 0 ? response.data[0] : null;
+
+      return res.status(200).json({ ok: true, data });
+    } else {
+      return res.status(500).json({
+        ok: false,
+        message: "Error al consultar meses sin intereses",
+        error: response.data,
+      });
+    }
+
+
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message: "Error al consultar meses sin intereses",
+      error: error.message,
+    });
+  }
 };
