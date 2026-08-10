@@ -238,6 +238,7 @@ model products {
   marcaId         BigInt?
   providerId      BigInt
   isPC            Int?            @db.TinyInt
+  licenseType     String?         @db.VarChar(20)
   createdAt       DateTime?       @default(now()) @db.DateTime(0)
   active          Int?            @default(1) @db.TinyInt
   cart_items      cart_items[]
@@ -252,6 +253,7 @@ model products {
   @@index([providerId], map: "fk_providerId_products_idx")
   @@index([marcaId], map: "fk_marcaId_products_idx")
   @@index([categoryId], map: "fk_categoriaId_products_idx")
+  @@index([licenseType], map: "products_software_license_idx")
 }
 
 model providers {
@@ -581,6 +583,7 @@ enum order_shipping_method {
   dhl
   estafeta
   envioLeon
+  digital
 }
 
 enum sales_status {
@@ -636,6 +639,7 @@ enum shipments_shipping_method {
   estafeta
   envioLeon
   sucursalExt
+  digital
 }
 
 enum reservas_deviceType {
