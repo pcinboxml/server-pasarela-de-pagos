@@ -1,5 +1,6 @@
 import { order_status } from "@prisma/client";
 import { Payment, PaymentRefund } from "mercadopago";
+import { NON_CANCELLABLE_SHIPMENT_STATUSES } from "@pcinbox/core";
 import ApiOpenPay from "../config/openpay";
 import { sdkMp } from "../config/mercadopago";
 import { prisma } from "../db/prismaClient";
@@ -197,6 +198,24 @@ export async function cancelOrderWithRefund(params: {
       idOrder,
       userId,
     };
+  }
+
+  const shipments = await prisma.shipments.findMany({
+    where: { orderId: idOrder },
+    select: { status: true },
+  });
+
+  const blockedShipment = shipments.find((shipment) =>
+    NON_CANCELLABLE_SHIPMENT_STATUSES.has(
+      String(shipment.status ?? "").toLowerCase().trim(),
+    ),
+  );
+
+  if (blockedShipment) {
+    throw new OrderCancellationError(
+      "No es posible cancelar ni reembolsar la compra porque el envío ya fue enviado, entregado o está listo para recoger.",
+      400,
+    );
   }
 
   assertOrderWithinCancellationWindow(order);
