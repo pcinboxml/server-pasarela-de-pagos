@@ -8,6 +8,7 @@ const router = (0, express_1.Router)();
 router.get("/checkout-return", mercadopago_controller_1.checkoutReturnRedirect);
 router.post("/preferencePago", index_middleware_1.MiddleAuthRoute, mercadopago_controller_1.preferencePago);
 router.post("/getPaymentById", index_middleware_1.MiddleAuthRouteOptional, mercadopago_controller_1.getPaymentById);
+router.get("/payment_methods/installments", mercadopago_controller_1.getPaymentInstallments);
 // router.post("/payMP", payMP);
 // router.post("/webhook", webhook);
 exports.default = router;

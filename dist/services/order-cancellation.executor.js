@@ -110,16 +110,25 @@ async function executeOrderCancellation(params) {
         gateway,
     };
 }
+/** Estados que jamás permiten cancelación/reembolso (ni con override admin). */
+const HARD_BLOCKED_SHIPMENT_STATUSES = new Set(["entregado", "enviado"]);
 async function executeAdminOrderCancellation(params) {
     const { idOrder, adminUserId, cancelReason, manualOverride = false } = params;
     const order = await prismaClient_1.prisma.order.findFirst({
         where: { idOrder: Number(idOrder) },
+        include: {
+            shipments: { select: { status: true } },
+        },
     });
     if (!order) {
         throw new Error(`Orden ${idOrder} no encontrada`);
     }
     const orderUserId = Number(order.userId);
     const orderStatus = String(order.status || "").toLowerCase();
+    const hardBlockedShipment = order.shipments?.some((shipment) => HARD_BLOCKED_SHIPMENT_STATUSES.has(String(shipment.status ?? "").toLowerCase().trim()));
+    if (hardBlockedShipment) {
+        throw new Error("No se puede cancelar ni reembolsar: el envío ya fue enviado o entregado (incluye licencia digital enviada).");
+    }
     if (!manualOverride) {
         const eligibility = await (0, order_cancellation_service_1.getAdminOrderCancellationStatus)(idOrder);
         if (!eligibility?.canCancel) {

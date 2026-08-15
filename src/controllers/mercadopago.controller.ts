@@ -14,6 +14,8 @@ import {
 import { validatePaymentAmount } from "../services/shippingCalculation.service";
 import {
   buildShipmentCreateRowsForProductLines,
+  buildCheckoutGroupKey,
+  listCheckoutGroupKeysInOrder,
   parsePurchaseGroupEntries,
 } from "../services/order-shipment.service";
 import {
@@ -180,14 +182,35 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
       });
 
       if (sales.length > 0 && shipments.length > 0) {
+        const groupKeys = listCheckoutGroupKeysInOrder(trustedProducts);
+        const shipmentIdByGroupKey = new Map<string, number>();
+        groupKeys.forEach((key, idx) => {
+          const shipment = shipments[idx];
+          if (shipment) {
+            shipmentIdByGroupKey.set(key, Number(shipment.idShipment));
+          }
+        });
+        const fallbackShipmentId =
+          shipments.length === 1 && shipments[0]
+            ? Number(shipments[0].idShipment)
+            : null;
+
         for (let index = 0; index < sales.length; index++) {
           const sale = sales[index];
-          const shipment = shipments[index];
-          if (!sale || !shipment) continue;
+          const product = trustedProducts[index];
+          if (!sale) continue;
+
+          const groupKey = product
+            ? buildCheckoutGroupKey(product.storeId, product.providerId)
+            : "";
+          const shipmentId =
+            (groupKey ? shipmentIdByGroupKey.get(groupKey) : undefined) ??
+            fallbackShipmentId;
+          if (shipmentId == null) continue;
 
           await prisma.sales.update({
             where: { idSale: Number(sale.idSale) },
-            data: { shipmentId: Number(shipment.idShipment) },
+            data: { shipmentId },
           });
         }
       }

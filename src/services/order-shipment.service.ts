@@ -111,29 +111,58 @@ export function buildShipmentCreateRowsForProductLines(params: {
 }) {
   const seenGroups = new Set<string>();
   const { orderId, products, purchaseGroups, resolveStoreId } = params;
+  const rows: Array<{
+    orderId: number;
+    addressId: number | null;
+    status: "procesando";
+    storeId: number | null;
+    shipping_method: shipments_shipping_method | null;
+    createdAt: Date;
+    requireInsurance: number;
+    shippingCost: number;
+    insuranceCost: number;
+  }> = [];
 
-  return products.map((item) => {
-    const purchaseEntry = findPurchaseEntryForProduct(purchaseGroups, item);
+  // Un shipment por bloque de /opciones-entrega (store + provider), no por producto.
+  for (const item of products) {
     const groupKey = buildCheckoutGroupKey(item.storeId, item.providerId);
-    const isFirstInGroup = !seenGroups.has(groupKey);
+    if (seenGroups.has(groupKey)) continue;
     seenGroups.add(groupKey);
 
+    const purchaseEntry = findPurchaseEntryForProduct(purchaseGroups, item);
     const costs = resolveShipmentCostsFromPurchaseData(purchaseEntry?.data);
 
-    return {
+    rows.push({
       orderId: Number(orderId),
       addressId: resolveShipmentAddressId(purchaseEntry?.data?.idAddress),
-      status: "procesando" as const,
+      status: "procesando",
       storeId: resolveStoreId(item),
       shipping_method: resolveShippingMethod(
         purchaseEntry?.data?.shipping_method,
       ),
       createdAt: new Date(),
       requireInsurance: costs.requireInsurance,
-      shippingCost: isFirstInGroup ? costs.shippingCost : 0,
-      insuranceCost: isFirstInGroup ? costs.insuranceCost : 0,
-    };
-  });
+      shippingCost: costs.shippingCost,
+      insuranceCost: costs.insuranceCost,
+    });
+  }
+
+  return rows;
+}
+
+/** Claves de bloque en el orden en que aparecen los productos (únicas). */
+export function listCheckoutGroupKeysInOrder(
+  products: ShipmentProductLine[],
+): string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const item of products) {
+    const key = buildCheckoutGroupKey(item.storeId, item.providerId);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    keys.push(key);
+  }
+  return keys;
 }
 
 type ProductLine = {

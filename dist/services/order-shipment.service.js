@@ -5,6 +5,7 @@ exports.parsePurchaseGroupEntries = parsePurchaseGroupEntries;
 exports.findPurchaseEntryForProduct = findPurchaseEntryForProduct;
 exports.resolveShipmentCostsFromPurchaseData = resolveShipmentCostsFromPurchaseData;
 exports.buildShipmentCreateRowsForProductLines = buildShipmentCreateRowsForProductLines;
+exports.listCheckoutGroupKeysInOrder = listCheckoutGroupKeysInOrder;
 exports.createOrderSalesAndShipments = createOrderSalesAndShipments;
 const client_1 = require("@prisma/client");
 const prismaClient_1 = require("../db/prismaClient");
@@ -59,13 +60,16 @@ function resolveShipmentAddressId(value) {
 function buildShipmentCreateRowsForProductLines(params) {
     const seenGroups = new Set();
     const { orderId, products, purchaseGroups, resolveStoreId } = params;
-    return products.map((item) => {
-        const purchaseEntry = findPurchaseEntryForProduct(purchaseGroups, item);
+    const rows = [];
+    // Un shipment por bloque de /opciones-entrega (store + provider), no por producto.
+    for (const item of products) {
         const groupKey = buildCheckoutGroupKey(item.storeId, item.providerId);
-        const isFirstInGroup = !seenGroups.has(groupKey);
+        if (seenGroups.has(groupKey))
+            continue;
         seenGroups.add(groupKey);
+        const purchaseEntry = findPurchaseEntryForProduct(purchaseGroups, item);
         const costs = resolveShipmentCostsFromPurchaseData(purchaseEntry?.data);
-        return {
+        rows.push({
             orderId: Number(orderId),
             addressId: resolveShipmentAddressId(purchaseEntry?.data?.idAddress),
             status: "procesando",
@@ -73,10 +77,24 @@ function buildShipmentCreateRowsForProductLines(params) {
             shipping_method: resolveShippingMethod(purchaseEntry?.data?.shipping_method),
             createdAt: new Date(),
             requireInsurance: costs.requireInsurance,
-            shippingCost: isFirstInGroup ? costs.shippingCost : 0,
-            insuranceCost: isFirstInGroup ? costs.insuranceCost : 0,
-        };
-    });
+            shippingCost: costs.shippingCost,
+            insuranceCost: costs.insuranceCost,
+        });
+    }
+    return rows;
+}
+/** Claves de bloque en el orden en que aparecen los productos (únicas). */
+function listCheckoutGroupKeysInOrder(products) {
+    const keys = [];
+    const seen = new Set();
+    for (const item of products) {
+        const key = buildCheckoutGroupKey(item.storeId, item.providerId);
+        if (seen.has(key))
+            continue;
+        seen.add(key);
+        keys.push(key);
+    }
+    return keys;
 }
 async function createOrderSalesAndShipments(params) {
     const { orderId, userId, dataProduct, productMap, purchaseGroups } = params;

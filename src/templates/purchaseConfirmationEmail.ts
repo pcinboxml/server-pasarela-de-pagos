@@ -128,6 +128,8 @@ export type PurchaseEmailShippingRow = {
   label: string;
   shippingCost: number;
   insuranceCost: number;
+  /** Dirección de entrega del bloque (si aplica). */
+  addressText?: string;
 };
 
 const FALLBACK_IMAGE =
@@ -225,9 +227,7 @@ function buildProductRowsHtml(products: PurchaseEmailProductRow[]): string {
 
 /**
  * Bloque de envío/seguro: 1 fila por bloque de entrega (ya agregado aguas arriba).
- * - Con costo: etiqueta + monto
- * - Sin costo solo para métodos gratis (sucursal / digital)
- * - No listar envíos de paga con $0 (eran filas hijas duplicadas por producto)
+ * Incluye dirección cuando existe.
  */
 function buildShippingBlockHtml(
   shipments: PurchaseEmailShippingRow[],
@@ -242,15 +242,33 @@ function buildShippingBlockHtml(
     const label = escapeHtml(row.label || "Envío");
     const shippingCost = Math.max(0, Number(row.shippingCost) || 0);
     const insuranceCost = Math.max(0, Number(row.insuranceCost) || 0);
+    const addressText = String(row.addressText || "").trim();
+    const addressHtml = addressText
+      ? `<div style="margin-top:4px;font-size:12px;color:#888888;line-height:18px;">${escapeHtml(addressText)}</div>`
+      : "";
 
     if (shippingCost > 0) {
       parts.push(`<tr>
-  <td style="padding:8px 0;font-size:13px;color:#555555;">${label}</td>
-  <td align="right" style="padding:8px 0;font-size:13px;color:#333333;font-weight:bold;">${formatMxn(shippingCost)}</td>
+  <td style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
+    <div>${label}</div>
+    ${addressHtml}
+  </td>
+  <td align="right" style="padding:8px 0;font-size:13px;color:#333333;font-weight:bold;vertical-align:top;">${formatMxn(shippingCost)}</td>
 </tr>`);
     } else if (FREE_LABELS.has(row.label)) {
       parts.push(`<tr>
-  <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;">${label}</td>
+  <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
+    <div>${label}</div>
+    ${addressHtml}
+  </td>
+</tr>`);
+    } else if (addressHtml) {
+      // Método sin costo listado, pero sí dirección (caso raro / $0).
+      parts.push(`<tr>
+  <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
+    <div>${label}</div>
+    ${addressHtml}
+  </td>
 </tr>`);
     }
 

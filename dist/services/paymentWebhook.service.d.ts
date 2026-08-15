@@ -26,6 +26,8 @@ export type PaymentWebhookResult = {
         stock: number;
     }>;
     notifyClient: boolean;
+    /** true solo en la primera transición a paid (evita reenvíos en retries). */
+    purchaseEmailEligible?: boolean;
 };
 export declare function mapOpenPayTransactionToOrderStatus(eventType: string, transactionStatus: string): order_status | null;
 export declare function mapMercadoPagoStatusToOrderStatus(status: string | undefined): order_status | null;

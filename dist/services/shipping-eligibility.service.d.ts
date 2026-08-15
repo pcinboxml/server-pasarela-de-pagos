@@ -23,6 +23,7 @@ export type GroupShippingEligibility = {
         envioLeon: ShippingMethodEligibility;
         paqueteexpress: ShippingMethodEligibility;
         estafeta: ShippingMethodEligibility;
+        digital: ShippingMethodEligibility;
     };
     insuranceAvailable: boolean;
 };
@@ -42,6 +43,7 @@ export declare function buildGroupShippingEligibility(group: {
         sku?: string | null;
         description?: string | null;
         providerId?: number | null;
+        licenseType?: string | null;
         largo?: number | null;
         width?: number | null;
         height?: number | null;

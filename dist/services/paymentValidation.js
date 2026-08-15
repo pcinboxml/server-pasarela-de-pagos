@@ -97,6 +97,7 @@ function serializeCheckoutLineProduct(dbProduct, item) {
         height: dbProduct.height != null ? toPlainNumber(dbProduct.height) : null,
         largo: dbProduct.largo != null ? toPlainNumber(dbProduct.largo) : null,
         imageUrl: dbProduct.imageUrl ?? null,
+        licenseType: dbProduct.licenseType ?? null,
     };
 }
 function isInsuranceEnabled(purchaseOption) {
@@ -122,7 +123,9 @@ function calcPaqueteExpressShipping(products) {
 async function calculateGroupShipping(group, purchaseOption, options) {
     const { shipping_method } = purchaseOption;
     const idAddress = resolveIdAddress(purchaseOption?.idAddress);
-    if (!shipping_method || shipping_method === "sucursal") {
+    if (!shipping_method ||
+        shipping_method === "sucursal" ||
+        shipping_method === "digital") {
         return 0;
     }
     if ((shipping_method === "paqueteexpress" || shipping_method === "estafeta") &&

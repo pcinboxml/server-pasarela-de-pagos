@@ -9,34 +9,65 @@ import {
   type PurchaseEmailShippingRow,
 } from "../templates/purchaseConfirmationEmail";
 
-/**
- * Envía al comprador el correo de confirmación de compra vía Resend.
- * Pensado para dispararse una sola vez al pasar la orden a `paid`
- * (webhooks Mercado Pago / OpenPay vía paymentWebhook.service).
- */
+type AddressLike = {
+  street?: string | null;
+  noExt?: string | null;
+  noInt?: string | null;
+  cologne?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  postalCode?: string | null;
+} | null;
 
-/** Agrupa shipments por bloque de entrega (store + método + dirección). */
+function formatDeliveryAddress(address: AddressLike): string {
+  if (!address) return "";
+
+  const streetLine = [
+    address.street?.trim(),
+    address.noExt?.trim() ? `#${address.noExt.trim()}` : "",
+    address.noInt?.trim() ? `Int. ${address.noInt.trim()}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const localityLine = [
+    address.cologne?.trim(),
+    address.city?.trim(),
+    address.state?.trim(),
+    address.postalCode?.trim() ? `C.P. ${address.postalCode.trim()}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const country = address.country?.trim() || "";
+
+  return [streetLine, localityLine, country].filter(Boolean).join(" · ");
+}
+
+/**
+ * Agrupa por método + dirección (mismo bloque de entrega en el correo).
+ * Suma costos e incluye la dirección formateada.
+ */
 function aggregateShipmentsForEmail(
   shipments: Array<{
-    storeId?: number | null;
     addressId?: bigint | number | null;
     shipping_method?: string | null;
     shippingCost?: unknown;
     insuranceCost?: unknown;
     requireInsurance?: unknown;
+    addresses?: AddressLike;
   }>,
 ): PurchaseEmailShippingRow[] {
   const byBlock = new Map<string, PurchaseEmailShippingRow>();
 
   for (const shipment of shipments) {
-    const method = String(shipment.shipping_method || "").trim();
-    const storeId =
-      shipment.storeId == null || Number.isNaN(Number(shipment.storeId))
-        ? "null"
-        : String(shipment.storeId);
+    const method = String(shipment.shipping_method || "").trim() || "none";
     const addressId =
       shipment.addressId == null ? "null" : String(shipment.addressId);
-    const key = `${storeId}|${method || "none"}|${addressId}`;
+    // Ignora storeId: varios productos del mismo bloque pueden tener store distinto
+    // en filas legacy; método + dirección definen el envío al cliente.
+    const key = `${method}|${addressId}`;
 
     const shippingCost = Math.max(0, Number(shipment.shippingCost ?? 0) || 0);
     const rawInsurance = Number(shipment.insuranceCost ?? 0) || 0;
@@ -44,11 +75,15 @@ function aggregateShipmentsForEmail(
       Number(shipment.requireInsurance) === 1 || rawInsurance > 0
         ? Math.max(0, rawInsurance)
         : 0;
+    const addressText = formatDeliveryAddress(shipment.addresses ?? null);
 
     const existing = byBlock.get(key);
     if (existing) {
       existing.shippingCost += shippingCost;
       existing.insuranceCost += insuranceCost;
+      if (!existing.addressText && addressText) {
+        existing.addressText = addressText;
+      }
       continue;
     }
 
@@ -56,12 +91,18 @@ function aggregateShipmentsForEmail(
       label: shippingMethodLabel(shipment.shipping_method),
       shippingCost,
       insuranceCost,
+      addressText,
     });
   }
 
   return Array.from(byBlock.values());
 }
 
+/**
+ * Envía al comprador el correo de confirmación de compra vía Resend.
+ * Pensado para dispararse una sola vez al pasar la orden a `paid`
+ * (webhooks Mercado Pago / OpenPay vía paymentWebhook.service).
+ */
 export async function sendPurchaseConfirmationEmail(
   orderId: number,
 ): Promise<void> {
@@ -88,7 +129,11 @@ export async function sendPurchaseConfirmationEmail(
           },
         },
       },
-      shipments: true,
+      shipments: {
+        include: {
+          addresses: true,
+        },
+      },
     },
   });
 
@@ -107,7 +152,6 @@ export async function sendPurchaseConfirmationEmail(
     return;
   }
 
-  // 1…N productos: cada sale es una fila; cantidad/precio vienen de la venta.
   const products: PurchaseEmailProductRow[] = (order.sales || []).map(
     (sale) => {
       const quantity = Math.max(1, Number(sale.quantity) || 1);
@@ -126,7 +170,6 @@ export async function sendPurchaseConfirmationEmail(
     },
   );
 
-  // 1 fila por bloque de entrega (no por producto/shipment hijo).
   const shipments = aggregateShipmentsForEmail(order.shipments || []);
 
   const productsSubtotal = products.reduce(
@@ -178,6 +221,9 @@ export async function sendPurchaseConfirmationEmail(
         s.label === "Entrega digital (licencia)"
       ) {
         textLines.push(`- ${s.label}`);
+      }
+      if (s.addressText) {
+        textLines.push(`  Dirección: ${s.addressText}`);
       }
       if (s.insuranceCost > 0) {
         textLines.push(`- Seguro de envío: ${formatMxn(s.insuranceCost)}`);

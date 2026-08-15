@@ -36,6 +36,19 @@ export async function linkSalesToShipments(tx: any, orderId: number) {
 
   if (sales.length === 0 || shipments.length === 0) return;
 
+  // Un shipment por bloque: si solo hay uno, todas las sales apuntan a él.
+  if (shipments.length === 1) {
+    const shipmentId = Number(shipments[0].idShipment);
+    for (const sale of sales) {
+      if (sale.shipmentId) continue;
+      await tx.sales.update({
+        where: { idSale: Number(sale.idSale) },
+        data: { shipmentId },
+      });
+    }
+    return;
+  }
+
   for (let index = 0; index < sales.length; index++) {
     const sale = sales[index];
     const shipment = shipments[index];

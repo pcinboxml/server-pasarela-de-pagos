@@ -1,3 +1,4 @@
+import { shipments_shipping_method } from "@prisma/client";
 export declare function buildCheckoutGroupKey(storeId: unknown, providerId: unknown): string;
 export type PurchaseLineData = {
     idAddress?: number | string | null;
@@ -36,12 +37,14 @@ export declare function buildShipmentCreateRowsForProductLines(params: {
     addressId: number | null;
     status: "procesando";
     storeId: number | null;
-    shipping_method: import("@prisma/client").$Enums.shipments_shipping_method | null;
+    shipping_method: shipments_shipping_method | null;
     createdAt: Date;
     requireInsurance: number;
     shippingCost: number;
     insuranceCost: number;
 }[];
+/** Claves de bloque en el orden en que aparecen los productos (únicas). */
+export declare function listCheckoutGroupKeysInOrder(products: ShipmentProductLine[]): string[];
 type ProductLine = {
     idProduct: number;
     quantity: number;

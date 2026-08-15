@@ -1,6 +1,9 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.checkoutReturnRedirect = exports.getPaymentById = exports.webHookMP = exports.preferencePago = void 0;
+exports.getPaymentInstallments = exports.checkoutReturnRedirect = exports.getPaymentById = exports.webHookMP = exports.preferencePago = void 0;
 const mercadopago_1 = require("mercadopago");
 const prismaClient_1 = require("../db/prismaClient");
 const socket_handler_1 = require("./../socket/socket.handler");
@@ -12,6 +15,7 @@ const shippingCalculation_service_1 = require("../services/shippingCalculation.s
 const order_shipment_service_1 = require("../services/order-shipment.service");
 const mercadopagoWebhook_service_1 = require("../services/mercadopagoWebhook.service");
 const mercadopago_helpers_1 = require("../utils/mercadopago.helpers");
+const axios_1 = __importDefault(require("axios"));
 function resolveAuthenticatedUserId(req, bodyUserId) {
     const authUserId = Number(req.idUser);
     if (!authUserId || Number.isNaN(authUserId))
@@ -139,14 +143,32 @@ const preferencePago = async (req, res) => {
                 orderBy: { idShipment: "asc" },
             });
             if (sales.length > 0 && shipments.length > 0) {
+                const groupKeys = (0, order_shipment_service_1.listCheckoutGroupKeysInOrder)(trustedProducts);
+                const shipmentIdByGroupKey = new Map();
+                groupKeys.forEach((key, idx) => {
+                    const shipment = shipments[idx];
+                    if (shipment) {
+                        shipmentIdByGroupKey.set(key, Number(shipment.idShipment));
+                    }
+                });
+                const fallbackShipmentId = shipments.length === 1 && shipments[0]
+                    ? Number(shipments[0].idShipment)
+                    : null;
                 for (let index = 0; index < sales.length; index++) {
                     const sale = sales[index];
-                    const shipment = shipments[index];
-                    if (!sale || !shipment)
+                    const product = trustedProducts[index];
+                    if (!sale)
+                        continue;
+                    const groupKey = product
+                        ? (0, order_shipment_service_1.buildCheckoutGroupKey)(product.storeId, product.providerId)
+                        : "";
+                    const shipmentId = (groupKey ? shipmentIdByGroupKey.get(groupKey) : undefined) ??
+                        fallbackShipmentId;
+                    if (shipmentId == null)
                         continue;
                     await prismaClient_1.prisma.sales.update({
                         where: { idSale: Number(sale.idSale) },
-                        data: { shipmentId: Number(shipment.idShipment) },
+                        data: { shipmentId },
                     });
                 }
             }
@@ -400,4 +422,39 @@ const checkoutReturnRedirect = (req, res) => {
     return res.redirect(302, (0, mercadopago_helpers_1.buildMercadoPagoClientReturnUrl)(queryString));
 };
 exports.checkoutReturnRedirect = checkoutReturnRedirect;
+const getPaymentInstallments = async (req, res) => {
+    try {
+        const { amount } = req.query;
+        if (!amount) {
+            return res.status(400).json({ ok: false, message: "Falta el monto" });
+        }
+        // Usaremos "visa" como estándar para consultar las cuotas generales
+        // de la cuenta, ya que MP suele configurarlas globalmente para las tarjetas de crédito.
+        const response = await axios_1.default.get(`https://api.mercadopago.com/v1/payment_methods/installments?public_key=${process.env.MP_PUBLIC_KEY}&amount=${amount}&payment_method_id=visa`, {
+            headers: {
+                "Content-Type": "application/json",
+            },
+        });
+        if (response.status === 200) {
+            // Retornamos directamente el primer elemento, que contiene el array `payer_costs`
+            const data = response.data && response.data.length > 0 ? response.data[0] : null;
+            return res.status(200).json({ ok: true, data });
+        }
+        else {
+            return res.status(500).json({
+                ok: false,
+                message: "Error al consultar meses sin intereses",
+                error: response.data,
+            });
+        }
+    }
+    catch (error) {
+        return res.status(500).json({
+            ok: false,
+            message: "Error al consultar meses sin intereses",
+            error: error.message,
+        });
+    }
+};
+exports.getPaymentInstallments = getPaymentInstallments;
 //# sourceMappingURL=mercadopago.controller.js.map

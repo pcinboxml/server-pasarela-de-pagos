@@ -35,6 +35,12 @@ exports.ESTAFETA_SHIPPING_PRICE = ESTAFETA_SHIPPING_PRICE;
 const VOLUMETRIC_FACTOR = 5000;
 const MAX_PE_VOLUMETRIC_KG = 15;
 const MAX_ESTAFETA_VOLUMETRIC_KG = 5;
+function isDigitalLicenseProduct(product) {
+    const licenseType = String(product?.licenseType || "").toLowerCase();
+    return (licenseType === "windows" ||
+        licenseType === "antivirus" ||
+        licenseType === "office");
+}
 function roundMoney(value) {
     return Math.round((value + Number.EPSILON) * 100) / 100;
 }
@@ -60,9 +66,15 @@ function computeVolumetricKg(products) {
 }
 function buildGroupShippingEligibility(group) {
     const volumetricKg = computeVolumetricKg(group.products);
+    const allDigital = group.products.length > 0 &&
+        group.products.every(isDigitalLicenseProduct);
     const carrierShipping = (0, shipping_constants_1.isCarrierShippingProvider)(group.providerId);
-    const peAvailable = carrierShipping && (0, techsmart_gabinete_shipping_util_1.isPaqueteExpressAvailableForGroup)(group.products);
-    const estafetaAvailable = carrierShipping && (0, techsmart_gabinete_shipping_util_1.isEstafetaAvailableForGroup)(group.products);
+    const peAvailable = !allDigital &&
+        carrierShipping &&
+        (0, techsmart_gabinete_shipping_util_1.isPaqueteExpressAvailableForGroup)(group.products);
+    const estafetaAvailable = !allDigital &&
+        carrierShipping &&
+        (0, techsmart_gabinete_shipping_util_1.isEstafetaAvailableForGroup)(group.products);
     const peTarifa = peAvailable
         ? TARIFAS_PAQUETE_EXPRESS.find((t) => volumetricKg <= t.max) ??
             TARIFAS_PAQUETE_EXPRESS[0]
@@ -74,20 +86,26 @@ function buildGroupShippingEligibility(group) {
         volumetricKg,
         methods: {
             sucursal: {
-                available: true,
+                available: !allDigital,
                 estimatedCost: 0,
+                ...(allDigital
+                    ? { reason: "Este grupo es de licencias digitales" }
+                    : {}),
             },
             envioLeon: {
-                available: (0, shipping_constants_1.isPcinboxProvider)(group.providerId) &&
+                available: !allDigital &&
+                    (0, shipping_constants_1.isPcinboxProvider)(group.providerId) &&
                     group.subtotal >= exports.LEON_MIN_ORDER_AMOUNT,
                 minOrder: exports.LEON_MIN_ORDER_AMOUNT,
                 estimatedCost: null,
-                ...((0, shipping_constants_1.isPcinboxProvider)(group.providerId) &&
-                    group.subtotal < exports.LEON_MIN_ORDER_AMOUNT
-                    ? {
-                        reason: `Monto mínimo $${exports.LEON_MIN_ORDER_AMOUNT} para envío PCinBOX`,
-                    }
-                    : {}),
+                ...(allDigital
+                    ? { reason: "Este grupo es de licencias digitales" }
+                    : (0, shipping_constants_1.isPcinboxProvider)(group.providerId) &&
+                        group.subtotal < exports.LEON_MIN_ORDER_AMOUNT
+                        ? {
+                            reason: `Monto mínimo $${exports.LEON_MIN_ORDER_AMOUNT} para envío PCinBOX`,
+                        }
+                        : {}),
             },
             paqueteexpress: {
                 available: peAvailable,
@@ -96,7 +114,9 @@ function buildGroupShippingEligibility(group) {
                 estimatedCost: peTarifa?.price ?? null,
                 ...(!peAvailable
                     ? {
-                        reason: "Algún paquete excede el límite de Paquete Express (15 kg por guía)",
+                        reason: allDigital
+                            ? "Este grupo es de licencias digitales"
+                            : "Algún paquete excede el límite de Paquete Express (15 kg por guía)",
                     }
                     : {}),
             },
@@ -107,12 +127,23 @@ function buildGroupShippingEligibility(group) {
                 estimatedCost: estafetaAvailable ? ESTAFETA_SHIPPING_PRICE : null,
                 ...(!estafetaAvailable
                     ? {
-                        reason: "Algún paquete excede el límite de Estafeta (5 kg por guía)",
+                        reason: allDigital
+                            ? "Este grupo es de licencias digitales"
+                            : "Algún paquete excede el límite de Estafeta (5 kg por guía)",
+                    }
+                    : {}),
+            },
+            digital: {
+                available: allDigital,
+                estimatedCost: 0,
+                ...(!allDigital
+                    ? {
+                        reason: "Solo aplica cuando todos los productos del grupo son licencias digitales",
                     }
                     : {}),
             },
         },
-        insuranceAvailable: carrierShipping && peAvailable,
+        insuranceAvailable: !allDigital && carrierShipping && peAvailable,
     };
 }
 function resolveIdAddress(value) {
@@ -125,7 +156,9 @@ function shippingMethodNeedsAddress(method) {
     return ["envioLeon", "paqueteexpress", "estafeta"].includes(method);
 }
 async function validateAddressForShippingMethod(shippingMethod, idAddress, group) {
-    if (!shippingMethod || shippingMethod === "sucursal") {
+    if (!shippingMethod ||
+        shippingMethod === "sucursal" ||
+        shippingMethod === "digital") {
         return;
     }
     if (shippingMethodNeedsAddress(shippingMethod) && !resolveIdAddress(idAddress)) {

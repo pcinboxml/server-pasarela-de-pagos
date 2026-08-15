@@ -12,6 +12,7 @@ const codeOxxo_route_1 = __importDefault(require("./routes/codeOxxo.route"));
 const mercadopago_route_1 = __importDefault(require("./routes/mercadopago.route"));
 const view_route_1 = __importDefault(require("./routes/view.route"));
 const openpay_route_1 = __importDefault(require("./routes/openpay.route"));
+const orders_route_1 = __importDefault(require("./routes/orders.route"));
 const socket_io_1 = require("socket.io");
 const socket_handler_1 = require("./socket/socket.handler");
 const path_1 = __importDefault(require("path"));
@@ -69,6 +70,7 @@ app.use("/api/v1/codeOxxo", codeOxxo_route_1.default);
 app.use("/api/v1/mercadopago", mercadopago_route_1.default);
 app.use("/api/v1/views", view_route_1.default);
 app.use("/api/v1/openpay", openpay_route_1.default);
+app.use("/api/v1/orders", orders_route_1.default);
 // app.post("/api/v1/testNodeMailer", async (req, res) => {
 //   try {
 //     await sendEmailMailer("Intento de envio de correo", "prueba");

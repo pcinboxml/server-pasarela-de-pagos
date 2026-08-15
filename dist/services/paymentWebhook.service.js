@@ -234,6 +234,7 @@ async function processPaymentWebhook(input) {
                 statusShip: "procesando",
                 stockUpdates,
                 notifyClient: true,
+                purchaseEmailEligible: false,
             };
         }
         await prismaClient_1.prisma.$transaction(async (tx) => {
@@ -321,6 +322,7 @@ async function processPaymentWebhook(input) {
             statusShip: shipmentStatus ?? "procesando",
             stockUpdates,
             notifyClient: true,
+            purchaseEmailEligible: input.orderStatus === "paid",
         };
     }
     catch (error) {
@@ -333,6 +335,7 @@ async function processPaymentWebhook(input) {
     }
 }
 const post_payment_dispatch_service_1 = require("./post-payment-dispatch.service");
+const purchase_confirmation_email_service_1 = require("./purchase-confirmation-email.service");
 function emitPaymentWebhookSideEffects(result) {
     if (!result.processed || !result.notifyClient || !result.userId)
         return;
@@ -341,6 +344,9 @@ function emitPaymentWebhookSideEffects(result) {
             orderId: result.orderId,
             gateway: result.payMethod || "mercadopago",
         }).catch((err) => console.error("[webhook] Error procesando post-pago:", err));
+        if (result.purchaseEmailEligible) {
+            void (0, purchase_confirmation_email_service_1.sendPurchaseConfirmationEmail)(result.orderId).catch((err) => console.error(`[webhook] Error enviando correo de compra (orden ${result.orderId}):`, err));
+        }
     }
     (0, socket_handler_1.emitEvent)("updateOrder", {
         idUser: result.userId,

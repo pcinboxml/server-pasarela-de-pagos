@@ -8,6 +8,7 @@ exports.resolveOrderPaidAt = resolveOrderPaidAt;
 exports.assertOrderWithinCancellationWindow = assertOrderWithinCancellationWindow;
 exports.cancelOrderWithRefund = cancelOrderWithRefund;
 const mercadopago_1 = require("mercadopago");
+const core_1 = require("@pcinbox/core");
 const openpay_1 = __importDefault(require("../config/openpay"));
 const mercadopago_2 = require("../config/mercadopago");
 const prismaClient_1 = require("../db/prismaClient");
@@ -122,6 +123,14 @@ async function cancelOrderWithRefund(params) {
             idOrder,
             userId,
         };
+    }
+    const shipments = await prismaClient_1.prisma.shipments.findMany({
+        where: { orderId: idOrder },
+        select: { status: true },
+    });
+    const blockedShipment = shipments.find((shipment) => core_1.NON_CANCELLABLE_SHIPMENT_STATUSES.has(String(shipment.status ?? "").toLowerCase().trim()));
+    if (blockedShipment) {
+        throw new OrderCancellationError("No es posible cancelar ni reembolsar la compra porque el envío ya fue enviado, entregado o está listo para recoger.", 400);
     }
     assertOrderWithinCancellationWindow(order);
     let refunded = false;

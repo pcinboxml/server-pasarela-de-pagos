@@ -200,12 +200,32 @@ const generateLinkOpenPay = async (req, res) => {
             orderBy: { idShipment: "asc" },
         });
         if (sales.length > 0 && shipments?.length > 0) {
+            const groupKeys = (0, order_shipment_service_1.listCheckoutGroupKeysInOrder)(trustedProducts);
+            const shipmentIdByGroupKey = new Map();
+            groupKeys.forEach((key, idx) => {
+                const shipment = shipments[idx];
+                if (shipment) {
+                    shipmentIdByGroupKey.set(key, Number(shipment.idShipment));
+                }
+            });
+            const fallbackShipmentId = shipments.length === 1 && shipments[0]
+                ? Number(shipments[0].idShipment)
+                : null;
             for (let index = 0; index < sales.length; index++) {
                 const sale = sales[index];
-                const shipment = shipments[index];
+                const product = trustedProducts[index];
+                if (!sale)
+                    continue;
+                const groupKey = product
+                    ? (0, order_shipment_service_1.buildCheckoutGroupKey)(product.storeId, product.providerId)
+                    : "";
+                const shipmentId = (groupKey ? shipmentIdByGroupKey.get(groupKey) : undefined) ??
+                    fallbackShipmentId;
+                if (shipmentId == null)
+                    continue;
                 await prismaClient_1.prisma.sales.update({
-                    where: { idSale: Number(sale?.idSale) }, // actualizar solo esta venta
-                    data: { shipmentId: Number(shipment?.idShipment) },
+                    where: { idSale: Number(sale?.idSale) },
+                    data: { shipmentId },
                 });
             }
             const slcUser = await prismaClient_1.prisma.users.findFirst({
