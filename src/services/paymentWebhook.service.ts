@@ -44,6 +44,8 @@ export type PaymentWebhookResult = {
   statusShip?: shipments_status;
   stockUpdates: Array<{ idProduct: number; stock: number }>;
   notifyClient: boolean;
+  /** true solo en la primera transición a paid (evita reenvíos en retries). */
+  purchaseEmailEligible?: boolean;
 };
 
 export function mapOpenPayTransactionToOrderStatus(
@@ -351,6 +353,7 @@ export async function processPaymentWebhook(
         statusShip: "procesando",
         stockUpdates,
         notifyClient: true,
+        purchaseEmailEligible: false,
       };
     }
 
@@ -465,6 +468,7 @@ export async function processPaymentWebhook(
       statusShip: shipmentStatus ?? "procesando",
       stockUpdates,
       notifyClient: true,
+      purchaseEmailEligible: input.orderStatus === "paid",
     };
   } catch (error) {
     console.error("[webhook] Error procesando pago", {
@@ -477,6 +481,7 @@ export async function processPaymentWebhook(
 }
 
 import { dispatchPostPaymentOrder } from "./post-payment-dispatch.service";
+import { sendPurchaseConfirmationEmail } from "./purchase-confirmation-email.service";
 
 export function emitPaymentWebhookSideEffects(
   result: PaymentWebhookResult,
@@ -490,6 +495,15 @@ export function emitPaymentWebhookSideEffects(
     }).catch((err) =>
       console.error("[webhook] Error procesando post-pago:", err),
     );
+
+    if (result.purchaseEmailEligible) {
+      void sendPurchaseConfirmationEmail(result.orderId).catch((err) =>
+        console.error(
+          `[webhook] Error enviando correo de compra (orden ${result.orderId}):`,
+          err,
+        ),
+      );
+    }
   }
 
   emitEvent("updateOrder", {

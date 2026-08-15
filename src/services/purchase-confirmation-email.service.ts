@@ -1,0 +1,163 @@
+import { prisma } from "../db/prismaClient";
+import { sendCustomerEmailWithResend } from "../config/resend";
+import {
+  buildPurchaseConfirmationHtml,
+  formatMxn,
+  resolveProductImageUrl,
+  shippingMethodLabel,
+  type PurchaseEmailProductRow,
+  type PurchaseEmailShippingRow,
+} from "../templates/purchaseConfirmationEmail";
+
+/**
+ * Envía al comprador el correo de confirmación de compra vía Resend.
+ * Pensado para dispararse una sola vez al pasar la orden a `paid`
+ * (webhooks Mercado Pago / OpenPay vía paymentWebhook.service).
+ */
+export async function sendPurchaseConfirmationEmail(
+  orderId: number,
+): Promise<void> {
+  if (!Number.isFinite(orderId) || orderId <= 0) return;
+
+  const order = await prisma.order.findFirst({
+    where: { idOrder: orderId },
+    include: {
+      users: {
+        select: {
+          email: true,
+          name: true,
+          lastname: true,
+        },
+      },
+      sales: {
+        include: {
+          products: {
+            select: {
+              name: true,
+              price: true,
+              image_url: true,
+            },
+          },
+        },
+      },
+      shipments: true,
+    },
+  });
+
+  if (!order) {
+    console.warn(
+      `[purchase-email] Orden ${orderId} no encontrada; correo no enviado`,
+    );
+    return;
+  }
+
+  const email = String(order.users?.email || "").trim();
+  if (!email) {
+    console.warn(
+      `[purchase-email] Orden ${orderId} sin email de usuario; correo no enviado`,
+    );
+    return;
+  }
+
+  // 1…N productos: cada sale es una fila; cantidad/precio vienen de la venta.
+  const products: PurchaseEmailProductRow[] = (order.sales || []).map(
+    (sale) => {
+      const quantity = Math.max(1, Number(sale.quantity) || 1);
+      const lineTotal = Number(sale.total ?? 0);
+      const unitFromProduct = Number(sale.products?.price ?? 0);
+      const unitPrice =
+        lineTotal > 0 ? lineTotal / quantity : unitFromProduct;
+
+      return {
+        name: sale.products?.name || `Producto #${sale.productId}`,
+        quantity,
+        unitPrice,
+        lineTotal: lineTotal > 0 ? lineTotal : unitPrice * quantity,
+        imageUrl: resolveProductImageUrl(sale.products?.image_url),
+      };
+    },
+  );
+
+  // 0…N envíos: costo + seguro por shipment (solo se muestran si > 0).
+  const shipments: PurchaseEmailShippingRow[] = (order.shipments || []).map(
+    (shipment) => ({
+      label: shippingMethodLabel(shipment.shipping_method),
+      shippingCost: Number(shipment.shippingCost ?? 0),
+      insuranceCost:
+        Number(shipment.requireInsurance) === 1
+          ? Number(shipment.insuranceCost ?? 0)
+          : Number(shipment.insuranceCost ?? 0) > 0
+            ? Number(shipment.insuranceCost)
+            : 0,
+    }),
+  );
+
+  const productsSubtotal = products.reduce(
+    (sum, item) => sum + item.lineTotal,
+    0,
+  );
+  const shippingTotal = shipments.reduce(
+    (sum, item) => sum + item.shippingCost + item.insuranceCost,
+    0,
+  );
+  const grandTotal =
+    Number(order.totalAmount) > 0
+      ? Number(order.totalAmount)
+      : productsSubtotal + shippingTotal;
+
+  const customerName =
+    [order.users?.name, order.users?.lastname].filter(Boolean).join(" ").trim() ||
+    "cliente";
+
+  const html = buildPurchaseConfirmationHtml({
+    customerName,
+    orderId: Number(order.idOrder),
+    payMethod: String(order.pay_method || ""),
+    products,
+    shipments,
+    productsSubtotal,
+    shippingTotal,
+    grandTotal,
+  });
+
+  const textLines = [
+    `¡Hola, ${customerName}!`,
+    `Gracias por tu compra en PCInbox. Pedido #${order.idOrder}.`,
+    "",
+    `Productos (${products.reduce((n, p) => n + p.quantity, 0)}):`,
+    ...products.map(
+      (p) =>
+        `- ${p.name} x${p.quantity} — ${formatMxn(p.lineTotal)}`,
+    ),
+  ];
+
+  if (shippingTotal > 0) {
+    textLines.push("", "Envío y extras:");
+    for (const s of shipments) {
+      if (s.shippingCost > 0) {
+        textLines.push(`- ${s.label}: ${formatMxn(s.shippingCost)}`);
+      }
+      if (s.insuranceCost > 0) {
+        textLines.push(`- Seguro de envío: ${formatMxn(s.insuranceCost)}`);
+      }
+    }
+  }
+
+  textLines.push(
+    "",
+    `Subtotal: ${formatMxn(productsSubtotal)}`,
+    shippingTotal > 0 ? `Envío/seguros: ${formatMxn(shippingTotal)}` : "",
+    `Total pagado: ${formatMxn(grandTotal)}`,
+  );
+
+  await sendCustomerEmailWithResend({
+    to: email,
+    subject: `Gracias por tu compra — Pedido #${order.idOrder} | PCInbox`,
+    text: textLines.filter(Boolean).join("\n"),
+    html,
+  });
+
+  console.log(
+    `[purchase-email] Confirmación enviada a ${email} (orden ${orderId})`,
+  );
+}

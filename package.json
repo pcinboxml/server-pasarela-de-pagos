@@ -65,6 +65,7 @@
     "pdf-lib": "^1.17.1",
     "puppeteer": "^24.34.0",
     "puppeteer-core": "^10.4.0",
+    "resend": "^6.20.0",
     "socket.io": "^4.8.1",
     "uuid": "^13.0.0"
   }
