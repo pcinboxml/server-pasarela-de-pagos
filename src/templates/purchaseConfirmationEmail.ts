@@ -180,19 +180,32 @@ export function shippingMethodLabel(method: string | null | undefined): string {
 }
 
 export function payMethodLabel(method: string | null | undefined): string {
-  switch (String(method || "").trim()) {
+  switch (String(method || "").trim().toLowerCase()) {
     case "mercadopago":
       return "Mercado Pago";
     case "tarjeta_de_credito":
-      return "Tarjeta de crédito (OpenPay)";
+      return "Tarjeta de crédito";
+    case "tarjeta_de_debito":
     case "debito":
-      return "Tarjeta de débito (OpenPay)";
+      return "Tarjeta de débito";
     case "oxxo":
-      return "OXXO";
+      return "Efectivo";
+    case "efectivo_sucursal":
+      return "Efectivo en sucursal";
+    case "tarjeta_sucursal":
+      return "Tarjeta en sucursal";
     case "transferencia_bancaria":
       return "Transferencia bancaria";
-    default:
-      return method || "Pago en línea";
+    case "esperando":
+      return "Pendiente de pago";
+    default: {
+      const raw = String(method || "").trim();
+      if (!raw) return "Pago en línea";
+      // Fallback: convierte snake_case a texto legible
+      return raw
+        .replace(/_/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+    }
   }
 }
 
