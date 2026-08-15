@@ -18,29 +18,34 @@ function resolveFromAddress(): string {
   return `PCinBOX <${from}>`;
 }
 
+export type SendCustomerEmailResult = {
+  sent: true;
+  id: string | null;
+  to: string;
+  from: string;
+};
+
 /**
  * Correo transaccional al comprador vía Resend.
  * Requiere RESEND_API_KEY. From por defecto: admon@pcinbox.com.mx
+ * Lanza error si no se pudo enviar (API key ausente o fallo de Resend).
  */
 export async function sendCustomerEmailWithResend(params: {
   to: string;
   subject: string;
   text: string;
   html: string;
-}): Promise<void> {
+}): Promise<SendCustomerEmailResult> {
   const to = String(params.to || "").trim();
   if (!to) {
-    console.warn("[resend] sendCustomerEmail sin destinatario");
-    return;
+    throw new Error("[resend] sendCustomerEmail sin destinatario");
   }
 
   const resend = getResendClient();
   if (!resend) {
-    console.warn(
-      "[resend] RESEND_API_KEY no configurado; correo no enviado:",
-      params.subject,
+    throw new Error(
+      "[resend] RESEND_API_KEY no configurado; correo no enviado",
     );
-    return;
   }
 
   const from = resolveFromAddress();
@@ -59,5 +64,8 @@ export async function sendCustomerEmailWithResend(params: {
     );
   }
 
-  console.log(`[resend] Email enviado id=${data?.id || "n/a"} to=${to}`);
+  const id = data?.id ?? null;
+  console.log(`[resend] Email enviado id=${id || "n/a"} to=${to} from=${from}`);
+
+  return { sent: true, id, to, from };
 }

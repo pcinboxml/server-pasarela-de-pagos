@@ -224,12 +224,18 @@ function buildProductRowsHtml(products: PurchaseEmailProductRow[]): string {
 }
 
 /**
- * Bloque de envío/seguro: 0…N shipments.
- * Solo muestra filas con costo > 0 (o etiqueta útil sin costo).
+ * Bloque de envío/seguro: 1 fila por bloque de entrega (ya agregado aguas arriba).
+ * - Con costo: etiqueta + monto
+ * - Sin costo solo para métodos gratis (sucursal / digital)
+ * - No listar envíos de paga con $0 (eran filas hijas duplicadas por producto)
  */
 function buildShippingBlockHtml(
   shipments: PurchaseEmailShippingRow[],
 ): string {
+  const FREE_LABELS = new Set([
+    "Recoger en sucursal",
+    "Entrega digital (licencia)",
+  ]);
   const parts: string[] = [];
 
   for (const row of shipments) {
@@ -242,10 +248,7 @@ function buildShippingBlockHtml(
   <td style="padding:8px 0;font-size:13px;color:#555555;">${label}</td>
   <td align="right" style="padding:8px 0;font-size:13px;color:#333333;font-weight:bold;">${formatMxn(shippingCost)}</td>
 </tr>`);
-    } else if (
-      row.label &&
-      !["Recoger en sucursal", "Entrega digital (licencia)"].includes(row.label)
-    ) {
+    } else if (FREE_LABELS.has(row.label)) {
       parts.push(`<tr>
   <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;">${label}</td>
 </tr>`);

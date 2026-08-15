@@ -14,6 +14,54 @@ import {
  * Pensado para dispararse una sola vez al pasar la orden a `paid`
  * (webhooks Mercado Pago / OpenPay vía paymentWebhook.service).
  */
+
+/** Agrupa shipments por bloque de entrega (store + método + dirección). */
+function aggregateShipmentsForEmail(
+  shipments: Array<{
+    storeId?: number | null;
+    addressId?: bigint | number | null;
+    shipping_method?: string | null;
+    shippingCost?: unknown;
+    insuranceCost?: unknown;
+    requireInsurance?: unknown;
+  }>,
+): PurchaseEmailShippingRow[] {
+  const byBlock = new Map<string, PurchaseEmailShippingRow>();
+
+  for (const shipment of shipments) {
+    const method = String(shipment.shipping_method || "").trim();
+    const storeId =
+      shipment.storeId == null || Number.isNaN(Number(shipment.storeId))
+        ? "null"
+        : String(shipment.storeId);
+    const addressId =
+      shipment.addressId == null ? "null" : String(shipment.addressId);
+    const key = `${storeId}|${method || "none"}|${addressId}`;
+
+    const shippingCost = Math.max(0, Number(shipment.shippingCost ?? 0) || 0);
+    const rawInsurance = Number(shipment.insuranceCost ?? 0) || 0;
+    const insuranceCost =
+      Number(shipment.requireInsurance) === 1 || rawInsurance > 0
+        ? Math.max(0, rawInsurance)
+        : 0;
+
+    const existing = byBlock.get(key);
+    if (existing) {
+      existing.shippingCost += shippingCost;
+      existing.insuranceCost += insuranceCost;
+      continue;
+    }
+
+    byBlock.set(key, {
+      label: shippingMethodLabel(shipment.shipping_method),
+      shippingCost,
+      insuranceCost,
+    });
+  }
+
+  return Array.from(byBlock.values());
+}
+
 export async function sendPurchaseConfirmationEmail(
   orderId: number,
 ): Promise<void> {
@@ -78,19 +126,8 @@ export async function sendPurchaseConfirmationEmail(
     },
   );
 
-  // 0…N envíos: costo + seguro por shipment (solo se muestran si > 0).
-  const shipments: PurchaseEmailShippingRow[] = (order.shipments || []).map(
-    (shipment) => ({
-      label: shippingMethodLabel(shipment.shipping_method),
-      shippingCost: Number(shipment.shippingCost ?? 0),
-      insuranceCost:
-        Number(shipment.requireInsurance) === 1
-          ? Number(shipment.insuranceCost ?? 0)
-          : Number(shipment.insuranceCost ?? 0) > 0
-            ? Number(shipment.insuranceCost)
-            : 0,
-    }),
-  );
+  // 1 fila por bloque de entrega (no por producto/shipment hijo).
+  const shipments = aggregateShipmentsForEmail(order.shipments || []);
 
   const productsSubtotal = products.reduce(
     (sum, item) => sum + item.lineTotal,
@@ -131,11 +168,16 @@ export async function sendPurchaseConfirmationEmail(
     ),
   ];
 
-  if (shippingTotal > 0) {
+  if (shipments.length > 0) {
     textLines.push("", "Envío y extras:");
     for (const s of shipments) {
       if (s.shippingCost > 0) {
         textLines.push(`- ${s.label}: ${formatMxn(s.shippingCost)}`);
+      } else if (
+        s.label === "Recoger en sucursal" ||
+        s.label === "Entrega digital (licencia)"
+      ) {
+        textLines.push(`- ${s.label}`);
       }
       if (s.insuranceCost > 0) {
         textLines.push(`- Seguro de envío: ${formatMxn(s.insuranceCost)}`);
@@ -150,7 +192,7 @@ export async function sendPurchaseConfirmationEmail(
     `Total pagado: ${formatMxn(grandTotal)}`,
   );
 
-  await sendCustomerEmailWithResend({
+  const result = await sendCustomerEmailWithResend({
     to: email,
     subject: `Gracias por tu compra — Pedido #${order.idOrder} | PCInbox`,
     text: textLines.filter(Boolean).join("\n"),
@@ -158,6 +200,6 @@ export async function sendPurchaseConfirmationEmail(
   });
 
   console.log(
-    `[purchase-email] Confirmación enviada a ${email} (orden ${orderId})`,
+    `[purchase-email] Confirmación enviada a ${email} (orden ${orderId}, resendId=${result.id || "n/a"})`,
   );
 }
