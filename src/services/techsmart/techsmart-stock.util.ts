@@ -1,4 +1,8 @@
-import { TECHSMART_PROVIDER_ID } from "../../constants/techsmart.constants";
+import {
+  TECHSMART_PROVIDER_ID,
+  TECHSMART_WEB_SERVICE_BRANCH_NAMES,
+  usesTechSmartWebService,
+} from "../../constants/techsmart.constants";
 import { logTechSmartService } from "../../utils/techsmart-logger.util";
 import { prisma } from "../../db/prismaClient";
 import { TechSmartWsError } from "../../config/techsmart.client";
@@ -57,4 +61,54 @@ export async function resolveTechSmartDbStock(
     stock: result,
   });
   return result;
+}
+
+export async function partitionTechSmartItemsByWebService<
+  T extends { storeId?: number | string | bigint | null },
+>(items: T[]): Promise<{ wsItems: T[]; localItems: T[] }> {
+  if (TECHSMART_WEB_SERVICE_BRANCH_NAMES.length === 0) {
+    return { wsItems: [], localItems: items };
+  }
+  const storeIds = [
+    ...new Set(
+      items
+        .map((item) =>
+          item.storeId != null && item.storeId !== ""
+            ? Number(item.storeId)
+            : null,
+        )
+        .filter((id): id is number => id != null && Number.isFinite(id)),
+    ),
+  ];
+
+  const branches =
+    storeIds.length > 0
+      ? await prisma.branches.findMany({
+          where: { idBranche: { in: storeIds } },
+          select: { idBranche: true, name: true },
+        })
+      : [];
+
+  const localStoreIds = new Set(
+    branches
+      .filter((branch) => !usesTechSmartWebService(branch.name))
+      .map((branch) => Number(branch.idBranche)),
+  );
+
+  const wsItems: T[] = [];
+  const localItems: T[] = [];
+
+  for (const item of items) {
+    const storeId =
+      item.storeId != null && item.storeId !== ""
+        ? Number(item.storeId)
+        : null;
+    if (storeId != null && localStoreIds.has(storeId)) {
+      localItems.push(item);
+    } else {
+      wsItems.push(item);
+    }
+  }
+
+  return { wsItems, localItems };
 }

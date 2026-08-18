@@ -1,12 +1,6 @@
 import { TECHSMART_PROVIDER_ID } from "../../constants/techsmart.constants";
-import { TechSmartWsError } from "../../config/techsmart.client";
-import { prisma } from "../../db/prismaClient";
 import { TechSmartValidationError } from "./techsmart.service";
-import { fetchTechSmartExistencia } from "./techsmart-existencia.service";
-import {
-  resolveTechSmartDbStock,
-  shouldUseTechSmartDbStockFallback,
-} from "./techsmart-stock.util";
+import { resolveTechSmartDbStock } from "./techsmart-stock.util";
 import { logTechSmartService } from "../../utils/techsmart-logger.util";
 
 export type TechSmartCheckoutItem = {
@@ -23,7 +17,7 @@ export type TechSmartStockValidationContext = {
 
 export async function validateTechSmartStockForCheckoutItems(
   items: TechSmartCheckoutItem[],
-  context?: TechSmartStockValidationContext,
+  _context?: TechSmartStockValidationContext,
 ): Promise<void> {
   logTechSmartService("validateTechSmartStockForCheckoutItems", "in", {
     itemCount: items.length,
@@ -41,78 +35,22 @@ export async function validateTechSmartStockForCheckoutItems(
   const errors: string[] = [];
 
   for (const item of techSmartItems) {
-    let idProductExt = item.idProductExt ? String(item.idProductExt) : null;
+    const quantity = Number(item.quantity) || 1;
+    const label = item.idProductExt || item.idProduct;
+    const dbStock = await resolveTechSmartDbStock(
+      Number(item.idProduct),
+      item.storeId,
+    );
 
-    if (!idProductExt) {
-      const product = await prisma.products.findFirst({
-        where: {
-          idProduct: Number(item.idProduct),
-          providerId: TECHSMART_PROVIDER_ID,
-          active: 1,
-        },
-        select: {
-          idProductExt: true,
-          name: true,
-        },
-      });
-
-      if (!product?.idProductExt) {
-        errors.push(`Producto ${item.idProduct} sin idProductExt configurado`);
-        continue;
-      }
-
-      idProductExt = String(product.idProductExt);
+    if (dbStock == null) {
+      errors.push(`Producto ${item.idProduct} no encontrado`);
+      continue;
     }
 
-    try {
-      const existencia = await fetchTechSmartExistencia(idProductExt, {
-        idProduct: Number(item.idProduct),
-        storeId: item.storeId ?? null,
-        ...(context?.authHeader ? { authHeader: context.authHeader } : {}),
-      });
-      const stock = Number(existencia.Existencia);
-      const quantity = Number(item.quantity);
-
-      if (!Number.isFinite(stock) || stock < quantity) {
-        errors.push(
-          `${existencia.Descripcion || idProductExt}: existencia ${stock}, solicitado ${quantity}`,
-        );
-      }
-    } catch (error) {
-      const dbStock = await resolveTechSmartDbStock(
-        Number(item.idProduct),
-        item.storeId,
+    if (dbStock < quantity) {
+      errors.push(
+        `${label}: existencia local ${dbStock}, solicitado ${quantity}`,
       );
-
-      if (dbStock != null) {
-        const quantity = Number(item.quantity);
-        if (dbStock < quantity) {
-          errors.push(
-            `${idProductExt}: existencia local ${dbStock}, solicitado ${quantity}`,
-          );
-        } else if (shouldUseTechSmartDbStockFallback(error)) {
-          console.warn(
-            `[techsmart] WS no disponible; stock validado con BD (${dbStock}) para ${idProductExt}.`,
-          );
-        }
-        continue;
-      }
-
-      if (shouldUseTechSmartDbStockFallback(error)) {
-        console.warn(
-          `[techsmart] WS no disponible y sin stock en BD para ${idProductExt}; se permite continuar checkout.`,
-        );
-        continue;
-      }
-
-      const message =
-        error instanceof TechSmartWsError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : "Error al consultar existencia";
-
-      errors.push(`${idProductExt}: ${message}`);
     }
   }
 

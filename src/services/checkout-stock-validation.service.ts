@@ -15,9 +15,7 @@ import {
 } from "./dicotech/stock-validation.service";
 import { DicotechApiError } from "./dicotech/dicotech-api.service";
 import { TechSmartWsError } from "../config/techsmart.client";
-import {
-  validateTechSmartStockForCheckoutItems,
-} from "./techsmart/stock-validation.service";
+import { resolveTechSmartDbStock } from "./techsmart/techsmart-stock.util";
 import { TechSmartValidationError } from "./techsmart/techsmart.service";
 
 export type CheckoutStockItem = {
@@ -178,7 +176,7 @@ async function validateTechSmartBranchesForCheckoutItems(
     const branchName = branchNameById.get(Number(item.storeId));
     if (isTechSmartBranchDisabled(branchName)) {
       throw new CheckoutStockValidationError(
-        "La sucursal CDMX no está disponible para compras de productos TechSmart.",
+        "Hay una sucursal no disponible para compras.",
       );
     }
   }
@@ -187,6 +185,41 @@ async function validateTechSmartBranchesForCheckoutItems(
     ok: true,
     validated: techSmartItems.length,
   });
+}
+
+async function validateTechSmartLocalStockForCheckoutItems(
+  items: CheckoutStockItem[],
+): Promise<void> {
+  if (items.length === 0) {
+    return;
+  }
+
+  const errors: string[] = [];
+
+  for (const item of items) {
+    const quantity = Number(item.quantity) || 1;
+    const available = await resolveTechSmartDbStock(
+      Number(item.idProduct),
+      item.storeId,
+    );
+
+    if (available == null) {
+      errors.push(`Producto ${item.idProduct} no encontrado`);
+      continue;
+    }
+
+    if (available < quantity) {
+      errors.push(
+        `${item.idProductExt || item.idProduct}: existencia local ${available}, solicitado ${quantity}`,
+      );
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new CheckoutStockValidationError(
+      `Stock TechSmart insuficiente: ${errors.join("; ")}`,
+    );
+  }
 }
 
 async function validateStockByActiveProviders(
@@ -211,7 +244,7 @@ async function validateStockByActiveProviders(
 
     if (providerId === TECHSMART_PROVIDER_ID) {
       await validateTechSmartBranchesForCheckoutItems(providerItems);
-      await validateTechSmartStockForCheckoutItems(providerItems, context);
+      await validateTechSmartLocalStockForCheckoutItems(providerItems);
       continue;
     }
 

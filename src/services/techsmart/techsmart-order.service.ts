@@ -1,5 +1,6 @@
 import {
   TECHSMART_PROVIDER_ID,
+  TECHSMART_WEB_SERVICE_BRANCH_NAMES,
 } from "../../constants/techsmart.constants";
 import { prisma } from "../../db/prismaClient";
 import { TechSmartWsError } from "../../config/techsmart.client";
@@ -63,6 +64,12 @@ async function loadOrderForTechSmart(idOrder: number) {
   }
 
   return order;
+}
+
+async function orderHasTechSmartWebServiceItems(
+  _order: Awaited<ReturnType<typeof loadOrderForTechSmart>>,
+): Promise<boolean> {
+  return TECHSMART_WEB_SERVICE_BRANCH_NAMES.length > 0;
 }
 
 async function upsertTechsmartOrderRecord(params: {
@@ -351,6 +358,19 @@ export async function generarPedidoFromOrder(
       skipped: true as const,
       folioPedido: existingRecord.folioPedido,
       techsmartOrder: serializeTechsmartOrder(existingRecord),
+    };
+  }
+
+  if (!(await orderHasTechSmartWebServiceItems(order))) {
+    logTechSmartService("generarPedidoFromOrder", "out", {
+      idOrder,
+      skipped: true,
+      reason: "TechSmart without webservice",
+    });
+    return {
+      idOrder,
+      skipped: true as const,
+      reason: "local-techsmart",
     };
   }
 
