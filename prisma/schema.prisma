@@ -320,6 +320,7 @@ model sales {
   quantity           Int?
   total              Decimal?           @db.Decimal(10, 2)
   status              sales_status?
+  shipStatus          shipments_status?
   licenseDeliveredAt  DateTime?          @db.DateTime(0)
   createdAt           DateTime?          @default(now()) @db.DateTime(0)
   techsmartReference String?            @db.VarChar(100)

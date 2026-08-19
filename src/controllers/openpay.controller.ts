@@ -1323,12 +1323,64 @@ export const changeStatusShipOrdenInvitado = async (
 
 export const updateStatusShipByOrden = async (req: Request, res: Response) => {
   try {
-    const { idShipment, status, idUser } = req.body;
+    const { idSale, idShipment, status, idUser } = req.body;
 
-    if (!idShipment) {
+    if (!idSale && !idShipment) {
       return res.status(400).json({
         ok: false,
-        message: "Falta la prop de idShipment en el body json",
+        message: "Falta idSale o idShipment en el body json",
+      });
+    }
+
+    if (!status) {
+      return res.status(400).json({
+        ok: false,
+        message: "Falta status en el body json",
+      });
+    }
+
+    if (idSale) {
+      const sale = await prisma.sales.findFirst({
+        where: { idSale: Number(idSale) },
+        include: {
+          order: { select: { userId: true, idOrder: true } },
+          shipments: { select: { idShipment: true } },
+        },
+      });
+
+      if (!sale) {
+        return res.status(404).json({
+          ok: false,
+          message: `Venta #${idSale} no encontrada`,
+        });
+      }
+
+      await prisma.sales.update({
+        where: { idSale: Number(idSale) },
+        data: { shipStatus: status },
+      });
+
+      const targetUserId = Number(sale.order?.userId ?? idUser ?? 0);
+      if (targetUserId) {
+        emitToEvent(`user-${targetUserId}`, "changeStatusShipment", {
+          idSale: Number(idSale),
+          idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
+          idOrder: Number(sale.orderId),
+          status,
+        });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        message: "Estatus actualizado",
+        data: {
+          data: {
+            idSale: Number(idSale),
+            idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
+            idOrder: Number(sale.orderId),
+            status,
+          },
+        },
       });
     }
 
@@ -1340,6 +1392,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         order: {
           select: { userId: true },
         },
+        sales: { select: { idSale: true } },
       },
     });
 
@@ -1350,15 +1403,21 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       });
     }
 
-    await prisma.shipments.update({
-      data: {
-        status,
-        createdAt: new Date(),
-      },
-      where: {
-        idShipment: Number(idShipment),
-      },
-    });
+    await prisma.$transaction([
+      prisma.shipments.update({
+        data: {
+          status,
+          createdAt: new Date(),
+        },
+        where: {
+          idShipment: Number(idShipment),
+        },
+      }),
+      prisma.sales.updateMany({
+        where: { shipmentId: Number(idShipment) },
+        data: { shipStatus: status },
+      }),
+    ]);
 
     const targetUserId = Number(
       slcShipment?.order?.userId ?? idUser ?? 0,
