@@ -920,7 +920,7 @@ export const retryPaymentOpenPay = async (req: Request, res: Response) => {
         const groupKey = String(oldSale.shipments?.groupKey ?? "").trim();
         const newShipmentId = groupKey
           ? shipmentIdByGroupKey.get(groupKey)
-          : newShipments.length === 1
+          : newShipments.length === 1 && newShipments[0]
             ? Number(newShipments[0].idShipment)
             : null;
 
