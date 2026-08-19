@@ -87,14 +87,10 @@ function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-function buildGroupKey(storeId: unknown, providerId: unknown): string {
-  const normalizedStoreId =
-    storeId == null || storeId === "" || String(storeId) === "null"
-      ? "null"
-      : String(storeId);
-
-  return `${normalizedStoreId}-${Number(providerId)}`;
-}
+import {
+  buildDeliveryGroupKey,
+  parseDeliveryGroupKey,
+} from "../utils/deliveryGroupKey";
 
 function resolveIdAddress(value: unknown): number | null {
   if (value == null || value === "") return null;
@@ -319,7 +315,11 @@ export async function buildProductGroups(dataProduct: any[]) {
         ? "null"
         : String(item.storeId);
     const providerId = Number(dbProduct.providerId);
-    const groupKey = buildGroupKey(storeId, providerId);
+    const groupKey = buildDeliveryGroupKey({
+      storeId,
+      providerId,
+      licenseType: dbProduct.licenseType,
+    });
 
     if (!groups[groupKey]) {
       groups[groupKey] = {

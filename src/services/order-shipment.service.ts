@@ -1,5 +1,9 @@
 import { shipments_shipping_method } from "@prisma/client";
 import { prisma } from "../db/prismaClient";
+import {
+  buildDeliveryGroupKey,
+  parseDeliveryGroupKey,
+} from "../utils/deliveryGroupKey";
 import { normalizeStoreId } from "./utils";
 
 const SHIPPING_METHODS = new Set<string>(
@@ -21,13 +25,9 @@ function resolveShippingMethod(
 export function buildCheckoutGroupKey(
   storeId: unknown,
   providerId: unknown,
+  licenseType?: unknown,
 ): string {
-  const normalizedStoreId =
-    storeId == null || storeId === "" || String(storeId) === "null"
-      ? "null"
-      : String(storeId);
-
-  return `${normalizedStoreId}-${Number(providerId)}`;
+  return buildDeliveryGroupKey({ storeId, providerId, licenseType });
 }
 
 export type PurchaseLineData = {
@@ -40,6 +40,7 @@ export type PurchaseLineData = {
 };
 
 export type PurchaseGroupEntry = {
+  groupKey: string;
   storeId: string;
   provider: string;
   data: PurchaseLineData;
@@ -48,11 +49,12 @@ export type PurchaseGroupEntry = {
 export function parsePurchaseGroupEntries(
   dataPurchase: Record<string, unknown>,
 ): PurchaseGroupEntry[] {
-  return Object.entries(dataPurchase).map(([rawKey, objData]) => {
-    const keyParts = rawKey.split("-");
+  return Object.entries(dataPurchase).map(([groupKey, objData]) => {
+    const parsed = parseDeliveryGroupKey(groupKey);
     return {
-      storeId: keyParts[0] ?? "null",
-      provider: keyParts[1] ?? "0",
+      groupKey,
+      storeId: parsed.storeId,
+      provider: parsed.providerId,
       data: (objData ?? {}) as PurchaseLineData,
     };
   });
@@ -60,13 +62,14 @@ export function parsePurchaseGroupEntries(
 
 export function findPurchaseEntryForProduct(
   purchaseGroups: PurchaseGroupEntry[],
-  item: { storeId?: unknown; providerId?: unknown },
+  item: { storeId?: unknown; providerId?: unknown; licenseType?: unknown },
 ): PurchaseGroupEntry | undefined {
-  const targetKey = buildCheckoutGroupKey(item.storeId, item.providerId);
-  return purchaseGroups.find(
-    (entry) =>
-      buildCheckoutGroupKey(entry.storeId, entry.provider) === targetKey,
+  const targetKey = buildCheckoutGroupKey(
+    item.storeId,
+    item.providerId,
+    item.licenseType,
   );
+  return purchaseGroups.find((entry) => entry.groupKey === targetKey);
 }
 
 export function resolveShipmentCostsFromPurchaseData(
@@ -101,6 +104,7 @@ function resolveShipmentAddressId(value: unknown): number | null {
 export type ShipmentProductLine = {
   storeId?: unknown;
   providerId?: unknown;
+  licenseType?: unknown;
 };
 
 export function buildShipmentCreateRowsForProductLines(params: {
@@ -123,9 +127,12 @@ export function buildShipmentCreateRowsForProductLines(params: {
     insuranceCost: number;
   }> = [];
 
-  // Un shipment por bloque de /opciones-entrega (store + provider), no por producto.
   for (const item of products) {
-    const groupKey = buildCheckoutGroupKey(item.storeId, item.providerId);
+    const groupKey = buildCheckoutGroupKey(
+      item.storeId,
+      item.providerId,
+      item.licenseType,
+    );
     if (seenGroups.has(groupKey)) continue;
     seenGroups.add(groupKey);
 
@@ -150,14 +157,17 @@ export function buildShipmentCreateRowsForProductLines(params: {
   return rows;
 }
 
-/** Claves de bloque en el orden en que aparecen los productos (únicas). */
 export function listCheckoutGroupKeysInOrder(
   products: ShipmentProductLine[],
 ): string[] {
   const keys: string[] = [];
   const seen = new Set<string>();
   for (const item of products) {
-    const key = buildCheckoutGroupKey(item.storeId, item.providerId);
+    const key = buildCheckoutGroupKey(
+      item.storeId,
+      item.providerId,
+      item.licenseType,
+    );
     if (seen.has(key)) continue;
     seen.add(key);
     keys.push(key);
@@ -170,11 +180,13 @@ type ProductLine = {
   quantity: number;
   price?: number;
   storeId?: unknown;
+  licenseType?: unknown;
 };
 
 type DbProductRow = {
   price: { toString(): string } | number | unknown;
   providerId: bigint | number;
+  licenseType?: string | null;
 };
 
 export async function createOrderSalesAndShipments(params: {
@@ -197,7 +209,11 @@ export async function createOrderSalesAndShipments(params: {
       );
     }
 
-    const groupKey = buildCheckoutGroupKey(item.storeId, dbProd.providerId);
+    const groupKey = buildCheckoutGroupKey(
+      item.storeId,
+      dbProd.providerId,
+      dbProd.licenseType ?? item.licenseType,
+    );
     if (!seenGroupKeys.has(groupKey)) {
       seenGroupKeys.add(groupKey);
       groupKeysInOrder.push(groupKey);
@@ -209,18 +225,19 @@ export async function createOrderSalesAndShipments(params: {
   await prisma.$transaction(async (tx) => {
     for (const groupKey of groupKeysInOrder) {
       const purchase = purchaseGroups.find(
-        (entry) =>
-          buildCheckoutGroupKey(entry.storeId, entry.provider) === groupKey,
+        (entry) => entry.groupKey === groupKey,
       );
       const costs = resolveShipmentCostsFromPurchaseData(purchase?.data);
+      const parsed = parseDeliveryGroupKey(groupKey);
 
-      const storeToken = groupKey.split("-")[0] ?? "null";
       const shipment = await tx.shipments.create({
         data: {
           orderId,
           addressId: resolveShipmentAddressId(purchase?.data?.idAddress),
           status: "procesando",
-          storeId: normalizeStoreId(storeToken === "null" ? null : storeToken),
+          storeId: normalizeStoreId(
+            parsed.storeId === "null" ? null : parsed.storeId,
+          ),
           shipping_method: resolveShippingMethod(
             purchase?.data?.shipping_method,
           ),
@@ -237,7 +254,11 @@ export async function createOrderSalesAndShipments(params: {
     await tx.sales.createMany({
       data: dataProduct.map((item) => {
         const dbProd = productMap.get(Number(item.idProduct))!;
-        const groupKey = buildCheckoutGroupKey(item.storeId, dbProd.providerId);
+        const groupKey = buildCheckoutGroupKey(
+          item.storeId,
+          dbProd.providerId,
+          dbProd.licenseType ?? item.licenseType,
+        );
         const unitPrice = Number(dbProd.price);
 
         return {

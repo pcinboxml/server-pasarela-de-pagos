@@ -1,4 +1,5 @@
 import { prisma } from "../db/prismaClient";
+import { buildDeliveryGroupKey } from "../utils/deliveryGroupKey";
 
 import {
 
@@ -59,6 +60,8 @@ export type ShippingProductInput = {
   storeId?: number | string | null;
 
   name?: string;
+
+  licenseType?: string | null;
 
 };
 
@@ -188,7 +191,15 @@ export function groupProducts(products: ShippingProductInput[]) {
 
   for (const product of products) {
 
-    const key = `${product.storeId ?? "null"}-${product.providerId ?? "null"}`;
+    const key = buildDeliveryGroupKey({
+
+      storeId: product.storeId,
+
+      providerId: product.providerId,
+
+      licenseType: product.licenseType,
+
+    });
 
     if (!groups[key]) groups[key] = [];
 
@@ -266,7 +277,7 @@ export async function calculateGroupCosts(
 
 
 
-  if (method === "sucursal") {
+  if (method === "sucursal" || method === "digital") {
 
     return { shippingCost: 0, insuranceCost: 0, totalExtra: 0 };
 
@@ -469,6 +480,8 @@ export async function resolveProductsFromDatabase(
 
         name: true,
 
+        licenseType: true,
+
       },
 
     });
@@ -589,6 +602,8 @@ export async function resolveProductsFromDatabase(
       height: dbProduct.height,
 
       largo: dbProduct.largo,
+
+      licenseType: dbProduct.licenseType ?? null,
 
     });
 
