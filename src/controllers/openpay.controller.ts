@@ -27,10 +27,8 @@ import {
 } from "../services/orderCancellation.service";
 import { validatePaymentAmount } from "../services/shippingCalculation.service";
 import {
-  buildShipmentCreateRowsForProductLines,
-  buildCheckoutGroupKey,
-  listCheckoutGroupKeysInOrder,
   parsePurchaseGroupEntries,
+  persistCheckoutSalesAndShipments,
 } from "../services/order-shipment.service";
 import { rollbackCreatedOrder } from "../utils/order-rollback.util";
 import CustomRequestI from "../interface/customrequest.interface";
@@ -198,93 +196,16 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
     });
     createdOrderId = Number(order.idOrder);
 
-    await prisma.sales.createMany({
-      data: trustedProducts.map((item: any) => ({
-        productId: Number(item.idProduct),
-        orderId: Number(order.idOrder),
-        userId: Number(order.userId),
-        quantity: Number(item.quantity),
-        total: Number(item.price) * Number(item.quantity),
-        status: "pending",
-      })),
+    await persistCheckoutSalesAndShipments({
+      orderId: Number(order.idOrder),
+      userId: Number(userId),
+      trustedProducts,
+      purchaseGroups: newDataPurchase,
+      resolveStoreId: (item) =>
+        resolveShipmentStoreId(item, newDataPurchase),
     });
 
-    await prisma?.shipments?.createMany({
-      data: buildShipmentCreateRowsForProductLines({
-        orderId: Number(order.idOrder),
-        products: trustedProducts,
-        purchaseGroups: newDataPurchase,
-        resolveStoreId: (item) =>
-          resolveShipmentStoreId(item, newDataPurchase),
-      }),
-    });
-
-    // await prisma?.shipments?.createMany({
-    //   //Esta si
-    //   data: newDataPurchase?.map((purchase) => ({
-    //     orderId: Number(order?.idOrder),
-    //     addressId:
-    //       purchase?.data?.idAddress == 0 || !purchase?.data?.idAddress
-    //         ? null
-    //         : Number(purchase?.data?.idAddress),
-    //     status: "procesando",
-    //     storeId:
-    //       purchase?.storeId == "null" || purchase?.storeId == null
-    //         ? 0
-    //         : Number(purchase.storeId),
-    //     shipping_method: purchase?.data?.shipping_method,
-    //     requireInsurance:
-    //       purchase?.data?.costoSeguroEnvio != null &&
-    //       purchase?.data?.costoSeguroEnvio != 0
-    //         ? 1
-    //         : 0,
-    //   })),
-    // });
-
-    const sales = await prisma.sales.findMany({
-      where: { orderId: Number(order.idOrder) },
-      orderBy: { idSale: "asc" },
-    });
-
-    const shipments = await prisma.shipments.findMany({
-      where: { orderId: Number(order.idOrder) },
-      orderBy: { idShipment: "asc" },
-    });
-
-    if (sales.length > 0 && shipments?.length > 0) {
-      const groupKeys = listCheckoutGroupKeysInOrder(trustedProducts);
-      const shipmentIdByGroupKey = new Map<string, number>();
-      groupKeys.forEach((key, idx) => {
-        const shipment = shipments[idx];
-        if (shipment) {
-          shipmentIdByGroupKey.set(key, Number(shipment.idShipment));
-        }
-      });
-      const fallbackShipmentId =
-        shipments.length === 1 && shipments[0]
-          ? Number(shipments[0].idShipment)
-          : null;
-
-      for (let index = 0; index < sales.length; index++) {
-        const sale = sales[index];
-        const product = trustedProducts[index];
-        if (!sale) continue;
-
-        const groupKey = product
-          ? buildCheckoutGroupKey(product.storeId, product.providerId)
-          : "";
-        const shipmentId =
-          (groupKey ? shipmentIdByGroupKey.get(groupKey) : undefined) ??
-          fallbackShipmentId;
-        if (shipmentId == null) continue;
-
-        await prisma.sales.update({
-          where: { idSale: Number(sale?.idSale) },
-          data: { shipmentId },
-        });
-      }
-
-      const slcUser = await prisma.users.findFirst({
+    const slcUser = await prisma.users.findFirst({
         where: {
           idUser: Number(userId),
         },
@@ -416,17 +337,10 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
         });
       }
 
-      await rollbackCreatedOrder(Number(order.idOrder));
-      return res.status(404).json({
-        ok: false,
-        message: "Usuario no encontrado",
-      });
-    }
-
     await rollbackCreatedOrder(Number(order.idOrder));
-    return res.status(500).json({
+    return res.status(404).json({
       ok: false,
-      message: "No se pudieron registrar los envíos de la orden",
+      message: "Usuario no encontrado",
     });
   } catch (error: any) {
     console.log(error);
@@ -961,6 +875,7 @@ export const retryPaymentOpenPay = async (req: Request, res: Response) => {
       await prisma.shipments.createMany({
         data: oldShipments.map((shipment) => ({
           orderId: Number(newOrder.idOrder),
+          groupKey: shipment.groupKey,
           status: "procesando",
           createdAt: new Date(),
           addressId:
@@ -985,20 +900,38 @@ export const retryPaymentOpenPay = async (req: Request, res: Response) => {
 
     const newSales = await prisma.sales.findMany({
       where: { orderId: Number(newOrder.idOrder) },
+      orderBy: { idSale: "asc" },
     });
     const newShipments = await prisma.shipments.findMany({
       where: { orderId: Number(newOrder.idOrder) },
+      orderBy: { idShipment: "asc" },
     });
 
+    const shipmentIdByGroupKey = new Map<string, number>();
+    for (const shipment of newShipments) {
+      const groupKey = String(shipment.groupKey ?? "").trim();
+      if (groupKey) {
+        shipmentIdByGroupKey.set(groupKey, Number(shipment.idShipment));
+      }
+    }
+
     if (newSales.length > 0 && newShipments.length > 0) {
-      for (let index = 0; index < newSales.length; index++) {
-        const sale = newSales[index];
-        const shipment = newShipments[index];
-        if (!sale || !shipment) continue;
+      for (const oldSale of oldOrder.sales) {
+        const groupKey = String(oldSale.shipments?.groupKey ?? "").trim();
+        const newShipmentId = groupKey
+          ? shipmentIdByGroupKey.get(groupKey)
+          : newShipments.length === 1
+            ? Number(newShipments[0].idShipment)
+            : null;
+
+        const newSale = newSales.find(
+          (sale) => Number(sale.productId) === Number(oldSale.productId),
+        );
+        if (!newSale || newShipmentId == null) continue;
 
         await prisma.sales.update({
-          where: { idSale: Number(sale.idSale) },
-          data: { shipmentId: Number(shipment.idShipment) },
+          where: { idSale: Number(newSale.idSale) },
+          data: { shipmentId: newShipmentId },
         });
       }
     }

@@ -319,8 +319,9 @@ model sales {
   invoiceNumber      String?            @db.VarChar(255)
   quantity           Int?
   total              Decimal?           @db.Decimal(10, 2)
-  status             sales_status?
-  createdAt          DateTime?          @default(now()) @db.DateTime(0)
+  status              sales_status?
+  licenseDeliveredAt  DateTime?          @db.DateTime(0)
+  createdAt           DateTime?          @default(now()) @db.DateTime(0)
   techsmartReference String?            @db.VarChar(100)
   order              order              @relation(fields: [orderId], references: [idOrder], onDelete: NoAction, onUpdate: NoAction, map: "fk_orderId_sales")
   products           products           @relation(fields: [productId], references: [idProduct], onDelete: NoAction, onUpdate: NoAction, map: "fk_productId_sales")
@@ -337,6 +338,7 @@ model sales {
 model shipments {
   idShipment       BigInt                     @id @default(autoincrement())
   orderId          BigInt?
+  groupKey         String?                    @db.VarChar(255)
   addressId        BigInt?
   trackingNumber   String?                    @db.VarChar(255)
   lastStatus       String?                    @db.VarChar(255)
@@ -355,6 +357,7 @@ model shipments {
 
   @@index([addressId], map: "db_address_id_shipments_idx")
   @@index([orderId], map: "fk_order_id_shipments_idx")
+  @@index([groupKey], map: "shipments_group_key_idx")
 }
 
 model transfers {

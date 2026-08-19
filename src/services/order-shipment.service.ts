@@ -2,6 +2,7 @@ import { shipments_shipping_method } from "@prisma/client";
 import { prisma } from "../db/prismaClient";
 import {
   buildDeliveryGroupKey,
+  isDigitalLicenseType,
   parseDeliveryGroupKey,
 } from "../utils/deliveryGroupKey";
 import { normalizeStoreId } from "./utils";
@@ -20,6 +21,42 @@ function resolveShippingMethod(
   return SHIPPING_METHODS.has(method)
     ? (method as shipments_shipping_method)
     : null;
+}
+
+export function resolveShipmentGroupingKey(params: {
+  idProduct: number;
+  storeId?: unknown;
+  providerId: unknown;
+  licenseType?: unknown;
+  shippingMethod?: unknown;
+}): string {
+  const groupKey = buildCheckoutGroupKey(
+    params.storeId,
+    params.providerId,
+    params.licenseType,
+  );
+  const isDigital =
+    String(params.shippingMethod ?? "").toLowerCase() === "digital" ||
+    isDigitalLicenseType(params.licenseType as string | null);
+  if (isDigital) {
+    return `${groupKey}::product:${params.idProduct}`;
+  }
+  return groupKey;
+}
+
+export function parseShipmentGroupingKey(key: string): {
+  baseGroupKey: string;
+  idProduct?: number;
+} {
+  const marker = "::product:";
+  const markerIndex = key.indexOf(marker);
+  if (markerIndex < 0) {
+    return { baseGroupKey: key };
+  }
+  return {
+    baseGroupKey: key.slice(0, markerIndex),
+    idProduct: Number(key.slice(markerIndex + marker.length)),
+  };
 }
 
 export function buildCheckoutGroupKey(
@@ -102,10 +139,85 @@ function resolveShipmentAddressId(value: unknown): number | null {
 }
 
 export type ShipmentProductLine = {
+  idProduct?: number;
   storeId?: unknown;
   providerId?: unknown;
   licenseType?: unknown;
 };
+
+export type DbProductRow = {
+  price: { toString(): string } | number | unknown;
+  providerId: bigint | number;
+  licenseType?: string | null;
+};
+
+export async function loadCheckoutProductMap(
+  productIds: number[],
+): Promise<Map<number, DbProductRow>> {
+  const uniqueIds = [...new Set(productIds.map(Number).filter(Boolean))];
+  if (!uniqueIds.length) return new Map();
+
+  const rows = await prisma.products.findMany({
+    where: { idProduct: { in: uniqueIds.map((id) => BigInt(id)) } },
+    select: {
+      idProduct: true,
+      price: true,
+      providerId: true,
+      licenseType: true,
+    },
+  });
+
+  return new Map(
+    rows.map((row) => [
+      Number(row.idProduct),
+      {
+        price: row.price,
+        providerId: row.providerId,
+        licenseType: row.licenseType,
+      },
+    ]),
+  );
+}
+
+function resolveShipmentGroupingKeyForLine(
+  item: {
+    idProduct: number;
+    storeId?: unknown;
+    licenseType?: unknown;
+  },
+  dbProd: DbProductRow,
+  purchaseGroups: PurchaseGroupEntry[],
+): string {
+  const purchaseEntry = findPurchaseEntryForProduct(purchaseGroups, {
+    storeId: item.storeId,
+    providerId: dbProd.providerId,
+    licenseType: dbProd.licenseType ?? item.licenseType,
+  });
+
+  return resolveShipmentGroupingKey({
+    idProduct: Number(item.idProduct),
+    storeId: item.storeId,
+    providerId: dbProd.providerId,
+    licenseType: dbProd.licenseType ?? item.licenseType,
+    shippingMethod: purchaseEntry?.data?.shipping_method,
+  });
+}
+
+function findRepresentativeLineForShipmentKey(
+  shipmentKey: string,
+  dataProduct: ProductLine[],
+  productMap: Map<number, DbProductRow>,
+  purchaseGroups: PurchaseGroupEntry[],
+): ProductLine | undefined {
+  return dataProduct.find((item) => {
+    const dbProd = productMap.get(Number(item.idProduct));
+    if (!dbProd) return false;
+    return (
+      resolveShipmentGroupingKeyForLine(item, dbProd, purchaseGroups) ===
+      shipmentKey
+    );
+  });
+}
 
 export function buildShipmentCreateRowsForProductLines(params: {
   orderId: number;
@@ -117,6 +229,7 @@ export function buildShipmentCreateRowsForProductLines(params: {
   const { orderId, products, purchaseGroups, resolveStoreId } = params;
   const rows: Array<{
     orderId: number;
+    groupKey: string;
     addressId: number | null;
     status: "procesando";
     storeId: number | null;
@@ -128,19 +241,22 @@ export function buildShipmentCreateRowsForProductLines(params: {
   }> = [];
 
   for (const item of products) {
-    const groupKey = buildCheckoutGroupKey(
-      item.storeId,
-      item.providerId,
-      item.licenseType,
-    );
-    if (seenGroups.has(groupKey)) continue;
-    seenGroups.add(groupKey);
-
     const purchaseEntry = findPurchaseEntryForProduct(purchaseGroups, item);
+    const groupingKey = resolveShipmentGroupingKey({
+      idProduct: Number(item.idProduct ?? 0),
+      storeId: item.storeId,
+      providerId: item.providerId,
+      licenseType: item.licenseType,
+      shippingMethod: purchaseEntry?.data?.shipping_method,
+    });
+    if (seenGroups.has(groupingKey)) continue;
+    seenGroups.add(groupingKey);
+
     const costs = resolveShipmentCostsFromPurchaseData(purchaseEntry?.data);
 
     rows.push({
       orderId: Number(orderId),
+      groupKey: groupingKey,
       addressId: resolveShipmentAddressId(purchaseEntry?.data?.idAddress),
       status: "procesando",
       storeId: resolveStoreId(item),
@@ -183,20 +299,22 @@ type ProductLine = {
   licenseType?: unknown;
 };
 
-type DbProductRow = {
-  price: { toString(): string } | number | unknown;
-  providerId: bigint | number;
-  licenseType?: string | null;
-};
-
 export async function createOrderSalesAndShipments(params: {
   orderId: number;
   userId: number;
   dataProduct: ProductLine[];
   productMap: Map<number, DbProductRow>;
   purchaseGroups: PurchaseGroupEntry[];
+  resolveStoreId?: (item: ShipmentProductLine) => number | null;
 }) {
-  const { orderId, userId, dataProduct, productMap, purchaseGroups } = params;
+  const {
+    orderId,
+    userId,
+    dataProduct,
+    productMap,
+    purchaseGroups,
+    resolveStoreId,
+  } = params;
 
   const groupKeysInOrder: string[] = [];
   const seenGroupKeys = new Set<string>();
@@ -209,35 +327,58 @@ export async function createOrderSalesAndShipments(params: {
       );
     }
 
-    const groupKey = buildCheckoutGroupKey(
-      item.storeId,
-      dbProd.providerId,
-      dbProd.licenseType ?? item.licenseType,
+    const shipmentKey = resolveShipmentGroupingKeyForLine(
+      item,
+      dbProd,
+      purchaseGroups,
     );
-    if (!seenGroupKeys.has(groupKey)) {
-      seenGroupKeys.add(groupKey);
-      groupKeysInOrder.push(groupKey);
+
+    if (!seenGroupKeys.has(shipmentKey)) {
+      seenGroupKeys.add(shipmentKey);
+      groupKeysInOrder.push(shipmentKey);
     }
   }
 
   const shipmentIdByGroupKey = new Map<string, number>();
 
   await prisma.$transaction(async (tx) => {
-    for (const groupKey of groupKeysInOrder) {
+    for (const shipmentKey of groupKeysInOrder) {
+      const { baseGroupKey } = parseShipmentGroupingKey(shipmentKey);
       const purchase = purchaseGroups.find(
-        (entry) => entry.groupKey === groupKey,
+        (entry) => entry.groupKey === baseGroupKey,
       );
       const costs = resolveShipmentCostsFromPurchaseData(purchase?.data);
-      const parsed = parseDeliveryGroupKey(groupKey);
+      const parsed = parseDeliveryGroupKey(baseGroupKey);
+      const representative = findRepresentativeLineForShipmentKey(
+        shipmentKey,
+        dataProduct,
+        productMap,
+        purchaseGroups,
+      );
+      const representativeDbProd = representative
+        ? productMap.get(Number(representative.idProduct))
+        : null;
+
+      const resolvedStoreId =
+        resolveStoreId && representative && representativeDbProd
+          ? resolveStoreId({
+              idProduct: Number(representative.idProduct),
+              storeId: representative.storeId,
+              providerId: representativeDbProd.providerId,
+              licenseType:
+                representativeDbProd.licenseType ?? representative.licenseType,
+            })
+          : normalizeStoreId(
+              parsed.storeId === "null" ? null : parsed.storeId,
+            );
 
       const shipment = await tx.shipments.create({
         data: {
           orderId,
+          groupKey: shipmentKey,
           addressId: resolveShipmentAddressId(purchase?.data?.idAddress),
           status: "procesando",
-          storeId: normalizeStoreId(
-            parsed.storeId === "null" ? null : parsed.storeId,
-          ),
+          storeId: resolvedStoreId,
           shipping_method: resolveShippingMethod(
             purchase?.data?.shipping_method,
           ),
@@ -248,18 +389,18 @@ export async function createOrderSalesAndShipments(params: {
         },
       });
 
-      shipmentIdByGroupKey.set(groupKey, Number(shipment.idShipment));
+      shipmentIdByGroupKey.set(shipmentKey, Number(shipment.idShipment));
     }
 
     await tx.sales.createMany({
       data: dataProduct.map((item) => {
         const dbProd = productMap.get(Number(item.idProduct))!;
-        const groupKey = buildCheckoutGroupKey(
-          item.storeId,
-          dbProd.providerId,
-          dbProd.licenseType ?? item.licenseType,
+        const shipmentKey = resolveShipmentGroupingKeyForLine(
+          item,
+          dbProd,
+          purchaseGroups,
         );
-        const unitPrice = Number(dbProd.price);
+        const unitPrice = Number(item.price ?? dbProd.price);
 
         return {
           productId: Number(item.idProduct),
@@ -268,7 +409,7 @@ export async function createOrderSalesAndShipments(params: {
           quantity: Number(item.quantity),
           total: unitPrice * Number(item.quantity),
           status: "pending" as const,
-          shipmentId: shipmentIdByGroupKey.get(groupKey) ?? null,
+          shipmentId: shipmentIdByGroupKey.get(shipmentKey) ?? null,
         };
       }),
     });
@@ -280,4 +421,38 @@ export async function createOrderSalesAndShipments(params: {
   ]);
 
   return { shipmentIdByGroupKey, shipments, sales };
+}
+
+export async function persistCheckoutSalesAndShipments(params: {
+  orderId: number;
+  userId: number;
+  trustedProducts: Array<{
+    idProduct: number | string;
+    quantity: number | string;
+    price?: number | string;
+    storeId?: unknown;
+    licenseType?: unknown;
+    providerId?: unknown;
+  }>;
+  purchaseGroups: PurchaseGroupEntry[];
+  resolveStoreId: (item: ShipmentProductLine) => number | null;
+}) {
+  const productMap = await loadCheckoutProductMap(
+    params.trustedProducts.map((item) => Number(item.idProduct)),
+  );
+
+  return createOrderSalesAndShipments({
+    orderId: params.orderId,
+    userId: params.userId,
+    dataProduct: params.trustedProducts.map((item) => ({
+      idProduct: Number(item.idProduct),
+      quantity: Number(item.quantity),
+      price: Number(item.price),
+      storeId: item.storeId,
+      licenseType: item.licenseType,
+    })),
+    productMap,
+    purchaseGroups: params.purchaseGroups,
+    resolveStoreId: params.resolveStoreId,
+  });
 }
