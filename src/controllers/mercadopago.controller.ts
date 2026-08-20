@@ -44,13 +44,18 @@ export const preferencePago = async (req: CustomRequestI, res: Response) => {
     if (!userId || !dataPurchase || !dataProduct) {
       return res.status(userId ? 400 : 403).json({
         ok: false,
-        message: userId ? "Faltan campos por enviar" : "Usuario no autorizado",
+        message: userId
+          ? "Faltan datos para crear el pago. Verifica productos, entrega y monto."
+          : "Tu sesión no es válida. Inicia sesión nuevamente.",
       });
     }
 
     const numericAmount = Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-      return res.status(400).json({ ok: false, message: "Monto inválido" });
+      return res.status(400).json({
+        ok: false,
+        message: "El monto de pago no es válido. Vuelve al resumen e inténtalo de nuevo.",
+      });
     }
 
     const roundedAmount = Math.round(numericAmount * 100) / 100;
@@ -348,6 +353,13 @@ export const webHookMP = async (req: Request, res: Response) => {
     await handleMercadoPagoWebhookRequest(req);
     return res.sendStatus(200);
   } catch (error) {
+    const { isRetryableWebhookError } = await import(
+      "../utils/webhookRetry.util"
+    );
+    if (isRetryableWebhookError(error)) {
+      console.error("[webhook] MercadoPago error retryable", error);
+      return res.sendStatus(503);
+    }
     console.warn("[webhook] MercadoPago error no fatal", error);
     return res.sendStatus(200);
   }
@@ -360,7 +372,10 @@ export const getPaymentById = async (req: Request, res: Response) => {
     if (!idUser || !paymentId || !preferenceId) {
       return res
         .status(400)
-        .json({ ok: false, message: "Faltan campos por enviar" });
+        .json({
+          ok: false,
+          message: "Faltan datos para procesar la solicitud de pago.",
+        });
     }
 
     //Buscar si la preferenceId corresponde al usuario

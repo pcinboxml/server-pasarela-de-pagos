@@ -3,7 +3,10 @@ import {
   DICOTECH_PROVIDER_ID,
   DICOTECH_CREATE_PURCHASE_MAX_ITEMS,
 } from "../../constants/dicotech.constants";
-import { getDicotechBranches } from "../../config/dicotech";
+import {
+  DICOTECH_EXTERNAL_STORE_BY_NAME,
+  resolveDicotechZegucomStoreId,
+} from "../branches.service";
 import { generateUniqueTrackingNumber } from "../utils";
 import { logDicotechService } from "../../utils/dicotech-logger.util";
 import { postDicotechService } from "./dicotech-api.service";
@@ -48,8 +51,11 @@ export type DicotechPurchaseItem = {
   shippingMethod: string | null;
 };
 
-function getZegucomStoreIdMap(): Record<string, number> {
-  return { santafe: 34, leon2: 30 };
+function zegucomStoreName(storeId: number): string | null {
+  const entry = Object.entries(DICOTECH_EXTERNAL_STORE_BY_NAME).find(
+    ([, id]) => Number(id) === Number(storeId),
+  );
+  return entry?.[0] ?? null;
 }
 
 function resolveSaleShipment(
@@ -92,44 +98,23 @@ export async function buildDicotechPurchaseItems(
     return [];
   }
 
-  const slcBranches = await prisma.branches.findMany();
-  const providerBranches = slcBranches
-    .filter((branch) => Number(branch.providerId) === DICOTECH_PROVIDER_ID)
-    .reduce(
-      (acc, branch) => {
-        if (branch.name) {
-          acc[branch.name] = branch;
-        }
-        return acc;
-      },
-      {} as Record<string, (typeof slcBranches)[0]>,
-    );
-
-  const storeIdMap = getZegucomStoreIdMap();
-  const preferredBranchNames = ["santafe", "leon2"];
-
   const items: DicotechPurchaseItem[] = [];
 
   for (const sale of dicotechSales) {
     const shipment = resolveSaleShipment(sale, allShipments);
-    const storeIdFromShipment = Number(shipment?.storeId ?? 0);
-
-    let branch = getDicotechBranches()?.find(
-      (bd) =>
-        Number(bd.id) === storeIdFromShipment &&
-        preferredBranchNames.includes(bd.name),
+    const zegucomStoreId = await resolveDicotechZegucomStoreId(
+      shipment?.storeId ?? null,
     );
 
-    if (!branch) {
-      branch = getDicotechBranches()?.find(
-        (bd) => Number(bd.id) === storeIdFromShipment,
-      );
-    }
-
-    if (!branch) {
-      branch = getDicotechBranches()?.find(
-        (bd) => providerBranches[bd.name],
-      );
+    if (zegucomStoreId == null || zegucomStoreId <= 0) {
+      logDicotechService("buildDicotechPurchaseItems", "error", {
+        productId: Number(sale.productId),
+        idProductExt: sale.products.idProductExt,
+        shipmentStoreId: shipment?.storeId ?? null,
+        message:
+          "No se pudo resolver el store Zegucom (30/34). No se enviará create-purchase con store 0.",
+      });
+      continue;
     }
 
     const findPriceOrigin = await prisma.products_providers.findFirst({
@@ -145,8 +130,8 @@ export async function buildDicotechPurchaseItems(
       price: findPriceOrigin
         ? Number(findPriceOrigin.price)
         : Number(sale.products.price),
-      sucursal: branch?.name ?? null,
-      storeId: storeIdMap[branch?.name || ""] || branch?.id || 0,
+      sucursal: zegucomStoreName(zegucomStoreId),
+      storeId: zegucomStoreId,
       idProduct: Number(sale.productId),
       idShipment: shipment ? Number(shipment.idShipment) : null,
       shippingMethod: shipment?.shipping_method
@@ -196,12 +181,118 @@ function groupPurchaseItemsByStore(
   return groups;
 }
 
-function needsCarrierTracking(item: DicotechPurchaseItem): boolean {
+function needsCarrierTracking(item: {
+  idShipment: number | null;
+  shippingMethod: string | null;
+}): boolean {
   return (
     item.idShipment != null &&
     item.shippingMethod != null &&
     CARRIER_SHIPPING_METHODS.has(item.shippingMethod)
   );
+}
+
+/**
+ * Reintenta set-tracking para líneas Dicotech que ya tienen purchaseId
+ * (p. ej. create-purchase OK en un intento previo y set-tracking falló).
+ */
+async function syncTrackingForExistingDicotechPurchases(params: {
+  orderId: number;
+  sales: SaleWithProduct[];
+  shipments: OrderShipment[];
+}) {
+  const trackingJobs: TrackingSyncJob[] = [];
+  const trackingKeys = new Set<string>();
+  const purchases: Array<{
+    idProduct: number;
+    purchaseId?: string;
+    invoiceNumber?: string;
+    trackingNumber?: string;
+  }> = [];
+
+  for (const sale of params.sales) {
+    if (Number(sale.products.providerId) !== DICOTECH_PROVIDER_ID) continue;
+
+    const purchaseId = String(sale.purchaseId || "").trim();
+    if (!purchaseId) continue;
+
+    const shipment = resolveSaleShipment(sale, params.shipments);
+    const idProduct = Number(sale.products.idProduct ?? sale.productId);
+    const shippingMethod = shipment?.shipping_method
+      ? String(shipment.shipping_method)
+      : null;
+    const idShipment = shipment ? Number(shipment.idShipment) : null;
+
+    purchases.push({
+      idProduct,
+      purchaseId,
+      trackingNumber: shipment?.trackingNumber
+        ? String(shipment.trackingNumber)
+        : undefined,
+    });
+
+    if (
+      !needsCarrierTracking({
+        idShipment,
+        shippingMethod,
+      }) ||
+      !shipment
+    ) {
+      continue;
+    }
+
+    const trackingKey = `${purchaseId}:${shipment.idShipment}`;
+    if (trackingKeys.has(trackingKey)) continue;
+    trackingKeys.add(trackingKey);
+
+    trackingJobs.push({
+      orderId: params.orderId,
+      purchaseId,
+      shipment,
+    });
+  }
+
+  if (trackingJobs.length === 0) {
+    return { attempted: false as const, failed: false, purchases };
+  }
+
+  try {
+    const synced = await syncDicotechCarrierTrackingBatch(trackingJobs);
+    const trackingMap = new Map<string, string>();
+    for (const entry of synced) {
+      trackingMap.set(
+        `${entry.purchaseId}:${entry.idShipment}`,
+        entry.trackingNumber,
+      );
+    }
+
+    for (const purchase of purchases) {
+      if (!purchase.purchaseId) continue;
+      const sale = params.sales.find(
+        (entry) =>
+          Number(entry.products.idProduct ?? entry.productId) ===
+          purchase.idProduct,
+      );
+      const shipment = sale
+        ? resolveSaleShipment(sale, params.shipments)
+        : null;
+      if (!shipment) continue;
+      const trackingNumber = trackingMap.get(
+        `${purchase.purchaseId}:${Number(shipment.idShipment)}`,
+      );
+      if (trackingNumber) {
+        purchase.trackingNumber = trackingNumber;
+      }
+    }
+
+    return { attempted: true as const, failed: false, purchases };
+  } catch (error) {
+    logDicotechService("syncTrackingForExistingDicotechPurchases", "error", {
+      orderId: params.orderId,
+      error: error instanceof Error ? error.message : error,
+    });
+    return { attempted: true as const, failed: true, purchases };
+  }
 }
 
 async function syncDicotechCarrierTrackingBatch(jobs: TrackingSyncJob[]) {
@@ -276,13 +367,20 @@ async function syncDicotechCarrierTrackingBatch(jobs: TrackingSyncJob[]) {
     { operation: "set-tracking" },
   );
 
-  if (setTracking?.response?.result !== false) {
-    for (const { job, trackingNumber } of prepared) {
-      await prisma.shipments.update({
-        where: { idShipment: Number(job.shipment.idShipment) },
-        data: { trackingNumber },
-      });
-    }
+  if (setTracking?.response?.result === false) {
+    logDicotechService("syncDicotechCarrierTrackingBatch", "error", {
+      apiResult: setTracking?.response?.result,
+      prepared: prepared.length,
+      response: setTracking,
+    });
+    throw new Error("Dicotech set-tracking rechazó la sincronización de guías");
+  }
+
+  for (const { job, trackingNumber } of prepared) {
+    await prisma.shipments.update({
+      where: { idShipment: Number(job.shipment.idShipment) },
+      data: { trackingNumber },
+    });
   }
 
   logDicotechService("syncDicotechCarrierTrackingBatch", "out", {
@@ -345,6 +443,7 @@ export async function createDicotechPurchasesForOrder(params: {
 
   const trackingJobs: TrackingSyncJob[] = [];
   const trackingKeys = new Set<string>();
+  let trackingSyncFailed = false;
 
   for (const group of groupPurchaseItemsByStore(params.items)) {
     const storeId = Number(group[0]?.storeId ?? 0);
@@ -358,10 +457,15 @@ export async function createDicotechPurchasesForOrder(params: {
 
       const purchaseId = data?.response?.data?.purchase_id;
       if (!purchaseId) {
+        const apiMessage =
+          (data as { response?: { message?: unknown } })?.response?.message ??
+          "Dicotech no devolvió purchase_id";
         logDicotechService("createDicotechPurchasesForOrder", "error", {
           orderId: params.orderId,
           storeId,
+          codes: group.map((item) => item.code),
           idProducts: group.map((item) => item.idProduct),
+          error: apiMessage,
           response: data,
         });
         for (const item of group) {
@@ -461,6 +565,7 @@ export async function createDicotechPurchasesForOrder(params: {
         }
       }
     } catch (error) {
+      trackingSyncFailed = true;
       logDicotechService("syncDicotechCarrierTrackingBatch", "error", {
         orderId: params.orderId,
         error: error instanceof Error ? error.message : error,
@@ -471,9 +576,10 @@ export async function createDicotechPurchasesForOrder(params: {
   logDicotechService("createDicotechPurchasesForOrder", "out", {
     orderId: params.orderId,
     results,
+    trackingSyncFailed,
   });
 
-  return results;
+  return { purchases: results, trackingSyncFailed };
 }
 
 export async function fulfillDicotechOrderFromSales(params: {
@@ -492,14 +598,36 @@ export async function fulfillDicotechOrderFromSales(params: {
   );
 
   if (items.length === 0) {
-    logDicotechService("fulfillDicotechOrderFromSales", "out", {
+    const trackingOnly = await syncTrackingForExistingDicotechPurchases({
       orderId: params.orderId,
-      skipped: true,
+      sales: params.sales,
+      shipments: params.shipments,
     });
-    return { orderId: params.orderId, skipped: true as const, purchases: [] };
+
+    if (!trackingOnly.attempted) {
+      logDicotechService("fulfillDicotechOrderFromSales", "out", {
+        orderId: params.orderId,
+        skipped: true,
+      });
+      return {
+        orderId: params.orderId,
+        skipped: true as const,
+        purchases: [],
+        trackingSyncFailed: false,
+      };
+    }
+
+    const result = {
+      orderId: params.orderId,
+      purchases: trackingOnly.purchases,
+      trackingSyncFailed: trackingOnly.failed,
+      trackingOnlyRetry: true as const,
+    };
+    logDicotechService("fulfillDicotechOrderFromSales", "out", result);
+    return result;
   }
 
-  const purchases = await createDicotechPurchasesForOrder({
+  const { purchases, trackingSyncFailed } = await createDicotechPurchasesForOrder({
     orderId: params.orderId,
     items,
     allShipments: params.shipments,
@@ -508,6 +636,7 @@ export async function fulfillDicotechOrderFromSales(params: {
   const result = {
     orderId: params.orderId,
     purchases,
+    trackingSyncFailed,
   };
 
   logDicotechService("fulfillDicotechOrderFromSales", "out", result);

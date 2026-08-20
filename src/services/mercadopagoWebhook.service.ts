@@ -137,10 +137,16 @@ export async function handleMercadoPagoWebhookRequest(
   try {
     return await syncMercadoPagoPaymentById(paymentId);
   } catch (error) {
+    const { isRetryableWebhookError } = await import(
+      "../utils/webhookRetry.util"
+    );
     console.warn("[webhook] MP: no se pudo consultar el pago", {
       paymentId,
       error,
     });
+    if (isRetryableWebhookError(error)) {
+      throw error;
+    }
     return null;
   }
 }

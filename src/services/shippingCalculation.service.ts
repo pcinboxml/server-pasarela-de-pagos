@@ -745,7 +745,7 @@ export async function validatePaymentAmount(
 
   if (!dataProduct?.length || !dataPurchase) {
 
-    return { ok: false, message: "Datos de compra incompletos" };
+    return { ok: false, message: "Falta configurar la entrega (envío o sucursal) para continuar." };
 
   }
 
@@ -763,7 +763,7 @@ export async function validatePaymentAmount(
 
   if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
 
-    return { ok: false, message: "Monto inválido" };
+    return { ok: false, message: "El monto de pago no es válido. Vuelve al resumen e inténtalo de nuevo." };
 
   }
 
@@ -871,7 +871,7 @@ export async function validatePaymentAmount(
 
       ok: false,
 
-      message: "El monto total no coincide con el cálculo del servidor",
+      message: "El total cambió. Actualizamos el monto; vuelve a confirmar antes de pagar.",
 
       expectedAmount,
 
@@ -929,7 +929,7 @@ export async function validateSimpleShippingPayment(
 
   if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
 
-    return { ok: false, message: "Monto inválido" };
+    return { ok: false, message: "El monto de pago no es válido. Vuelve al resumen e inténtalo de nuevo." };
 
   }
 
@@ -999,7 +999,7 @@ export async function validateSimpleShippingPayment(
 
       ok: false,
 
-      message: "El monto total no coincide con el cálculo del servidor",
+      message: "El total cambió. Actualizamos el monto; vuelve a confirmar antes de pagar.",
 
       expectedAmount,
 

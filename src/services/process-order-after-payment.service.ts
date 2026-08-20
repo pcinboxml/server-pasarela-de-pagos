@@ -5,6 +5,7 @@ import {
 } from "@pcinbox/core";
 import { processDicotechOrderAfterPayment } from "./dicotech/process-order-after-payment";
 import { processTechSmartOrderAfterPayment } from "./techsmart/process-order-after-payment";
+import { notifyOperationalAlertFireAndForget } from "../utils/operational-alert.util";
 
 type SaleRow = {
   productId: bigint | number;
@@ -71,16 +72,38 @@ export async function processOrderAfterPayment(params: {
       result.dicotech = dicoResult;
 
       if (!dicoResult.ok) {
+        const isTrackingFailure =
+          "trackingSyncFailed" in dicoResult && dicoResult.trackingSyncFailed;
         console.warn(
           `[dicotech] Post-pago incompleto para orden ${orderId}; pago y BD registrados.`,
           dicoResult,
         );
+        notifyOperationalAlertFireAndForget({
+          level: isTrackingFailure ? "warning" : "error",
+          context: isTrackingFailure
+            ? "dicotech-set-tracking"
+            : "dicotech-post-payment",
+          message: isTrackingFailure
+            ? `Dicotech set-tracking falló para orden ${orderId}`
+            : `Post-pago Dicotech incompleto para orden ${orderId}`,
+          details: dicoResult,
+          dedupeKey: isTrackingFailure
+            ? `dicotech-set-tracking:${orderId}`
+            : `dicotech-post-payment:${orderId}`,
+        });
       }
     } catch (error: unknown) {
       console.error(
         "Error inesperado en lógica post-transacción con Dicotech:",
         error instanceof Error ? error.message : error,
       );
+      notifyOperationalAlertFireAndForget({
+        level: "error",
+        context: "dicotech-post-payment",
+        message: `Error inesperado post-pago Dicotech orden ${orderId}`,
+        details: error instanceof Error ? error.message : error,
+        dedupeKey: `dicotech-post-payment-unexpected:${orderId}`,
+      });
     }
   }
 

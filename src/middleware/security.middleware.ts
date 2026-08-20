@@ -110,6 +110,7 @@ export const strictApiPathRateLimiter = createPathPrefixRateLimiter(
     "/api/v1/orders/cancancelorder",
     "/api/v1/orders/admin/cancelorder",
     "/api/v1/orders/admin/cancancelorder",
+    "/api/v1/orders/admin/retrydicotechpostpayment",
   ],
   strictRateLimiter,
 );

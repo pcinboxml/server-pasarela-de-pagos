@@ -8,6 +8,8 @@ const DICOTECH_SERVICE_TO_API: Record<string, string> = {
   syncDicotechCarrierTrackingBatch: "POST /services/set-tracking",
   fulfillDicotechOrderFromSales: "create-purchase → set-tracking",
   processDicotechOrderAfterPayment: "create-purchase → set-tracking",
+  retryDicotechPostPayment: "admin retry create-purchase → set-tracking",
+  syncTrackingForExistingDicotechPurchases: "POST /services/set-tracking (retry)",
 };
 
 function resolveApiLabel(fn: string): string {

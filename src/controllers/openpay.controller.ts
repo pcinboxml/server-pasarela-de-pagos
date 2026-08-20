@@ -134,13 +134,18 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
     if (!userId || !dataPurchase || !dataProduct) {
       return res.status(userId ? 400 : 403).json({
         ok: false,
-        message: userId ? "Faltan campos por enviar" : "Usuario no autorizado",
+        message: userId
+          ? "No pudimos iniciar el pago. Revisa productos, entrega y monto, e inténtalo de nuevo."
+          : "Tu sesión no es válida. Inicia sesión nuevamente.",
       });
     }
 
     const numericAmount = Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-      return res.status(400).json({ ok: false, message: "Monto inválido" });
+      return res.status(400).json({
+        ok: false,
+        message: "El monto de pago no es válido. Vuelve al resumen e inténtalo de nuevo.",
+      });
     }
 
     const roundedAmount = Math.round(numericAmount * 100) / 100;
@@ -362,7 +367,7 @@ export const getDataOrderOpenPay = async (req: Request, res: Response) => {
     if (!idTransaction) {
       return res.status(400).json({
         ok: false,
-        message: "Faltan campos por enviar en el body json",
+        message: "No encontramos la referencia del pago. Regresa desde el resumen de compra.",
       });
     }
 
@@ -821,6 +826,13 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
 
     return res.sendStatus(200);
   } catch (error) {
+    const { isRetryableWebhookError } = await import(
+      "../utils/webhookRetry.util"
+    );
+    if (isRetryableWebhookError(error)) {
+      console.error("[webhook] OpenPay error retryable", error);
+      return res.sendStatus(503);
+    }
     console.warn("[webhook] OpenPay error no fatal", error);
     return res.sendStatus(200);
   }
@@ -1028,7 +1040,7 @@ export const linkPayOnline = async (req: Request, res: Response) => {
     if (!name || !email || !phone || !monto || !products) {
       return res.status(400).json({
         ok: false,
-        message: "Faltan campos por enviar",
+        message: "Completa los datos requeridos para continuar con el pago.",
       });
     }
 
@@ -1458,7 +1470,7 @@ export const updateStatusPayByOrden = async (req: Request, res: Response) => {
     if (!idOrder || !status || !idUser) {
       return res.status(400).json({
         ok: false,
-        message: "Faltan campos por mandar en el body json",
+        message: "Completa nombre, correo, teléfono, monto y productos para generar el link.",
       });
     }
 

@@ -13,7 +13,8 @@
     "dev:prod": "npx kill-port 8009 && dotenv -e .env.prod nodemon src/server.ts",
     "migrate:dev": "npx dotenv -e .env.local -- npx prisma migrate dev",
     "start:dev": "dotenv -e .env.prod node dist/server.js",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "test:unit": "node --test scripts/webhook-retry.test.mjs"
   },
   "keywords": [],
   "author": "",

@@ -476,6 +476,20 @@ export async function processPaymentWebhook(
       provider: input.provider,
       error,
     });
+
+    const { WebhookRetryableError, isRetryableWebhookError } = await import(
+      "../utils/webhookRetry.util"
+    );
+
+    if (isRetryableWebhookError(error)) {
+      throw error instanceof WebhookRetryableError
+        ? error
+        : new WebhookRetryableError(
+            error instanceof Error ? error.message : "Webhook processing failed",
+            { cause: error },
+          );
+    }
+
     return emptyResult(input, { reason: "internal_error" });
   }
 }
