@@ -31,6 +31,7 @@ import {
   persistCheckoutSalesAndShipments,
 } from "../services/order-shipment.service";
 import { rollbackCreatedOrder } from "../utils/order-rollback.util";
+import { isRetryableWebhookError } from "../utils/webhookRetry.util";
 import CustomRequestI from "../interface/customrequest.interface";
 import { validateDicotechStockForCheckoutItems } from "../services/dicotech/stock-validation.service";
 
@@ -826,9 +827,6 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
 
     return res.sendStatus(200);
   } catch (error) {
-    const { isRetryableWebhookError } = await import(
-      "../utils/webhookRetry.util"
-    );
     if (isRetryableWebhookError(error)) {
       console.error("[webhook] OpenPay error retryable", error);
       return res.sendStatus(503);

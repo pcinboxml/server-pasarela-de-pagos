@@ -9,6 +9,7 @@ import {
   PaymentWebhookInput,
   PaymentWebhookResult,
 } from "./paymentWebhook.service";
+import { isRetryableWebhookError } from "../utils/webhookRetry.util";
 
 type MercadoPagoWebhookEvent = {
   type?: string;
@@ -137,9 +138,6 @@ export async function handleMercadoPagoWebhookRequest(
   try {
     return await syncMercadoPagoPaymentById(paymentId);
   } catch (error) {
-    const { isRetryableWebhookError } = await import(
-      "../utils/webhookRetry.util"
-    );
     console.warn("[webhook] MP: no se pudo consultar el pago", {
       paymentId,
       error,

@@ -96,8 +96,8 @@ export async function processDicotechOrderAfterPayment(
 
       return {
         ok: false as const,
-        orderId,
         ...result,
+        orderId,
         error,
       };
     }
@@ -114,8 +114,8 @@ export async function processDicotechOrderAfterPayment(
       });
       return {
         ok: false as const,
-        orderId,
         ...result,
+        orderId,
         trackingSyncFailed: true as const,
         error,
       };

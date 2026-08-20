@@ -22,6 +22,7 @@ import {
   syncMercadoPagoPaymentById,
 } from "../services/mercadopagoWebhook.service";
 import { buildMercadoPagoClientReturnUrl } from "../utils/mercadopago.helpers";
+import { isRetryableWebhookError } from "../utils/webhookRetry.util";
 import CustomRequestI from "../interface/customrequest.interface";
 import axios from "axios";
 
@@ -353,9 +354,6 @@ export const webHookMP = async (req: Request, res: Response) => {
     await handleMercadoPagoWebhookRequest(req);
     return res.sendStatus(200);
   } catch (error) {
-    const { isRetryableWebhookError } = await import(
-      "../utils/webhookRetry.util"
-    );
     if (isRetryableWebhookError(error)) {
       console.error("[webhook] MercadoPago error retryable", error);
       return res.sendStatus(503);

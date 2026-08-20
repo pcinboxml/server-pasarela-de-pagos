@@ -15,6 +15,10 @@ import {
   syncShipmentStoreIdsForOrder,
 } from "./paymentFulfillment.service";
 import { assignCourierTrackingNumbersForOrder } from "./trackingNumber.service";
+import {
+  WebhookRetryableError,
+  isRetryableWebhookError,
+} from "../utils/webhookRetry.util";
 
 const AMOUNT_TOLERANCE = 0.05;
 
@@ -476,10 +480,6 @@ export async function processPaymentWebhook(
       provider: input.provider,
       error,
     });
-
-    const { WebhookRetryableError, isRetryableWebhookError } = await import(
-      "../utils/webhookRetry.util"
-    );
 
     if (isRetryableWebhookError(error)) {
       throw error instanceof WebhookRetryableError

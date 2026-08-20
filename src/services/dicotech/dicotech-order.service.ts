@@ -226,9 +226,9 @@ async function syncTrackingForExistingDicotechPurchases(params: {
     purchases.push({
       idProduct,
       purchaseId,
-      trackingNumber: shipment?.trackingNumber
-        ? String(shipment.trackingNumber)
-        : undefined,
+      ...(shipment?.trackingNumber
+        ? { trackingNumber: String(shipment.trackingNumber) }
+        : {}),
     });
 
     if (
