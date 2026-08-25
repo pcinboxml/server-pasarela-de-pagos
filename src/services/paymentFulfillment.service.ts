@@ -391,149 +391,125 @@ export async function syncShipmentStoreIdsForOrder(
 
 
 export async function decrementProductStockForSales(
-
   tx: any,
-
   sales: SaleWithShipment[],
-
+  meta?: { orderId?: number; userId?: number | null },
 ): Promise<Array<{ idProduct: number; stock: number }>> {
-
   const updates: Array<{ idProduct: number; stock: number }> = [];
-
-
+  const orderId = meta?.orderId ?? null;
+  const userId = meta?.userId ?? null;
 
   for (const sale of sales) {
-
     const productId = Number(sale.productId);
-
     const quantity = Number(sale.quantity) || 0;
-
     if (quantity <= 0) continue;
 
-
-
     const updated = await tx.products.updateMany({
-
       where: {
-
         idProduct: productId,
-
         stock: { gte: quantity },
-
       },
-
       data: { stock: { decrement: quantity } },
-
     });
 
-
-
     if (updated.count === 0) {
-
       throw new Error(
-
         `Stock global insuficiente para producto ${productId} (cantidad ${quantity})`,
-
       );
-
     }
-
-
 
     updates.push({ idProduct: productId, stock: quantity });
 
+    // Ledger unificado (misma tabla que POS). Sin Prisma model en pasarela → SQL.
+    try {
+      await tx.$executeRawUnsafe(
+        `INSERT INTO inventory_movements
+          (productId, branchId, userId, delta, reason, refType, refId, note, createdAt)
+         VALUES (?, NULL, ?, ?, 'web_sale', 'order', ?, ?, NOW())`,
+        productId,
+        userId,
+        -quantity,
+        orderId != null ? String(orderId) : null,
+        orderId != null ? `Venta web orden ${orderId}` : "Venta web",
+      );
+    } catch (err) {
+      console.warn(
+        "[stock] No se pudo registrar inventory_movements (¿migración Fase 1 aplicada?):",
+        err instanceof Error ? err.message : err,
+      );
+    }
   }
 
-
-
   return updates;
-
 }
 
-
-
 export async function decrementBranchStockForSales(
-
   tx: any,
-
   sales: SaleWithShipment[],
-
   storeIdByProduct?: Map<number, number | null>,
-
+  meta?: { orderId?: number; userId?: number | null },
 ) {
+  const orderId = meta?.orderId ?? null;
+  const userId = meta?.userId ?? null;
 
   for (const sale of sales) {
-
     const productId = Number(sale.productId);
-
     const quantity = Number(sale.quantity) || 0;
-
     if (quantity <= 0) continue;
 
-
-
     const storeId =
-
       normalizeStoreId(sale.shipments?.storeId) ??
-
       storeIdByProduct?.get(productId) ??
-
       null;
-
-
 
     if (storeId == null) continue;
 
-
-
     const branchStock = await tx.product_stock.findFirst({
-
       where: {
-
         productId,
-
         branchId: Number(storeId),
-
       },
-
     });
-
-
 
     if (!branchStock) continue;
 
-
-
     const updated = await tx.product_stock.updateMany({
-
       where: {
-
         productId,
-
         branchId: Number(storeId),
-
         stock: { gte: quantity },
-
       },
-
       data: { stock: { decrement: quantity } },
-
     });
 
-
-
     if (updated.count === 0) {
-
       console.warn(
-
         `[webhook] Stock insuficiente en sucursal ${storeId} para producto ${productId}; se continúa.`,
-
       );
-
+      continue;
     }
 
+    try {
+      await tx.$executeRawUnsafe(
+        `INSERT INTO inventory_movements
+          (productId, branchId, userId, delta, reason, refType, refId, note, createdAt)
+         VALUES (?, ?, ?, ?, 'web_sale_branch', 'order', ?, ?, NOW())`,
+        productId,
+        Number(storeId),
+        userId,
+        -quantity,
+        orderId != null ? String(orderId) : null,
+        orderId != null
+          ? `Venta web orden ${orderId} sucursal ${storeId}`
+          : `Venta web sucursal ${storeId}`,
+      );
+    } catch (err) {
+      console.warn(
+        "[stock] No se pudo registrar inventory_movements branch:",
+        err instanceof Error ? err.message : err,
+      );
+    }
   }
-
 }
 
 

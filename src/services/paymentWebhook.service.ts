@@ -220,8 +220,12 @@ async function fulfillSuccessfulPayment(
   const stockUpdates = await decrementProductStockForSales(
     tx,
     salesPendingFulfillment,
+    { orderId, userId: Number(userId) },
   );
-  await decrementBranchStockForSales(tx, sales, storeIdByProduct);
+  await decrementBranchStockForSales(tx, sales, storeIdByProduct, {
+    orderId,
+    userId: Number(userId),
+  });
   await clearCartItemsForOrder(tx, userId, sales);
 
   return stockUpdates;

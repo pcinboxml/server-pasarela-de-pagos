@@ -568,9 +568,27 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
   try {
     const event = req.body;
     console.log(event);
-    const orderId = Number(event?.transaction?.order_id);
 
-    if (!orderId || !event?.transaction) {
+    const orderIdRaw = event?.transaction?.order_id;
+    if (!event?.transaction || orderIdRaw == null || orderIdRaw === "") {
+      return res.sendStatus(200);
+    }
+
+    // Links de pago / POS: order_id = "ORD-…"
+    if (
+      typeof orderIdRaw === "string" &&
+      String(orderIdRaw).startsWith("ORD")
+    ) {
+      const { handleOpenPayLinkPagoWebhook } = await import(
+        "../services/openpayLinkPagoWebhook.service"
+      );
+      await handleOpenPayLinkPagoWebhook(event, String(orderIdRaw));
+      return res.sendStatus(200);
+    }
+
+    const orderId = Number(orderIdRaw);
+
+    if (!orderId || Number.isNaN(orderId)) {
       return res.sendStatus(200);
     }
 
@@ -1042,6 +1060,32 @@ export const linkPayOnline = async (req: Request, res: Response) => {
       });
     }
 
+    const amount = Number(monto);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({
+        ok: false,
+        message: "El monto del link de pago no es válido.",
+      });
+    }
+
+    if (!Array.isArray(products) || products.length === 0) {
+      return res.status(400).json({
+        ok: false,
+        message: "Agrega al menos un producto al link de pago.",
+      });
+    }
+
+    const pasarelaBase = (
+      process.env.BASE_URL_PASARELA ||
+      process.env.BASE_URL_API_PAGOS ||
+      "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com"
+    ).replace(/\/$/, "");
+
+    const redirectUrl =
+      process.env.BASE_URL_APP_CLIENT?.trim()
+        ? `${process.env.BASE_URL_APP_CLIENT.replace(/\/$/, "")}/estatusPay`
+        : `${pasarelaBase}/api/v1/views/estatusPay`;
+
     /* ============================
        1. CREAR CARGO A NIVEL COMERCIO (CHECKOUT)
     ============================ */
@@ -1050,33 +1094,36 @@ export const linkPayOnline = async (req: Request, res: Response) => {
     const respCharge = await ApiOpenPay.post(
       `/${process.env.MERCHANT_ID_OPENPAY}/checkouts`,
       {
-        amount: Number(monto),
+        amount,
         currency: "MXN",
         description: `Pago de orden ${referencia}`,
         order_id: String(referencia),
         send_email: true,
-
         customer: {
           name: name,
           last_name: lastname ?? null,
           phone_number: phone,
           email: email,
         },
-        redirect_url: `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/views/estatusPay`,
-        // redirect_url: `${process.env.BASE_URL_APP_CLIENT}/estatusPay`,
+        redirect_url: redirectUrl,
       },
     );
 
-    const linkPago = respCharge.data.checkout_link;
+    const checkoutLink = String(respCharge?.data?.checkout_link || "").trim();
+    if (!checkoutLink) {
+      return res.status(502).json({
+        ok: false,
+        message: "OpenPay no devolvió un link de checkout. Revisa credenciales/merchant.",
+      });
+    }
 
     /* ============================
-       2. GUARDAR EN BD
+       2. GUARDAR EN BD (incluye linkOP)
     ============================ */
     const insertRow = await prisma.link_pagos.create({
       data: {
-        monto: Number(monto),
-        // chargeId: respCharge.data.id,
-        customerId: null, // no es necesario
+        monto: amount,
+        customerId: null,
         description: `Pago de orden ${referencia}`,
         email,
         lastname,
@@ -1084,45 +1131,13 @@ export const linkPayOnline = async (req: Request, res: Response) => {
         referencia,
         status: "payment_pending",
         statusShip: "procesando",
-        // linkPago,
+        linkOP: checkoutLink,
         products,
         pay_method: "esperando",
         phone,
         expiredAt: new Date(calcularExpiracion(12)!),
       },
     });
-
-    /* ============================
-       3. GENERAR HTML
-    ============================ */
-
-    /* ============================
-       4. GENERAR PDF EN MEMORIA
-    ============================ */
-    // const browser = await puppeteer.launch({
-    //   args: chromium.args,
-    //   defaultViewport: chromium.defaultViewport,
-    //   executablePath: await chromium.executablePath,
-    //   headless: chromium.headless,
-    // });
-
-    // const page = await browser.newPage();
-    // await page.setContent(html, { waitUntil: "networkidle0" });
-    // const pdfBuffer = await page.pdf({
-    //   format: "a4",
-    //   printBackground: true,
-    //   preferCSSPageSize: true,
-    // });
-    // await browser.close();
-
-    // /* ============================
-    //    5. ENVIAR PDF AL NAVEGADOR
-    // ============================ */
-    // res.set({
-    //   "Content-Type": "application/pdf",
-    //   "Content-Disposition": `attachment; filename=factura-${insertRow.referencia}.pdf`,
-    //   "Content-Length": pdfBuffer.length,
-    // });
 
     emitEvent("newOrderInvitacion", {
       id: insertRow?.idLinkPago,
@@ -1139,21 +1154,27 @@ export const linkPayOnline = async (req: Request, res: Response) => {
       products: insertRow?.products,
       monto: insertRow?.monto,
       pay_method: "esperando",
-
       statusPay: "payment_pending",
       statusShip: "procesando",
       updatedAt: "",
     });
 
-    // return res.send(pdfBuffer);
+    const htmlLink = `${pasarelaBase}/api/v1/openpay/linkHtmlOnline?idLinkPago=${insertRow?.idLinkPago}&referencia=${encodeURIComponent(referencia)}`;
+
     return res.status(200).json({
       ok: true,
-      link: `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/openpay/linkHtmlOnline?idLinkPago=${insertRow?.idLinkPago}&referencia=${referencia}`,
+      link: htmlLink,
+      checkoutLink,
+      referencia,
+      idLinkPago: insertRow?.idLinkPago,
     });
   } catch (error: any) {
     return res.status(500).json({
       ok: false,
-      message: "Error interno del servidor",
+      message:
+        error?.response?.data?.description ||
+        error?.message ||
+        "Error interno del servidor",
       error: error.message,
     });
   }
@@ -1191,6 +1212,14 @@ export const linkHtmlOnline = async (req: Request, res: Response) => {
       throw new Error(`No se encontró la plantilla en: ${pathHtml}`);
     }
 
+    if (!order.linkOP) {
+      return res.status(409).send(`<!DOCTYPE html><html lang="es"><body style="font-family:sans-serif;padding:24px">
+        <h1>Link de pago no disponible</h1>
+        <p>Esta orden no tiene un checkout OpenPay asociado. Genera un link nuevo desde administración.</p>
+        <p>Referencia: ${String(order.referencia || "")}</p>
+      </body></html>`);
+    }
+
     const total = Array.isArray(order.products)
       ? order.products.reduce(
         (sum: number, p: any) => sum + p.price * p.quantity,
@@ -1209,7 +1238,7 @@ export const linkHtmlOnline = async (req: Request, res: Response) => {
         style: "currency",
         currency: "MXN",
       }),
-      //link: order?.linkPago,
+      link: order.linkOP,
       createdAt: order?.createdAt!.toLocaleString(),
     });
 
