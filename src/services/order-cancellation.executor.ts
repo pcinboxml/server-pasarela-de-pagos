@@ -4,6 +4,7 @@ import { prisma } from "../db/prismaClient";
 import { Payment, PaymentRefund } from "mercadopago";
 import { emitEvent } from "../socket/socket.handler";
 import { assertOrderCancellable, getAdminOrderCancellationStatus } from "./order-cancellation.service";
+import { sendCancellationEmailSafe } from "./cancellation-email.service";
 
 export type OrderCancellationGateway = "mercadopago" | "openpay" | "manual";
 
@@ -127,23 +128,33 @@ export async function executeOrderCancellation(params: {
 
   const gateway = resolveOrderCancellationGateway(order);
 
+  let refunded = false;
+
   if (gateway === "mercadopago") {
     const paymentId = order.idPayMP?.toString();
     if (!paymentId) {
       throw new Error("La orden no tiene un pago de Mercado Pago asociado");
     }
     await refundMercadoPagoPayment(paymentId);
+    refunded = true;
   } else if (gateway === "openpay") {
     await refundOpenPayCharge(idOrder);
+    refunded = true;
   }
 
   await markOrderCancelledLocally(idOrder, userId);
+
+  sendCancellationEmailSafe({
+    orderId: idOrder,
+    refunded,
+  });
 
   return {
     idOrder,
     idUser: userId,
     status: "cancelado" as const,
     gateway,
+    refunded,
   };
 }
 
@@ -206,6 +217,7 @@ export async function executeAdminOrderCancellation(params: {
 
   const gateway = resolveOrderCancellationGateway(order);
   const isPaid = orderStatus === "paid" || orderStatus === "approved";
+  let refunded = false;
 
   if (isPaid) {
     if (gateway === "mercadopago") {
@@ -214,8 +226,10 @@ export async function executeAdminOrderCancellation(params: {
         throw new Error("La orden no tiene un pago de Mercado Pago asociado");
       }
       await refundMercadoPagoPayment(paymentId);
+      refunded = true;
     } else if (gateway === "openpay") {
       await refundOpenPayCharge(idOrder);
+      refunded = true;
     }
   }
 
@@ -229,6 +243,12 @@ export async function executeAdminOrderCancellation(params: {
     adminUserId,
   });
 
+  sendCancellationEmailSafe({
+    orderId: idOrder,
+    cancelReason,
+    refunded,
+  });
+
   return {
     idOrder,
     idUser: orderUserId,
@@ -236,5 +256,6 @@ export async function executeAdminOrderCancellation(params: {
     gateway,
     cancelReason,
     manualOverride,
+    refunded,
   };
 }

@@ -5,6 +5,7 @@ import ApiOpenPay from "../config/openpay";
 import { sdkMp } from "../config/mercadopago";
 import { prisma } from "../db/prismaClient";
 import { emitEvent } from "../socket/socket.handler";
+import { sendCancellationEmailSafe } from "./cancellation-email.service";
 
 export class OrderCancellationError extends Error {
   statusCode: number;
@@ -243,6 +244,11 @@ export async function cancelOrderWithRefund(params: {
     idOrder,
     idUser: userId,
     status: "cancelado",
+  });
+
+  sendCancellationEmailSafe({
+    orderId: idOrder,
+    refunded,
   });
 
   return {
