@@ -15,7 +15,7 @@ const paymentValidation_1 = require("./paymentValidation");
 const stock_validation_service_1 = require("./dicotech/stock-validation.service");
 const dicotech_api_service_1 = require("./dicotech/dicotech-api.service");
 const techsmart_client_1 = require("../config/techsmart.client");
-const stock_validation_service_2 = require("./techsmart/stock-validation.service");
+const techsmart_stock_util_1 = require("./techsmart/techsmart-stock.util");
 const techsmart_service_1 = require("./techsmart/techsmart.service");
 class CheckoutStockValidationError extends Error {
     constructor(message) {
@@ -119,13 +119,33 @@ async function validateTechSmartBranchesForCheckoutItems(items) {
         }
         const branchName = branchNameById.get(Number(item.storeId));
         if ((0, techsmart_constants_1.isTechSmartBranchDisabled)(branchName)) {
-            throw new CheckoutStockValidationError("La sucursal CDMX no está disponible para compras de productos TechSmart.");
+            throw new CheckoutStockValidationError("Hay una sucursal no disponible para compras.");
         }
     }
     (0, techsmart_logger_util_1.logTechSmartService)("validateTechSmartBranchesForCheckoutItems", "out", {
         ok: true,
         validated: techSmartItems.length,
     });
+}
+async function validateTechSmartLocalStockForCheckoutItems(items) {
+    if (items.length === 0) {
+        return;
+    }
+    const errors = [];
+    for (const item of items) {
+        const quantity = Number(item.quantity) || 1;
+        const available = await (0, techsmart_stock_util_1.resolveTechSmartDbStock)(Number(item.idProduct), item.storeId);
+        if (available == null) {
+            errors.push(`Producto ${item.idProduct} no encontrado`);
+            continue;
+        }
+        if (available < quantity) {
+            errors.push(`${item.idProductExt || item.idProduct}: existencia local ${available}, solicitado ${quantity}`);
+        }
+    }
+    if (errors.length > 0) {
+        throw new CheckoutStockValidationError(`Stock TechSmart insuficiente: ${errors.join("; ")}`);
+    }
 }
 async function validateStockByActiveProviders(resolvedItems, activeProviderIds, context) {
     for (const providerId of activeProviderIds) {
@@ -142,7 +162,7 @@ async function validateStockByActiveProviders(resolvedItems, activeProviderIds, 
         }
         if (providerId === core_1.TECHSMART_PROVIDER_ID) {
             await validateTechSmartBranchesForCheckoutItems(providerItems);
-            await (0, stock_validation_service_2.validateTechSmartStockForCheckoutItems)(providerItems, context);
+            await validateTechSmartLocalStockForCheckoutItems(providerItems);
             continue;
         }
         if (providerId === core_1.DICOTECH_PROVIDER_ID) {

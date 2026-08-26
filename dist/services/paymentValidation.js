@@ -40,12 +40,7 @@ function mapDeliveryGroups(groups) {
 function roundMoney(value) {
     return Math.round((value + Number.EPSILON) * 100) / 100;
 }
-function buildGroupKey(storeId, providerId) {
-    const normalizedStoreId = storeId == null || storeId === "" || String(storeId) === "null"
-        ? "null"
-        : String(storeId);
-    return `${normalizedStoreId}-${Number(providerId)}`;
-}
+const deliveryGroupKey_1 = require("../utils/deliveryGroupKey");
 function resolveIdAddress(value) {
     if (value == null || value === "")
         return null;
@@ -205,7 +200,11 @@ async function buildProductGroups(dataProduct) {
             ? "null"
             : String(item.storeId);
         const providerId = Number(dbProduct.providerId);
-        const groupKey = buildGroupKey(storeId, providerId);
+        const groupKey = (0, deliveryGroupKey_1.buildDeliveryGroupKey)({
+            storeId,
+            providerId,
+            licenseType: dbProduct.licenseType,
+        });
         if (!groups[groupKey]) {
             groups[groupKey] = {
                 storeId,

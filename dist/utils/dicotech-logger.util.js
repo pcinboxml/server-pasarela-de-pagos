@@ -13,6 +13,8 @@ const DICOTECH_SERVICE_TO_API = {
     syncDicotechCarrierTrackingBatch: "POST /services/set-tracking",
     fulfillDicotechOrderFromSales: "create-purchase → set-tracking",
     processDicotechOrderAfterPayment: "create-purchase → set-tracking",
+    retryDicotechPostPayment: "admin retry create-purchase → set-tracking",
+    syncTrackingForExistingDicotechPurchases: "POST /services/set-tracking (retry)",
 };
 function resolveApiLabel(fn) {
     return DICOTECH_SERVICE_TO_API[fn] ?? "(Zegucom API)";

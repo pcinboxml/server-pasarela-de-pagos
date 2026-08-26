@@ -15,6 +15,10 @@ import {
   processPaymentWebhook,
   PaymentWebhookInput,
 } from "../services/paymentWebhook.service";
+import {
+  buildOpenPayWebhookEventId,
+  shouldProcessWebhookEvent,
+} from "../services/webhook-dedup.service";
 import path from "path";
 import fs from "fs";
 import ejs from "ejs";
@@ -617,6 +621,17 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
 
     if (event.type === "charge.succeeded") {
       webhookPayload.paidAmount = Number(event.transaction.amount);
+    }
+
+    const eventId = buildOpenPayWebhookEventId(event);
+    const shouldProcess = await shouldProcessWebhookEvent({
+      gateway: "openpay",
+      eventId,
+      orderId,
+    });
+    if (!shouldProcess) {
+      console.log("[webhook] OpenPay: evento duplicado omitido", { orderId, eventId });
+      return res.sendStatus(200);
     }
 
     const result = await processPaymentWebhook(webhookPayload);

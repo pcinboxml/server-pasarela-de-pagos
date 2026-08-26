@@ -14,6 +14,7 @@ exports.validatePaymentAmount = validatePaymentAmount;
 exports.validateSimpleShippingPayment = validateSimpleShippingPayment;
 exports.validatePickupPaymentAmount = validatePickupPaymentAmount;
 const prismaClient_1 = require("../db/prismaClient");
+const deliveryGroupKey_1 = require("../utils/deliveryGroupKey");
 const checkoutDraft_service_1 = require("./checkoutDraft.service");
 const checkout_stock_validation_service_1 = require("./checkout-stock-validation.service");
 const techsmart_gabinete_shipping_util_1 = require("./techsmart-gabinete-shipping.util");
@@ -65,7 +66,11 @@ function sumGroupSubtotal(products) {
 function groupProducts(products) {
     const groups = {};
     for (const product of products) {
-        const key = `${product.storeId ?? "null"}-${product.providerId ?? "null"}`;
+        const key = (0, deliveryGroupKey_1.buildDeliveryGroupKey)({
+            storeId: product.storeId,
+            providerId: product.providerId,
+            licenseType: product.licenseType,
+        });
         if (!groups[key])
             groups[key] = [];
         groups[key].push(product);
@@ -93,7 +98,7 @@ async function calculateGroupCosts(products, selection, userId) {
     const method = selection.shipping_method;
     let shippingCost = 0;
     let insuranceCost = 0;
-    if (method === "sucursal") {
+    if (method === "sucursal" || method === "digital") {
         return { shippingCost: 0, insuranceCost: 0, totalExtra: 0 };
     }
     if (method === "estafeta") {
@@ -182,6 +187,29 @@ async function resolveProductsFromDatabase(clientProducts, userId) {
     const cartItems = await loadActiveCartItems(userId);
     const isBuyNow = draft?.checkoutMode === "buy_now" && draft.buyNow;
     const resolved = [];
+    const productIds = [
+        ...new Set(clientProducts
+            .map((item) => Number(item.idProduct))
+            .filter((id) => Number.isFinite(id) && id > 0)),
+    ];
+    const dbProducts = await prismaClient_1.prisma.products.findMany({
+        where: {
+            idProduct: { in: productIds.map((id) => BigInt(id)) },
+            active: 1,
+        },
+        select: {
+            idProduct: true,
+            price: true,
+            stock: true,
+            width: true,
+            height: true,
+            largo: true,
+            providerId: true,
+            name: true,
+            licenseType: true,
+        },
+    });
+    const dbById = new Map(dbProducts.map((row) => [Number(row.idProduct), row]));
     for (const item of clientProducts) {
         const idProduct = Number(item.idProduct);
         const qty = Number(item.quantity) || 0;
@@ -191,18 +219,7 @@ async function resolveProductsFromDatabase(clientProducts, userId) {
                 message: `Cantidad inválida para producto ${item.idProduct}`,
             };
         }
-        const dbProduct = await prismaClient_1.prisma.products.findFirst({
-            where: { idProduct: BigInt(idProduct), active: 1 },
-            select: {
-                price: true,
-                stock: true,
-                width: true,
-                height: true,
-                largo: true,
-                providerId: true,
-                name: true,
-            },
-        });
+        const dbProduct = dbById.get(idProduct);
         if (!dbProduct) {
             return {
                 ok: false,
@@ -258,6 +275,7 @@ async function resolveProductsFromDatabase(clientProducts, userId) {
             width: dbProduct.width,
             height: dbProduct.height,
             largo: dbProduct.largo,
+            licenseType: dbProduct.licenseType ?? null,
         });
     }
     return { ok: true, products: resolved };
@@ -302,14 +320,14 @@ async function buildValidatedDataPurchase(products, draftDeliveryGroups, userId)
 }
 async function validatePaymentAmount(amount, dataProduct, dataPurchase, userId) {
     if (!dataProduct?.length || !dataPurchase) {
-        return { ok: false, message: "Datos de compra incompletos" };
+        return { ok: false, message: "Falta configurar la entrega (envío o sucursal) para continuar." };
     }
     if (!userId || Number.isNaN(Number(userId))) {
         return { ok: false, message: "Usuario no válido para validar el pago" };
     }
     const numericAmount = Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-        return { ok: false, message: "Monto inválido" };
+        return { ok: false, message: "El monto de pago no es válido. Vuelve al resumen e inténtalo de nuevo." };
     }
     const resolvedProducts = await resolveProductsFromDatabase(dataProduct, userId);
     if (!resolvedProducts.ok || !resolvedProducts.products) {
@@ -350,7 +368,7 @@ async function validatePaymentAmount(amount, dataProduct, dataPurchase, userId) 
     if (Math.abs(expectedAmount - roundedAmount) > 0.02) {
         return {
             ok: false,
-            message: "El monto total no coincide con el cálculo del servidor",
+            message: "El total cambió. Actualizamos el monto; vuelve a confirmar antes de pagar.",
             expectedAmount,
             shippingExtras: extras,
             subtotal,
@@ -368,7 +386,7 @@ async function validatePaymentAmount(amount, dataProduct, dataPurchase, userId) 
 async function validateSimpleShippingPayment(amount, dataProduct, userId, options = {}) {
     const numericAmount = Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-        return { ok: false, message: "Monto inválido" };
+        return { ok: false, message: "El monto de pago no es válido. Vuelve al resumen e inténtalo de nuevo." };
     }
     const resolvedProducts = await resolveProductsFromDatabase(dataProduct, userId);
     if (!resolvedProducts.ok || !resolvedProducts.products) {
@@ -390,7 +408,7 @@ async function validateSimpleShippingPayment(amount, dataProduct, userId, option
     if (Math.abs(expectedAmount - roundedAmount) > 0.02) {
         return {
             ok: false,
-            message: "El monto total no coincide con el cálculo del servidor",
+            message: "El total cambió. Actualizamos el monto; vuelve a confirmar antes de pagar.",
             expectedAmount,
             shippingExtras: costs.totalExtra,
             subtotal,

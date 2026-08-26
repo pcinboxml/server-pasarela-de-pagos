@@ -40,12 +40,15 @@ export declare function createDicotechPurchasesForOrder(params: {
     items: DicotechPurchaseItem[];
     allShipments: OrderShipment[];
 }): Promise<{
-    idProduct: number;
-    purchaseId?: string;
-    invoiceNumber?: string;
-    trackingNumber?: string;
-    raw?: unknown;
-}[]>;
+    purchases: {
+        idProduct: number;
+        purchaseId?: string;
+        invoiceNumber?: string;
+        trackingNumber?: string;
+        raw?: unknown;
+    }[];
+    trackingSyncFailed: boolean;
+}>;
 export declare function fulfillDicotechOrderFromSales(params: {
     orderId: number;
     sales: SaleWithProduct[];
@@ -57,12 +60,24 @@ export declare function fulfillDicotechOrderFromSales(params: {
         purchaseId?: string;
         invoiceNumber?: string;
         trackingNumber?: string;
+    }[];
+    trackingSyncFailed: boolean;
+    trackingOnlyRetry: true;
+} | {
+    orderId: number;
+    purchases: {
+        idProduct: number;
+        purchaseId?: string;
+        invoiceNumber?: string;
+        trackingNumber?: string;
         raw?: unknown;
     }[];
+    trackingSyncFailed: boolean;
 } | {
     orderId: number;
     skipped: true;
     purchases: never[];
+    trackingSyncFailed: boolean;
 }>;
 export {};
 //# sourceMappingURL=dicotech-order.service.d.ts.map

@@ -15,6 +15,7 @@ const shippingCalculation_service_1 = require("../services/shippingCalculation.s
 const order_shipment_service_1 = require("../services/order-shipment.service");
 const mercadopagoWebhook_service_1 = require("../services/mercadopagoWebhook.service");
 const mercadopago_helpers_1 = require("../utils/mercadopago.helpers");
+const webhookRetry_util_1 = require("../utils/webhookRetry.util");
 const axios_1 = __importDefault(require("axios"));
 function resolveAuthenticatedUserId(req, bodyUserId) {
     const authUserId = Number(req.idUser);
@@ -34,12 +35,17 @@ const preferencePago = async (req, res) => {
         if (!userId || !dataPurchase || !dataProduct) {
             return res.status(userId ? 400 : 403).json({
                 ok: false,
-                message: userId ? "Faltan campos por enviar" : "Usuario no autorizado",
+                message: userId
+                    ? "Faltan datos para crear el pago. Verifica productos, entrega y monto."
+                    : "Tu sesión no es válida. Inicia sesión nuevamente.",
             });
         }
         const numericAmount = Number(amount);
         if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-            return res.status(400).json({ ok: false, message: "Monto inválido" });
+            return res.status(400).json({
+                ok: false,
+                message: "El monto de pago no es válido. Vuelve al resumen e inténtalo de nuevo.",
+            });
         }
         const roundedAmount = Math.round(numericAmount * 100) / 100;
         const amountValidation = await (0, shippingCalculation_service_1.validatePaymentAmount)(roundedAmount, dataProduct, dataPurchase, userId);
@@ -116,62 +122,13 @@ const preferencePago = async (req, res) => {
                     idPreferenceMP: response.id.toString(),
                 },
             });
-            await prismaClient_1.prisma.sales.createMany({
-                data: trustedProducts.map((item) => ({
-                    productId: Number(item.idProduct),
-                    orderId: Number(order.idOrder),
-                    userId: Number(order.userId),
-                    quantity: Number(item.quantity),
-                    total: Number(item.price) * Number(item.quantity),
-                    status: "pending",
-                })),
+            await (0, order_shipment_service_1.persistCheckoutSalesAndShipments)({
+                orderId: Number(order.idOrder),
+                userId: Number(userId),
+                trustedProducts,
+                purchaseGroups: newDataPurchase,
+                resolveStoreId: (item) => (0, utils_1.resolveShipmentStoreId)(item, newDataPurchase),
             });
-            await prismaClient_1.prisma?.shipments?.createMany({
-                data: (0, order_shipment_service_1.buildShipmentCreateRowsForProductLines)({
-                    orderId: Number(order.idOrder),
-                    products: trustedProducts,
-                    purchaseGroups: newDataPurchase,
-                    resolveStoreId: (item) => (0, utils_1.resolveShipmentStoreId)(item, newDataPurchase),
-                }),
-            });
-            const sales = await prismaClient_1.prisma.sales.findMany({
-                where: { orderId: Number(order.idOrder) },
-                orderBy: { idSale: "asc" },
-            });
-            const shipments = await prismaClient_1.prisma.shipments.findMany({
-                where: { orderId: Number(order.idOrder) },
-                orderBy: { idShipment: "asc" },
-            });
-            if (sales.length > 0 && shipments.length > 0) {
-                const groupKeys = (0, order_shipment_service_1.listCheckoutGroupKeysInOrder)(trustedProducts);
-                const shipmentIdByGroupKey = new Map();
-                groupKeys.forEach((key, idx) => {
-                    const shipment = shipments[idx];
-                    if (shipment) {
-                        shipmentIdByGroupKey.set(key, Number(shipment.idShipment));
-                    }
-                });
-                const fallbackShipmentId = shipments.length === 1 && shipments[0]
-                    ? Number(shipments[0].idShipment)
-                    : null;
-                for (let index = 0; index < sales.length; index++) {
-                    const sale = sales[index];
-                    const product = trustedProducts[index];
-                    if (!sale)
-                        continue;
-                    const groupKey = product
-                        ? (0, order_shipment_service_1.buildCheckoutGroupKey)(product.storeId, product.providerId)
-                        : "";
-                    const shipmentId = (groupKey ? shipmentIdByGroupKey.get(groupKey) : undefined) ??
-                        fallbackShipmentId;
-                    if (shipmentId == null)
-                        continue;
-                    await prismaClient_1.prisma.sales.update({
-                        where: { idSale: Number(sale.idSale) },
-                        data: { shipmentId },
-                    });
-                }
-            }
             const slcUser = await prismaClient_1.prisma.users.findFirst({
                 where: {
                     idUser: Number(userId),
@@ -357,6 +314,10 @@ const webHookMP = async (req, res) => {
         return res.sendStatus(200);
     }
     catch (error) {
+        if ((0, webhookRetry_util_1.isRetryableWebhookError)(error)) {
+            console.error("[webhook] MercadoPago error retryable", error);
+            return res.sendStatus(503);
+        }
         console.warn("[webhook] MercadoPago error no fatal", error);
         return res.sendStatus(200);
     }
@@ -368,7 +329,10 @@ const getPaymentById = async (req, res) => {
         if (!idUser || !paymentId || !preferenceId) {
             return res
                 .status(400)
-                .json({ ok: false, message: "Faltan campos por enviar" });
+                .json({
+                ok: false,
+                message: "Faltan datos para procesar la solicitud de pago.",
+            });
         }
         //Buscar si la preferenceId corresponde al usuario
         const slcPreference = await prismaClient_1.prisma.order.findFirst({

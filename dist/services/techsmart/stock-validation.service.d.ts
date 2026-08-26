@@ -8,7 +8,7 @@ export type TechSmartCheckoutItem = {
 export type TechSmartStockValidationContext = {
     authHeader?: string;
 };
-export declare function validateTechSmartStockForCheckoutItems(items: TechSmartCheckoutItem[], context?: TechSmartStockValidationContext): Promise<void>;
+export declare function validateTechSmartStockForCheckoutItems(items: TechSmartCheckoutItem[], _context?: TechSmartStockValidationContext): Promise<void>;
 export declare function validateTechSmartStockForOrderSales(sales: Array<{
     quantity: number | null;
     products: {
