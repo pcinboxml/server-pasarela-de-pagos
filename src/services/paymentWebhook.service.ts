@@ -496,6 +496,7 @@ export async function processPaymentWebhook(
 
 import { dispatchPostPaymentOrder } from "./post-payment-dispatch.service";
 import { sendPurchaseConfirmationEmail } from "./purchase-confirmation-email.service";
+import { publishCatalogInvalidation } from "../infra/redis/catalog-invalidate.pubsub";
 
 export function emitPaymentWebhookSideEffects(
   result: PaymentWebhookResult,
@@ -538,6 +539,11 @@ export function emitPaymentWebhookSideEffects(
 
   if (result.stockUpdates.length > 0) {
     emitEvent("updatedStock", result.stockUpdates);
+    // Stock cambió en BD → invalidar caché de catálogo en server-proveedores
+    void publishCatalogInvalidation({
+      source: "pasarela",
+      reason: "stock-update",
+    });
   }
 
   if (result.statusPay === "paid") {
