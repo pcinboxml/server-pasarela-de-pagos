@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.shouldUseTechSmartDbStockFallback = shouldUseTechSmartDbStockFallback;
 exports.resolveTechSmartDbStock = resolveTechSmartDbStock;
+exports.partitionTechSmartItemsByWebService = partitionTechSmartItemsByWebService;
 const techsmart_constants_1 = require("../../constants/techsmart.constants");
 const techsmart_logger_util_1 = require("../../utils/techsmart-logger.util");
 const prismaClient_1 = require("../../db/prismaClient");
@@ -48,5 +49,40 @@ async function resolveTechSmartDbStock(idProduct, storeId) {
         stock: result,
     });
     return result;
+}
+async function partitionTechSmartItemsByWebService(items) {
+    if (techsmart_constants_1.TECHSMART_WEB_SERVICE_BRANCH_NAMES.length === 0) {
+        return { wsItems: [], localItems: items };
+    }
+    const storeIds = [
+        ...new Set(items
+            .map((item) => item.storeId != null && item.storeId !== ""
+            ? Number(item.storeId)
+            : null)
+            .filter((id) => id != null && Number.isFinite(id))),
+    ];
+    const branches = storeIds.length > 0
+        ? await prismaClient_1.prisma.branches.findMany({
+            where: { idBranche: { in: storeIds } },
+            select: { idBranche: true, name: true },
+        })
+        : [];
+    const localStoreIds = new Set(branches
+        .filter((branch) => !(0, techsmart_constants_1.usesTechSmartWebService)(branch.name))
+        .map((branch) => Number(branch.idBranche)));
+    const wsItems = [];
+    const localItems = [];
+    for (const item of items) {
+        const storeId = item.storeId != null && item.storeId !== ""
+            ? Number(item.storeId)
+            : null;
+        if (storeId != null && localStoreIds.has(storeId)) {
+            localItems.push(item);
+        }
+        else {
+            wsItems.push(item);
+        }
+    }
+    return { wsItems, localItems };
 }
 //# sourceMappingURL=techsmart-stock.util.js.map

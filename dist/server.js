@@ -17,8 +17,15 @@ const socket_io_1 = require("socket.io");
 const socket_handler_1 = require("./socket/socket.handler");
 const path_1 = __importDefault(require("path"));
 const mercadopago_controller_1 = require("./controllers/mercadopago.controller");
+const redis_client_1 = require("./infra/redis/redis.client");
+const post_payment_worker_1 = require("./workers/post-payment.worker");
+const security_middleware_1 = require("./middleware/security.middleware");
 const app = (0, express_1.default)();
 const server = http_1.default.createServer(app);
+(0, security_middleware_1.applySecurityBaseline)(app);
+app.use(security_middleware_1.blockMaliciousProbePaths);
+app.use(security_middleware_1.globalRateLimiter.middleware);
+app.use(security_middleware_1.webhookPathRateLimiter);
 const allowedOrigins = [
     "http://localhost:3000",
     "http://localhost:3001",
@@ -71,27 +78,25 @@ app.use("/api/v1/mercadopago", mercadopago_route_1.default);
 app.use("/api/v1/views", view_route_1.default);
 app.use("/api/v1/openpay", openpay_route_1.default);
 app.use("/api/v1/orders", orders_route_1.default);
-// app.post("/api/v1/testNodeMailer", async (req, res) => {
-//   try {
-//     await sendEmailMailer("Intento de envio de correo", "prueba");
-//     return res.status(200).json({
-//       ok: true,
-//       message: "Correo gratis enviado.",
-//     });
-//   } catch (error: any) {
-//     console.log(error);
-//     return res.status(500).json({
-//       ok: false,
-//       message: "Error " + error.message,
-//     });
-//   }
-// });
+app.get("/api/v1/health/redis", async (_req, res) => {
+    const ok = await (0, redis_client_1.redisPing)();
+    res.status(ok ? 200 : 503).json({ ok, redis: ok ? "up" : "down" });
+});
 // 🔊 Start server
-server.listen(process.env.PORT, () => {
+server.listen(process.env.PORT, async () => {
     console.log(`Server running in the port ${process.env.PORT} pasarela de pagos`);
     console.log(`[pasarela] Base de datos: ${(0, loadEnv_1.getDatabaseHostLabel)()}`);
+    const redisOk = await (0, redis_client_1.redisPing)();
+    console.log(`[pasarela] Redis: ${redisOk ? "conectado" : "no disponible (colas/sync en memoria)"}`);
+    await (0, post_payment_worker_1.startPostPaymentWorker)();
     // ⏰ Iniciar el CRON de reintento de proveedores
     // DESACTIVADO TEMPORALMENTE A PETICIÓN DEL USUARIO
     // startRetrySupplierOrdersCron();
+});
+process.on("SIGTERM", () => {
+    void (0, redis_client_1.closeRedisClient)();
+});
+process.on("SIGINT", () => {
+    void (0, redis_client_1.closeRedisClient)();
 });
 //# sourceMappingURL=server.js.map

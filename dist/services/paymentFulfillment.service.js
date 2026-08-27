@@ -7,6 +7,8 @@ exports.decrementProductStockForSales = decrementProductStockForSales;
 exports.decrementBranchStockForSales = decrementBranchStockForSales;
 exports.clearCartItemsForOrder = clearCartItemsForOrder;
 const utils_1 = require("./utils");
+const order_shipment_service_1 = require("./order-shipment.service");
+const deliveryGroupKey_1 = require("../utils/deliveryGroupKey");
 async function loadOrderSalesWithShipments(tx, orderId) {
     return tx.sales.findMany({
         where: { orderId },
@@ -16,21 +18,23 @@ async function loadOrderSalesWithShipments(tx, orderId) {
 }
 async function linkSalesToShipments(tx, orderId) {
     const sales = await tx.sales.findMany({
-        where: { orderId },
+        where: { orderId, shipmentId: null },
         orderBy: { idSale: "asc" },
+        include: {
+            products: { select: { providerId: true, licenseType: true } },
+        },
     });
+    if (sales.length === 0)
+        return;
     const shipments = await tx.shipments.findMany({
         where: { orderId },
         orderBy: { idShipment: "asc" },
     });
-    if (sales.length === 0 || shipments.length === 0)
+    if (shipments.length === 0)
         return;
-    // Un shipment por bloque: si solo hay uno, todas las sales apuntan a él.
     if (shipments.length === 1) {
         const shipmentId = Number(shipments[0].idShipment);
         for (const sale of sales) {
-            if (sale.shipmentId)
-                continue;
             await tx.sales.update({
                 where: { idSale: Number(sale.idSale) },
                 data: { shipmentId },
@@ -38,15 +42,60 @@ async function linkSalesToShipments(tx, orderId) {
         }
         return;
     }
-    for (let index = 0; index < sales.length; index++) {
-        const sale = sales[index];
-        const shipment = shipments[index];
-        if (!sale || !shipment || sale.shipmentId)
+    const shipmentByGroupKey = new Map();
+    for (const shipment of shipments) {
+        const groupKey = String(shipment.groupKey ?? "").trim();
+        if (groupKey) {
+            shipmentByGroupKey.set(groupKey, Number(shipment.idShipment));
+        }
+    }
+    if (shipmentByGroupKey.size === 0) {
+        return;
+    }
+    const userId = sales[0]?.userId;
+    const cart = userId
+        ? await tx.carts.findFirst({ where: { userId: BigInt(userId) } })
+        : null;
+    const cartItems = cart
+        ? await (tx.cart_items || tx.cartItems).findMany({
+            where: {
+                carId: cart.idCart,
+                productId: { in: sales.map((sale) => Number(sale.productId)) },
+            },
+        })
+        : [];
+    for (const sale of sales) {
+        const productId = Number(sale.productId);
+        const cartItem = cartItems.find((item) => Number(item.productId) === productId);
+        const storeId = cartItem?.storeId ?? null;
+        const providerId = sale.products?.providerId;
+        const licenseType = sale.products?.licenseType ?? null;
+        const digitalKey = [...shipmentByGroupKey.keys()].find((key) => key.endsWith(`::product:${productId}`));
+        if (digitalKey) {
+            await tx.sales.update({
+                where: { idSale: Number(sale.idSale) },
+                data: { shipmentId: shipmentByGroupKey.get(digitalKey) },
+            });
             continue;
-        await tx.sales.update({
-            where: { idSale: Number(sale.idSale) },
-            data: { shipmentId: Number(shipment.idShipment) },
+        }
+        const matchingShipment = shipments.find((shipment) => {
+            const groupKey = String(shipment.groupKey ?? "").trim();
+            if (!groupKey || groupKey.includes("::product:"))
+                return false;
+            const { baseGroupKey } = (0, order_shipment_service_1.parseShipmentGroupingKey)(groupKey);
+            const expectedKey = (0, deliveryGroupKey_1.buildDeliveryGroupKey)({
+                storeId,
+                providerId,
+                licenseType,
+            });
+            return baseGroupKey === expectedKey;
         });
+        if (matchingShipment) {
+            await tx.sales.update({
+                where: { idSale: Number(sale.idSale) },
+                data: { shipmentId: Number(matchingShipment.idShipment) },
+            });
+        }
     }
 }
 async function syncShipmentStoreIdsForOrder(tx, orderId, userId, sales) {
@@ -67,15 +116,14 @@ async function syncShipmentStoreIdsForOrder(tx, orderId, userId, sales) {
         orderBy: { idShipment: "asc" },
     });
     const salesOrdered = [...sales].sort((a, b) => Number(a.idSale) - Number(b.idSale));
-    for (let index = 0; index < salesOrdered.length; index++) {
-        const sale = salesOrdered[index];
+    for (const sale of salesOrdered) {
         if (!sale)
             continue;
         const productId = Number(sale.productId);
         const linkedShipment = sale.shipments ??
             (sale.shipmentId
                 ? shipments.find((sh) => Number(sh.idShipment) === Number(sale.shipmentId))
-                : shipments[index]);
+                : null);
         const existingStoreId = (0, utils_1.normalizeStoreId)(linkedShipment?.storeId);
         const matchingCartItem = cartItems.find((ci) => {
             if (Number(ci.productId) !== productId)

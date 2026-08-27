@@ -46,6 +46,9 @@ async function loadOrderForTechSmart(idOrder) {
     }
     return order;
 }
+async function orderHasTechSmartWebServiceItems(_order) {
+    return techsmart_constants_1.TECHSMART_WEB_SERVICE_BRANCH_NAMES.length > 0;
+}
 async function upsertTechsmartOrderRecord(params) {
     return prismaClient_1.prisma.techsmart_orders.upsert({
         where: { idOrder: BigInt(params.idOrder) },
@@ -239,6 +242,18 @@ async function generarPedidoFromOrder(idOrder, options = {}) {
             skipped: true,
             folioPedido: existingRecord.folioPedido,
             techsmartOrder: serializeTechsmartOrder(existingRecord),
+        };
+    }
+    if (!(await orderHasTechSmartWebServiceItems(order))) {
+        (0, techsmart_logger_util_1.logTechSmartService)("generarPedidoFromOrder", "out", {
+            idOrder,
+            skipped: true,
+            reason: "TechSmart without webservice",
+        });
+        return {
+            idOrder,
+            skipped: true,
+            reason: "local-techsmart",
         };
     }
     const preview = await previewPedidoFromOrder(idOrder, options);

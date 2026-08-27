@@ -1,5 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db/prismaClient";
+import {
+  cacheSetNx,
+} from "../infra/redis/cache.util";
+import { isRedisConfigured } from "../infra/redis/redis.client";
 
 export type PaymentWebhookGateway = "openpay" | "mercadopago";
 
@@ -63,4 +67,22 @@ export function buildMercadoPagoWebhookEventId(
 ): string {
   const action = String(event.action ?? event.type ?? "payment");
   return `${paymentId}:${action}`;
+}
+
+/** Redis SET NX + unique DB insert — evita procesar webhooks duplicados. */
+export async function shouldProcessWebhookEvent(
+  params: RegisterWebhookEventParams,
+): Promise<boolean> {
+  const eventId = params.eventId.trim();
+  if (!eventId) return true;
+
+  if (isRedisConfigured()) {
+    const redisKey = `webhook:${params.gateway}:${eventId}`;
+    const acquired = await cacheSetNx(redisKey, "1", 86_400);
+    if (acquired === false) {
+      return false;
+    }
+  }
+
+  return (await registerWebhookEvent(params)) === "new";
 }
