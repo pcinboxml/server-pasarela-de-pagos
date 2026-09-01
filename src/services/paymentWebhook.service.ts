@@ -496,6 +496,8 @@ export async function processPaymentWebhook(
 
 import { dispatchPostPaymentOrder } from "./post-payment-dispatch.service";
 import { sendPurchaseConfirmationEmail } from "./purchase-confirmation-email.service";
+import { notifyDeliveryStatusEmailFireAndForget } from "./delivery-status-email.service";
+import { isDeliveryEmailAutoEnabled } from "../utils/delivery-email-auto.util";
 import { publishCatalogInvalidation } from "../infra/redis/catalog-invalidate.pubsub";
 
 export function emitPaymentWebhookSideEffects(
@@ -518,6 +520,12 @@ export function emitPaymentWebhookSideEffects(
           err,
         ),
       );
+      if (isDeliveryEmailAutoEnabled()) {
+        notifyDeliveryStatusEmailFireAndForget({
+          orderId: result.orderId,
+          status: "procesando",
+        });
+      }
     }
   }
 

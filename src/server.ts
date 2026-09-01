@@ -8,6 +8,7 @@ import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
 import routesOpenPay from "./routes/openpay.route";
 import routesOrders from "./routes/orders.route";
+import routesInternal from "./routes/internal.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import path from "path";
@@ -96,6 +97,7 @@ app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
 app.use("/api/v1/openpay", routesOpenPay);
 app.use("/api/v1/orders", routesOrders);
+app.use("/api/v1", routesInternal);
 
 app.get("/api/v1/health/redis", async (_req, res) => {
   const ok = await redisPing();
