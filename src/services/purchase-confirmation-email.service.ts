@@ -6,6 +6,9 @@ import {
 import {
   buildPurchaseConfirmationHtml,
   formatMxn,
+  isPickupShippingMethod,
+  PCINBOX_LEON_MAPS_URL,
+  PICKUP_SHIPPING_LABEL,
   resolveProductImageUrl,
   shippingMethodLabel,
   type PurchaseEmailProductRow,
@@ -100,12 +103,14 @@ function aggregateShipmentsForEmail(
       continue;
     }
 
+    const isPickup = isPickupShippingMethod(shipment.shipping_method);
     byBlock.set(key, {
       label: shippingMethodLabel(shipment.shipping_method),
       shippingCost,
       insuranceCost,
       addressText,
       ...(trackingNumber ? { trackingNumber } : {}),
+      ...(isPickup ? { mapsUrl: PCINBOX_LEON_MAPS_URL } : {}),
     });
   }
 
@@ -283,10 +288,14 @@ export async function sendPurchaseConfirmationEmail(
       if (s.shippingCost > 0) {
         textLines.push(`- ${s.label}: ${formatMxn(s.shippingCost)}`);
       } else if (
+        s.label === PICKUP_SHIPPING_LABEL ||
         s.label === "Recoger en sucursal" ||
         s.label === "Entrega digital (licencia)"
       ) {
         textLines.push(`- ${s.label}`);
+        if (s.mapsUrl) {
+          textLines.push(`  Ubicación: ${s.mapsUrl}`);
+        }
       }
       if (s.addressText) {
         textLines.push(`  Dirección: ${s.addressText}`);

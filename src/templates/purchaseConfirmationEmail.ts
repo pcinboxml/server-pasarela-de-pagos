@@ -134,7 +134,20 @@ export type PurchaseEmailShippingRow = {
   addressText?: string;
   /** Número de guía cuando el método es paquetería. */
   trackingNumber?: string;
+  /** Google Maps de la sucursal (pickup). */
+  mapsUrl?: string;
 };
+
+/** Sucursal de recogida PCInbox León (mismo link que pcinbox-client). */
+export const PCINBOX_LEON_MAPS_URL =
+  "https://www.google.com/maps/place/pcinbox/@21.1450741,-101.647675,17z/data=!3m2!4b1!5s0x842bbec23a6339d7:0x97fd35425c83c996!4m6!3m5!1s0x842bbf44ccdc84cd:0x38a155fcdc248313!8m2!3d21.1450741!4d-101.6451001!16s%2Fg%2F11mvmjh65f?entry=ttu&g_ep=EgoyMDI2MDgzMS4wIKXMDSoASAFQAw%3D%3D";
+
+export const PICKUP_SHIPPING_LABEL = "Recoger en sucursal PCinBox-León";
+
+export function isPickupShippingMethod(method?: string | null): boolean {
+  const key = String(method || "").trim().toLowerCase();
+  return key === "sucursal" || key === "sucursalext";
+}
 
 const FALLBACK_IMAGE =
   "https://ik.imagekit.io/pcinboxkit/logos/logo.png?updatedAt=1759534318587";
@@ -170,7 +183,7 @@ export function shippingMethodLabel(method: string | null | undefined): string {
   switch (String(method || "").trim().toLowerCase()) {
     case "sucursal":
     case "sucursalext":
-      return "Recoger en sucursal";
+      return PICKUP_SHIPPING_LABEL;
     case "digital":
       return "Entrega digital (licencia)";
     case "envioleon":
@@ -256,13 +269,18 @@ function buildShippingBlockHtml(
   shipments: PurchaseEmailShippingRow[],
 ): string {
   const FREE_LABELS = new Set([
+    PICKUP_SHIPPING_LABEL,
     "Recoger en sucursal",
     "Entrega digital (licencia)",
   ]);
   const parts: string[] = [];
 
   for (const row of shipments) {
-    const label = escapeHtml(row.label || "Envío");
+    const rawLabel = row.label || "Envío";
+    const mapsUrl = String(row.mapsUrl || "").trim();
+    const label = mapsUrl
+      ? `<a href="${escapeHtml(mapsUrl)}" style="color:#bb3d4b;text-decoration:underline;font-weight:bold;" target="_blank" rel="noopener noreferrer">${escapeHtml(rawLabel)}</a>`
+      : escapeHtml(rawLabel);
     const shippingCost = Math.max(0, Number(row.shippingCost) || 0);
     const insuranceCost = Math.max(0, Number(row.insuranceCost) || 0);
     const addressText = String(row.addressText || "").trim();
@@ -270,6 +288,10 @@ function buildShippingBlockHtml(
     const addressHtml = addressText
       ? `<div style="margin-top:4px;font-size:12px;color:#888888;line-height:18px;">${escapeHtml(addressText)}</div>`
       : "";
+    const mapsHintHtml =
+      mapsUrl && !addressText
+        ? `<div style="margin-top:4px;font-size:12px;color:#888888;line-height:18px;"><a href="${escapeHtml(mapsUrl)}" style="color:#bb3d4b;text-decoration:underline;" target="_blank" rel="noopener noreferrer">Ver ubicación en Google Maps</a></div>`
+        : "";
     const trackingHtml = tracking
       ? `<div style="margin-top:6px;font-size:12px;color:#bb3d4b;font-weight:bold;line-height:18px;">Número de guía: ${escapeHtml(tracking)}</div>`
       : "";
@@ -279,6 +301,7 @@ function buildShippingBlockHtml(
   <td style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
     <div>${label}</div>
     ${addressHtml}
+    ${mapsHintHtml}
     ${trackingHtml}
   </td>
   <td align="right" style="padding:8px 0;font-size:13px;color:#333333;font-weight:bold;vertical-align:top;">${formatMxn(shippingCost)}</td>
@@ -288,14 +311,16 @@ function buildShippingBlockHtml(
   <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
     <div>${label}</div>
     ${addressHtml}
+    ${mapsHintHtml}
     ${trackingHtml}
   </td>
 </tr>`);
-    } else if (addressHtml || trackingHtml) {
+    } else if (addressHtml || trackingHtml || mapsHintHtml) {
       parts.push(`<tr>
   <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
     <div>${label}</div>
     ${addressHtml}
+    ${mapsHintHtml}
     ${trackingHtml}
   </td>
 </tr>`);
@@ -303,7 +328,7 @@ function buildShippingBlockHtml(
 
     if (insuranceCost > 0) {
       parts.push(`<tr>
-  <td style="padding:8px 0;font-size:13px;color:#555555;">Seguro de envío${row.label ? ` (${label})` : ""}</td>
+  <td style="padding:8px 0;font-size:13px;color:#555555;">Seguro de envío${rawLabel ? ` (${escapeHtml(rawLabel)})` : ""}</td>
   <td align="right" style="padding:8px 0;font-size:13px;color:#333333;font-weight:bold;">${formatMxn(insuranceCost)}</td>
 </tr>`);
     }

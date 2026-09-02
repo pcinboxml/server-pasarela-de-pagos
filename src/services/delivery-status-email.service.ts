@@ -15,6 +15,10 @@ import {
   type DeliveryEmailShippingInfo,
   type DeliveryEmailStatus,
 } from "../templates/deliveryStatusEmail";
+import {
+  isPickupShippingMethod,
+  PCINBOX_LEON_MAPS_URL,
+} from "../templates/purchaseConfirmationEmail";
 import { generateShippingGuidePdfBase64 } from "./techsmart/guide-pdf.service";
 import {
   buildCourierTrackingUrl,
@@ -219,9 +223,8 @@ async function buildShippingInfoForShipment(
   recipientName: string,
 ): Promise<DeliveryEmailShippingInfo> {
   const method = String(shipment.shipping_method || "").trim();
-  const methodKey = method.toLowerCase();
   const carrier = shippingMethodLabel(method);
-  const isPickup = methodKey === "sucursal" || methodKey === "sucursalext";
+  const isPickup = isPickupShippingMethod(method);
 
   const addressText = formatDeliveryAddress(shipment.addresses ?? null);
   const addressHtml =
@@ -245,6 +248,7 @@ async function buildShippingInfoForShipment(
     ...(addressHtml ? { addressHtml } : {}),
     ...(shippingCost > 0 ? { shippingCost } : {}),
     ...(insuranceCost > 0 ? { insuranceCost } : {}),
+    ...(isPickup ? { carrierMapsUrl: PCINBOX_LEON_MAPS_URL } : {}),
   };
 }
 

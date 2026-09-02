@@ -47,6 +47,8 @@ export type DeliveryEmailShippingInfo = {
   trackingNumber?: string;
   shippingCost?: number;
   insuranceCost?: number;
+  /** URL de Google Maps (pickup en sucursal). */
+  carrierMapsUrl?: string;
 };
 
 /** Un bloque = un envío (shipment) con sus productos y datos. */
@@ -325,7 +327,21 @@ function buildShippingInfoHtml(info?: DeliveryEmailShippingInfo): string {
 </tr>`);
   };
 
-  pushRow("Método de envío", info.carrier);
+  const carrier = String(info.carrier || "").trim();
+  const carrierMapsUrl = String(info.carrierMapsUrl || "").trim();
+  if (carrier && carrierMapsUrl) {
+    rows.push(`<tr>
+  <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">Método de envío</td>
+  <td style="padding:8px 0;font-size:13px;color:#333333;line-height:20px;vertical-align:top;font-weight:bold;">
+    <a href="${escapeHtml(carrierMapsUrl)}" style="color:${EMAIL_BRAND_COLOR};text-decoration:underline;" target="_blank" rel="noopener noreferrer">${escapeHtml(carrier)}</a>
+    <div style="margin-top:4px;font-size:12px;font-weight:normal;color:${EMAIL_TEXT_FOOTER};">
+      <a href="${escapeHtml(carrierMapsUrl)}" style="color:${EMAIL_BRAND_COLOR};text-decoration:underline;" target="_blank" rel="noopener noreferrer">Ver ubicación en Google Maps</a>
+    </div>
+  </td>
+</tr>`);
+  } else {
+    pushRow("Método de envío", carrier);
+  }
   pushRow("Destinatario", info.recipientName);
   if (info.addressHtml) {
     rows.push(`<tr>
