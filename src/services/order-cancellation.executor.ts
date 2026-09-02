@@ -180,15 +180,35 @@ export async function executeOrderCancellation(params: {
   }
 
   const gateway = resolveOrderCancellationGateway(order);
+  const orderStatus = String(order.status || "").toLowerCase();
+  const isPaid = orderStatus === "paid" || orderStatus === "approved";
 
-  if (gateway === "mercadopago") {
-    const paymentId = order.idPayMP?.toString();
-    if (!paymentId) {
-      throw new Error("La orden no tiene un pago de Mercado Pago asociado");
+  let refunded = false;
+  let refundError: string | undefined;
+
+  // Reembolso best-effort: la orden se cancela aunque fallen credenciales/API.
+  if (isPaid && gateway !== "manual") {
+    try {
+      if (gateway === "mercadopago") {
+        const paymentId = order.idPayMP?.toString();
+        if (!paymentId) {
+          throw new Error(
+            "La orden no tiene un pago de Mercado Pago asociado para reembolso",
+          );
+        }
+        await refundMercadoPagoPayment(paymentId);
+        refunded = true;
+      } else if (gateway === "openpay") {
+        await refundOpenPayCharge(idOrder);
+        refunded = true;
+      }
+    } catch (error) {
+      refundError = extractErrorMessage(error);
+      console.error(
+        `[client-cancel] Reembolso falló orden ${idOrder} gateway=${gateway}:`,
+        refundError,
+      );
     }
-    await refundMercadoPagoPayment(paymentId);
-  } else if (gateway === "openpay") {
-    await refundOpenPayCharge(idOrder);
   }
 
   await markOrderCancelledLocally(idOrder, userId, {
@@ -201,6 +221,8 @@ export async function executeOrderCancellation(params: {
     status: "cancelado" as const,
     gateway,
     cancelReason: trimmedReason,
+    ...(gateway === "manual" ? {} : { refunded }),
+    ...(refundError ? { refundError, reason: "refund_failed" as const } : {}),
   };
 }
 
@@ -264,15 +286,30 @@ export async function executeAdminOrderCancellation(params: {
   const gateway = resolveOrderCancellationGateway(order);
   const isPaid = orderStatus === "paid" || orderStatus === "approved";
 
-  if (isPaid) {
-    if (gateway === "mercadopago") {
-      const paymentId = order.idPayMP?.toString();
-      if (!paymentId) {
-        throw new Error("La orden no tiene un pago de Mercado Pago asociado");
+  let refunded = false;
+  let refundError: string | undefined;
+
+  if (isPaid && gateway !== "manual") {
+    try {
+      if (gateway === "mercadopago") {
+        const paymentId = order.idPayMP?.toString();
+        if (!paymentId) {
+          throw new Error(
+            "La orden no tiene un pago de Mercado Pago asociado para reembolso",
+          );
+        }
+        await refundMercadoPagoPayment(paymentId);
+        refunded = true;
+      } else if (gateway === "openpay") {
+        await refundOpenPayCharge(idOrder);
+        refunded = true;
       }
-      await refundMercadoPagoPayment(paymentId);
-    } else if (gateway === "openpay") {
-      await refundOpenPayCharge(idOrder);
+    } catch (error) {
+      refundError = extractErrorMessage(error);
+      console.error(
+        `[admin-cancel] Reembolso falló orden ${idOrder} gateway=${gateway}:`,
+        refundError,
+      );
     }
   }
 
@@ -293,6 +330,8 @@ export async function executeAdminOrderCancellation(params: {
     gateway,
     cancelReason,
     manualOverride,
+    ...(gateway === "manual" ? {} : { refunded }),
+    ...(refundError ? { refundError, reason: "refund_failed" as const } : {}),
   };
 }
 
