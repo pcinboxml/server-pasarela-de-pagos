@@ -1,5 +1,8 @@
 import { prisma } from "../db/prismaClient";
-import { sendCustomerEmailWithResend } from "../config/resend";
+import {
+  sendCustomerEmailWithResend,
+  type CustomerEmailAttachment,
+} from "../config/resend";
 import { cacheSetNx } from "../infra/redis/cache.util";
 import { escapeHtml } from "../templates/emailTheme";
 import {
@@ -12,6 +15,11 @@ import {
   type DeliveryEmailShippingInfo,
   type DeliveryEmailStatus,
 } from "../templates/deliveryStatusEmail";
+import { generateShippingGuidePdfBase64 } from "./techsmart/guide-pdf.service";
+import {
+  isCourierShippingMethod,
+  resolveTrackingNumber,
+} from "../utils/courier-shipping.util";
 
 const DEDUP_TTL_SEC = 60 * 60 * 24 * 30;
 const memoryDedup = new Map<string, number>();
@@ -149,19 +157,19 @@ function buildDedupeKey(
   status: DeliveryEmailStatus,
   orderId: number,
   idShipment?: number | null,
+  idSale?: number | null,
   source: "auto" | "admin" = "auto",
 ): string {
   if (source === "admin") {
     return `delivery-email:admin:order:${orderId}:${status}`;
   }
-  if (status === "procesando" || status === "entregado" || status === "cancelado") {
-    return `delivery-email:order:${orderId}:${status}`;
+  if (idSale != null && Number.isFinite(Number(idSale))) {
+    return `delivery-email:order:${orderId}:sale:${Number(idSale)}:${status}`;
   }
-  const shipmentPart =
-    idShipment != null && Number.isFinite(Number(idShipment))
-      ? Number(idShipment)
-      : "all";
-  return `delivery-email:order:${orderId}:shipment:${shipmentPart}:${status}`;
+  if (idShipment != null && Number.isFinite(Number(idShipment))) {
+    return `delivery-email:order:${orderId}:shipment:${Number(idShipment)}:${status}`;
+  }
+  return `delivery-email:order:${orderId}:${status}`;
 }
 
 async function shouldSendEmail(dedupeKey: string): Promise<boolean> {
@@ -176,18 +184,6 @@ async function shouldSendEmail(dedupeKey: string): Promise<boolean> {
   }
   memoryDedup.set(dedupeKey, now);
   return true;
-}
-
-async function loadBranchName(storeId: unknown): Promise<string> {
-  const numericId = Number(storeId);
-  if (!Number.isFinite(numericId) || numericId <= 0) return "";
-
-  const branch = await prisma.branches.findFirst({
-    where: { idBranche: BigInt(numericId) },
-    select: { name: true },
-  });
-
-  return String(branch?.name || "").trim();
 }
 
 async function isOrderFullyDelivered(orderId: number): Promise<boolean> {
@@ -225,7 +221,6 @@ async function buildShippingInfoForShipment(
   const methodKey = method.toLowerCase();
   const carrier = shippingMethodLabel(method);
   const isPickup = methodKey === "sucursal" || methodKey === "sucursalext";
-  const branchName = isPickup ? await loadBranchName(shipment.storeId) : "";
 
   const addressText = formatDeliveryAddress(shipment.addresses ?? null);
   const addressHtml =
@@ -243,11 +238,6 @@ async function buildShippingInfoForShipment(
   return {
     carrier,
     recipientName,
-    ...(branchName
-      ? { destinationLabel: branchName }
-      : isPickup
-        ? { destinationLabel: "PCinBOX-León" }
-        : {}),
     ...(shipment.trackingNumber
       ? { trackingNumber: String(shipment.trackingNumber) }
       : {}),
@@ -278,8 +268,8 @@ function resolveShipmentForSale(
 
 /**
  * Punto de entrada para correos de estatus de entrega.
- * - `entregado`: solo cuando todos los productos de la orden están entregados.
- * - `enviado` / `disponible`: por bloque de envío (`idShipment`).
+ * - Con `idSale` / `idShipment`: correo acotado a ese producto/envío.
+ * - Sin scope: `entregado` solo cuando toda la orden física está entregada.
  */
 export async function notifyDeliveryStatusEmail(
   params: NotifyDeliveryStatusParams,
@@ -294,7 +284,17 @@ export async function notifyDeliveryStatusEmail(
     return;
   }
 
-  if (source !== "admin" && status === "entregado") {
+  const saleFilterId =
+    params.idSale != null && Number.isFinite(Number(params.idSale))
+      ? Number(params.idSale)
+      : null;
+  const shipmentFilterId =
+    params.idShipment != null && Number.isFinite(Number(params.idShipment))
+      ? Number(params.idShipment)
+      : null;
+  const isScoped = saleFilterId != null || shipmentFilterId != null;
+
+  if (source !== "admin" && status === "entregado" && !isScoped) {
     const fullyDelivered = await isOrderFullyDelivered(orderId);
     if (!fullyDelivered) {
       console.log(
@@ -307,7 +307,8 @@ export async function notifyDeliveryStatusEmail(
   const dedupeKey = buildDedupeKey(
     status,
     orderId,
-    params.idShipment,
+    shipmentFilterId,
+    saleFilterId,
     source,
   );
   if (!params.force) {
@@ -387,20 +388,44 @@ export async function notifyDeliveryStatusEmail(
     return;
   }
 
-  const shipmentFilterId =
-    source === "admin"
-      ? null
-      : params.idShipment != null && Number.isFinite(Number(params.idShipment))
-        ? Number(params.idShipment)
-        : null;
+  const techsmartGuides = await prisma.techsmart_guides.findMany({
+    where: { idOrder: BigInt(orderId) },
+    select: {
+      idSale: true,
+      guiaPedido: true,
+      internalGuideNumber: true,
+      nombrePaqueteria: true,
+    },
+  });
+  const guideBySaleId = new Map<number, (typeof techsmartGuides)[number]>();
+  for (const guide of techsmartGuides) {
+    guideBySaleId.set(Number(guide.idSale), guide);
+  }
 
-  const salesForEmail =
-    shipmentFilterId != null &&
-    (status === "enviado" || status === "disponible")
-      ? physicalSales.filter(
-          (sale) => Number(sale.shipmentId) === shipmentFilterId,
-        )
-      : physicalSales;
+  let salesForEmail = physicalSales;
+
+  if (source !== "admin") {
+    if (saleFilterId != null) {
+      salesForEmail = physicalSales.filter(
+        (sale) => Number(sale.idSale) === saleFilterId,
+      );
+    } else if (shipmentFilterId != null) {
+      const orderShipments = order.shipments as ShipmentLike[];
+      const siblingIds = [...orderShipments]
+        .map((item) => Number(item.idShipment))
+        .filter((id) => Number.isFinite(id))
+        .sort((a, b) => a - b);
+      const isPrimary =
+        siblingIds.length > 0 && siblingIds[0] === shipmentFilterId;
+
+      salesForEmail = physicalSales.filter((sale) => {
+        if (Number(sale.shipmentId) === shipmentFilterId) return true;
+        if (isPrimary && sale.shipmentId == null) return true;
+        const linked = resolveShipmentForSale(sale, orderShipments);
+        return Number(linked?.idShipment) === shipmentFilterId;
+      });
+    }
+  }
 
   if (!salesForEmail.length) {
     const message = "No hay productos físicos para este correo de estatus.";
@@ -452,12 +477,43 @@ export async function notifyDeliveryStatusEmail(
   });
 
   const shipmentBlocks: DeliveryEmailShipmentBlock[] = [];
+  const guideAttachments = new Map<string, CustomerEmailAttachment>();
+
   for (let index = 0; index < groupList.length; index += 1) {
     const group = groupList[index];
     if (!group) continue;
 
-    const products = group.sales.map((sale) =>
-      mapSaleToEmailProduct({
+    const methodRaw =
+      group.shipment?.shipping_method ||
+      group.sales[0]?.shipments?.shipping_method;
+    const isCourier = isCourierShippingMethod(methodRaw);
+
+    const saleGuideCandidates = group.sales.map((sale) => {
+      const guide = guideBySaleId.get(Number(sale.idSale));
+      return resolveTrackingNumber(
+        guide?.guiaPedido,
+        guide?.internalGuideNumber,
+      );
+    });
+
+    const blockTracking = isCourier
+      ? resolveTrackingNumber(
+          group.shipment?.trackingNumber,
+          ...saleGuideCandidates,
+        )
+      : "";
+
+    const products = group.sales.map((sale) => {
+      const guide = guideBySaleId.get(Number(sale.idSale));
+      const saleTracking = isCourier
+        ? resolveTrackingNumber(
+            guide?.guiaPedido,
+            guide?.internalGuideNumber,
+            group.shipment?.trackingNumber,
+          )
+        : "";
+
+      return mapSaleToEmailProduct({
         quantity: sale.quantity,
         total: sale.total,
         shipStatus: resolveLineShipStatus({
@@ -472,13 +528,11 @@ export async function notifyDeliveryStatusEmail(
             undefined,
         }),
         products: sale.products,
-      }),
-    );
+        ...(saleTracking ? { meta: `Guía: ${saleTracking}` } : {}),
+      });
+    });
 
-    const methodLabel = shippingMethodLabel(
-      group.shipment?.shipping_method ||
-        group.sales[0]?.shipments?.shipping_method,
-    );
+    const methodLabel = shippingMethodLabel(methodRaw);
     const title =
       group.idShipment != null
         ? groupList.length > 1
@@ -493,11 +547,43 @@ export async function notifyDeliveryStatusEmail(
       shippingInfo = await buildShippingInfoForShipment(
         {
           ...group.shipment,
+          ...(blockTracking
+            ? { trackingNumber: blockTracking }
+            : group.shipment.trackingNumber
+              ? { trackingNumber: String(group.shipment.trackingNumber) }
+              : {}),
           shippingCost: moneyOrZero(group.shipment.shippingCost),
           insuranceCost: moneyOrZero(group.shipment.insuranceCost),
         },
         customerName,
       );
+    } else if (blockTracking) {
+      shippingInfo = {
+        carrier: methodLabel,
+        recipientName: customerName,
+        trackingNumber: blockTracking,
+      };
+    }
+
+    if (blockTracking && !guideAttachments.has(blockTracking)) {
+      try {
+        const pdfBase64 = await generateShippingGuidePdfBase64({
+          trackingNumber: blockTracking,
+          orderId,
+          carrier: methodLabel,
+          recipientName: customerName,
+        });
+        guideAttachments.set(blockTracking, {
+          filename: `guia-${blockTracking}.pdf`,
+          contentBase64: pdfBase64,
+          contentType: "application/pdf",
+        });
+      } catch (error) {
+        console.warn(
+          `[delivery-email] No se pudo generar PDF guía ${blockTracking}:`,
+          error instanceof Error ? error.message : error,
+        );
+      }
     }
 
     shipmentBlocks.push({
@@ -517,8 +603,8 @@ export async function notifyDeliveryStatusEmail(
       status === "entregado"
         ? "Ver mis compras"
         : status === "disponible"
-          ? "Ver detalle del pedido"
-          : "Rastrea tu pedido",
+          ? "Ver detalle de la orden"
+          : "Rastrea tu orden",
   });
 
   const textLines = [
@@ -564,10 +650,11 @@ export async function notifyDeliveryStatusEmail(
     subject: deliveryStatusSubject(status, orderId),
     text: textLines.join("\n"),
     html,
+    attachments: [...guideAttachments.values()],
   });
 
   console.log(
-    `[delivery-email] ${status} enviado a ${email} (orden ${orderId}, bloques=${shipmentBlocks.length}, resendId=${result.id || "n/a"})`,
+    `[delivery-email] ${status} enviado a ${email} (orden ${orderId}, bloques=${shipmentBlocks.length}, sale=${saleFilterId ?? "n/a"}, shipment=${shipmentFilterId ?? "n/a"}, guias=${guideAttachments.size}, resendId=${result.id || "n/a"})`,
   );
 }
 

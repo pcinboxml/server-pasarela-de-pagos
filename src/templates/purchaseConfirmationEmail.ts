@@ -40,8 +40,8 @@ export const PURCHASE_CONFIRMATION_EMAIL_TEMPLATE = `<!DOCTYPE html>
                 <h2 style="margin:0 0 12px 0;color:#222222;">¡Hola, {{{NAME}}}!</h2>
                 <p style="margin:0 0 10px 0;line-height:24px;color:#555555;">
                   Recibimos tu pago correctamente. Gracias por confiar en
-                  <b>PCInbox</b>. Aquí tienes el resumen de tu pedido
-                  <b>#{{{ORDER_ID}}}</b>.
+                  <b>PCInbox</b>. Aquí tienes el resumen de tu
+                  <b>Orden #{{{ORDER_ID}}}</b>.
                 </p>
                 <p style="margin:0;line-height:22px;color:#777777;font-size:14px;">
                   Método de pago: <b>{{{PAY_METHOD}}}</b>
@@ -88,7 +88,7 @@ export const PURCHASE_CONFIRMATION_EMAIL_TEMPLATE = `<!DOCTYPE html>
 
             <tr>
               <td align="center" style="padding:0 30px 28px 30px;font-size:13px;line-height:20px;color:#777777;">
-                Si tienes dudas sobre tu pedido, responde este correo o contáctanos desde
+                Si tienes dudas sobre tu orden, responde este correo o contáctanos desde
                 <a href="https://www.pcinbox.com.mx" style="color:#bb3d4b;text-decoration:none;">pcinbox.com.mx</a>.
               </td>
             </tr>
@@ -122,6 +122,8 @@ export type PurchaseEmailProductRow = {
   unitPrice: number;
   lineTotal: number;
   imageUrl: string;
+  /** Guía de paquetería (si aplica). */
+  trackingNumber?: string;
 };
 
 export type PurchaseEmailShippingRow = {
@@ -130,6 +132,8 @@ export type PurchaseEmailShippingRow = {
   insuranceCost: number;
   /** Dirección de entrega del bloque (si aplica). */
   addressText?: string;
+  /** Número de guía cuando el método es paquetería. */
+  trackingNumber?: string;
 };
 
 const FALLBACK_IMAGE =
@@ -223,6 +227,10 @@ function buildProductRowsHtml(products: PurchaseEmailProductRow[]): string {
       const qty = Math.max(1, Number(product.quantity) || 1);
       const unit = formatMxn(product.unitPrice);
       const line = formatMxn(product.lineTotal);
+      const tracking = String(product.trackingNumber || "").trim();
+      const trackingHtml = tracking
+        ? `<div style="margin-top:4px;font-size:12px;color:#bb3d4b;font-weight:bold;line-height:18px;">Guía: ${escapeHtml(tracking)}</div>`
+        : "";
 
       return `<tr>
   <td style="padding:12px 8px;border-bottom:1px solid #f0f0f0;vertical-align:middle;">
@@ -231,6 +239,7 @@ function buildProductRowsHtml(products: PurchaseEmailProductRow[]): string {
   <td style="padding:12px 8px;border-bottom:1px solid #f0f0f0;font-size:13px;color:#333333;vertical-align:middle;">
     <div style="font-weight:bold;line-height:18px;">${name}</div>
     <div style="margin-top:4px;font-size:12px;color:#888888;">${unit} c/u</div>
+    ${trackingHtml}
   </td>
   <td align="center" style="padding:12px 8px;border-bottom:1px solid #f0f0f0;font-size:13px;color:#555555;vertical-align:middle;">${qty}</td>
   <td align="right" style="padding:12px 8px;border-bottom:1px solid #f0f0f0;font-size:13px;color:#222222;font-weight:bold;vertical-align:middle;">${line}</td>
@@ -257,8 +266,12 @@ function buildShippingBlockHtml(
     const shippingCost = Math.max(0, Number(row.shippingCost) || 0);
     const insuranceCost = Math.max(0, Number(row.insuranceCost) || 0);
     const addressText = String(row.addressText || "").trim();
+    const tracking = String(row.trackingNumber || "").trim();
     const addressHtml = addressText
       ? `<div style="margin-top:4px;font-size:12px;color:#888888;line-height:18px;">${escapeHtml(addressText)}</div>`
+      : "";
+    const trackingHtml = tracking
+      ? `<div style="margin-top:6px;font-size:12px;color:#bb3d4b;font-weight:bold;line-height:18px;">Número de guía: ${escapeHtml(tracking)}</div>`
       : "";
 
     if (shippingCost > 0) {
@@ -266,6 +279,7 @@ function buildShippingBlockHtml(
   <td style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
     <div>${label}</div>
     ${addressHtml}
+    ${trackingHtml}
   </td>
   <td align="right" style="padding:8px 0;font-size:13px;color:#333333;font-weight:bold;vertical-align:top;">${formatMxn(shippingCost)}</td>
 </tr>`);
@@ -274,14 +288,15 @@ function buildShippingBlockHtml(
   <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
     <div>${label}</div>
     ${addressHtml}
+    ${trackingHtml}
   </td>
 </tr>`);
-    } else if (addressHtml) {
-      // Método sin costo listado, pero sí dirección (caso raro / $0).
+    } else if (addressHtml || trackingHtml) {
       parts.push(`<tr>
   <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
     <div>${label}</div>
     ${addressHtml}
+    ${trackingHtml}
   </td>
 </tr>`);
     }

@@ -16,7 +16,6 @@ import {
   EMAIL_TEXT_MUTED,
   EMAIL_TEXT_PRIMARY,
   escapeHtml,
-  resolveBoxIconUrl,
   resolveClientBaseUrl,
 } from "./emailTheme";
 
@@ -57,47 +56,48 @@ export type DeliveryEmailShipmentBlock = {
 };
 
 const TIMELINE_STEPS = [
-  "Pedido",
+  "Orden",
   "Pagado",
   "Procesando",
   "En tránsito",
   "Entregado",
 ] as const;
 
-const TIMELINE_INACTIVE = "#cccccc";
-const TIMELINE_CONNECTOR_IDLE = "#e0e0e0";
+const TIMELINE_INACTIVE = "#d1d5db";
+const TIMELINE_CONNECTOR_IDLE = "#e5e7eb";
+const TIMELINE_LABEL_IDLE = "#9ca3af";
 
 export function deliveryStatusBannerTitle(status: DeliveryEmailStatus): string {
   switch (status) {
     case "procesando":
-      return "Tu pedido está en proceso — PCInbox";
+      return "Tu orden está en proceso — PCInbox";
     case "disponible":
-      return "Tu pedido está disponible — PCInbox";
+      return "Tu orden está disponible — PCInbox";
     case "enviado":
-      return "Tu pedido está en tránsito — PCInbox";
+      return "Tu orden está en tránsito — PCInbox";
     case "entregado":
       return "Tu paquete ha sido entregado — PCInbox";
     case "cancelado":
-      return "Tu pedido fue cancelado — PCInbox";
+      return "Tu orden fue cancelada — PCInbox";
     default:
-      return "Actualización de tu pedido — PCInbox";
+      return "Actualización de tu orden — PCInbox";
   }
 }
 
 export function deliveryStatusHeadline(status: DeliveryEmailStatus): string {
   switch (status) {
     case "procesando":
-      return "Tu pedido está en proceso de embarque";
+      return "Tu orden está en proceso de embarque";
     case "disponible":
-      return "Tu pedido está disponible para recoger";
+      return "Tu orden está disponible para recoger";
     case "enviado":
-      return "Tu pedido se encuentra en tránsito";
+      return "Tu orden se encuentra en tránsito";
     case "entregado":
       return "Tu paquete ha sido entregado";
     case "cancelado":
-      return "Tu pedido fue cancelado";
+      return "Tu orden fue cancelada";
     default:
-      return "Actualización de tu pedido";
+      return "Actualización de tu orden";
   }
 }
 
@@ -110,7 +110,7 @@ export function deliveryStatusLabel(status: DeliveryEmailStatus): string {
     case "enviado":
       return "En tránsito";
     case "entregado":
-      return "Pedido entregado";
+      return "Orden entregada";
     case "cancelado":
       return "Cancelado";
     default:
@@ -125,17 +125,17 @@ export function deliveryStatusSubject(
   const id = String(orderId);
   switch (status) {
     case "procesando":
-      return `Tu pedido está en proceso de embarque — Pedido #${id} | PCInbox`;
+      return `Tu orden está en proceso de embarque — Orden #${id} | PCInbox`;
     case "disponible":
-      return `Tu pedido está disponible — Pedido #${id} | PCInbox`;
+      return `Tu orden está disponible — Orden #${id} | PCInbox`;
     case "enviado":
-      return `Tu pedido está en tránsito — Pedido #${id} | PCInbox`;
+      return `Tu orden está en tránsito — Orden #${id} | PCInbox`;
     case "entregado":
-      return `Tu paquete ha sido entregado — Pedido #${id} | PCInbox`;
+      return `Tu paquete ha sido entregado — Orden #${id} | PCInbox`;
     case "cancelado":
-      return `Tu pedido fue cancelado — Pedido #${id} | PCInbox`;
+      return `Tu orden fue cancelada — Orden #${id} | PCInbox`;
     default:
-      return `Actualización de tu pedido #${id} | PCInbox`;
+      return `Actualización de tu orden #${id} | PCInbox`;
   }
 }
 
@@ -153,10 +153,7 @@ function getTimelineActiveStep(status: DeliveryEmailStatus): number {
   }
 }
 
-function buildTimelineHtml(
-  status: DeliveryEmailStatus,
-  boxIconUrl: string,
-): string {
+function buildTimelineHtml(status: DeliveryEmailStatus): string {
   if (status === "cancelado") return "";
 
   const activeStep = getTimelineActiveStep(status);
@@ -166,55 +163,79 @@ function buildTimelineHtml(
   }
 
   const stepCount = stepLabels.length;
-  const columnWidth = Math.floor(100 / stepCount);
+  const nodeWidthPct = 14;
+  const connectorWidthPct = Math.max(
+    1,
+    Math.floor((100 - nodeWidthPct * stepCount) / Math.max(1, stepCount - 1)),
+  );
 
-  const columns = stepLabels
-    .map((label, index) => {
-      const stepNumber = index + 1;
-      const isDone = stepNumber <= activeStep;
-      const isActive = stepNumber === activeStep;
-      const bg = isDone ? EMAIL_BRAND_COLOR : TIMELINE_INACTIVE;
-      const leftLine =
-        index > 0
-          ? activeStep >= index
-            ? EMAIL_BRAND_COLOR
-            : TIMELINE_CONNECTOR_IDLE
-          : "transparent";
-      const rightLine =
-        index < stepCount - 1
-          ? activeStep > index
-            ? EMAIL_BRAND_COLOR
-            : TIMELINE_CONNECTOR_IDLE
-          : "transparent";
+  const progressRowCells: string[] = [];
+  const labelRowCells: string[] = [];
 
-      return `<td width="${columnWidth}%" align="center" valign="top" style="padding:0 4px;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+  for (let index = 0; index < stepCount; index += 1) {
+    const stepNumber = index + 1;
+    const isDone = stepNumber < activeStep;
+    const isActive = stepNumber === activeStep;
+    const isReached = stepNumber <= activeStep;
+
+    const nodeBg = isReached ? EMAIL_BRAND_COLOR : "#ffffff";
+    const nodeBorder = isReached ? EMAIL_BRAND_COLOR : TIMELINE_INACTIVE;
+    const nodeFg = isReached ? "#ffffff" : TIMELINE_LABEL_IDLE;
+    const nodeText = isDone ? "&#10003;" : String(stepNumber);
+
+    progressRowCells.push(`<td width="${nodeWidthPct}%" align="center" valign="middle" style="padding:0;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 auto;">
     <tr>
-      <td height="4" style="background:${leftLine};font-size:0;line-height:0;">&nbsp;</td>
-      <td width="36" align="center" valign="middle" style="padding:0 4px;">
-        <div style="width:32px;height:32px;border-radius:50%;background:${bg};margin:0 auto;border:2px solid ${bg};text-align:center;line-height:28px;">
-          <img src="${escapeHtml(boxIconUrl)}" alt="" width="16" height="16" style="display:inline-block;border:0;object-fit:contain;vertical-align:middle;" />
-        </div>
+      <td align="center" valign="middle" width="28" height="28" bgcolor="${nodeBg}" style="width:28px;height:28px;background-color:${nodeBg};border:2px solid ${nodeBorder};border-radius:14px;color:${nodeFg};font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700;line-height:28px;text-align:center;">
+        ${nodeText}
       </td>
-      <td height="4" style="background:${rightLine};font-size:0;line-height:0;">&nbsp;</td>
     </tr>
   </table>
-  <div style="margin-top:10px;min-height:28px;font-size:10px;line-height:13px;color:${isDone ? EMAIL_BRAND_COLOR : EMAIL_TEXT_FOOTER};font-weight:${isActive ? "700" : "500"};text-align:center;">
-    ${escapeHtml(label)}
-  </div>
-</td>`;
-    })
-    .join("");
+</td>`);
+
+    const labelColor = isActive
+      ? EMAIL_BRAND_COLOR
+      : isReached
+        ? "#374151"
+        : TIMELINE_LABEL_IDLE;
+    const labelWeight = isActive ? "700" : "600";
+    labelRowCells.push(`<td width="${nodeWidthPct}%" align="center" valign="top" style="padding:10px 2px 0 2px;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;color:${labelColor};font-weight:${labelWeight};">
+  ${escapeHtml(stepLabels[index] || "")}
+</td>`);
+
+    if (index < stepCount - 1) {
+      const connectorColor =
+        activeStep > stepNumber ? EMAIL_BRAND_COLOR : TIMELINE_CONNECTOR_IDLE;
+      // border-top (no height+background): evita barras gordas en Outlook/Gmail.
+      progressRowCells.push(`<td width="${connectorWidthPct}%" align="center" valign="middle" style="padding:0 2px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+    <tr>
+      <td style="border-top:2px solid ${connectorColor};font-size:0;line-height:0;height:0;mso-line-height-rule:exactly;">&nbsp;</td>
+    </tr>
+  </table>
+</td>`);
+      labelRowCells.push(
+        `<td width="${connectorWidthPct}%" style="padding:0;font-size:0;line-height:0;">&nbsp;</td>`,
+      );
+    }
+  }
 
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background-color:${EMAIL_SURFACE};border:1px solid ${EMAIL_BORDER_SOFT};border-radius:12px;">
   <tr>
-    <td style="padding:18px 16px 14px 16px;">
-      <div style="font-size:12px;color:${EMAIL_TEXT_MUTED};margin-bottom:6px;">Estatus del pedido</div>
-      <div style="font-size:16px;font-weight:bold;color:${EMAIL_BRAND_COLOR};margin-bottom:16px;">
+    <td style="padding:20px 16px 18px 16px;">
+      <div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:${EMAIL_TEXT_MUTED};margin:0 0 6px 0;font-weight:700;">
+        Estatus de la orden
+      </div>
+      <div style="font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:bold;color:${EMAIL_TEXT_PRIMARY};margin:0 0 20px 0;">
         ${escapeHtml(deliveryStatusLabel(status))}
       </div>
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;table-layout:fixed;">
-        <tr>${columns}</tr>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;width:100%;">
+        <tr>
+          ${progressRowCells.join("\n")}
+        </tr>
+        <tr>
+          ${labelRowCells.join("\n")}
+        </tr>
       </table>
     </td>
   </tr>
@@ -267,8 +288,8 @@ function buildProductsSectionHtml(
     procesando: "Productos en proceso de embarque",
     disponible: "Productos disponibles",
     enviado: "Productos en tránsito",
-    entregado: "Contenido del pedido",
-    cancelado: "Productos del pedido",
+    entregado: "Contenido de la orden",
+    cancelado: "Productos de la orden",
   };
 
   const productCount = products.reduce(
@@ -308,10 +329,6 @@ function buildShippingInfoHtml(info?: DeliveryEmailShippingInfo): string {
 
   pushRow("Método de envío", info.carrier);
   pushRow("Destinatario", info.recipientName);
-  pushRow("Sucursal / destino", info.destinationLabel);
-  if (info.trackingNumber) {
-    pushRow("Número de guía", info.trackingNumber);
-  }
   if (info.addressHtml) {
     rows.push(`<tr>
   <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">Dirección de entrega</td>
@@ -328,7 +345,20 @@ function buildShippingInfoHtml(info?: DeliveryEmailShippingInfo): string {
     pushRow("Seguro de envío", formatMxn(insuranceCost));
   }
 
-  if (!rows.length) return "";
+  const tracking = String(info.trackingNumber || "").trim();
+  const trackingBanner = tracking
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 0 12px 0;background-color:#fff7f8;border:1px solid #f0d4d8;border-radius:10px;">
+  <tr>
+    <td style="padding:12px 14px;">
+      <div style="font-size:11px;letter-spacing:0.04em;text-transform:uppercase;color:${EMAIL_TEXT_MUTED};font-weight:700;margin-bottom:4px;">Número de guía</div>
+      <div style="font-size:16px;font-weight:bold;color:${EMAIL_BRAND_COLOR};letter-spacing:0.02em;word-break:break-all;">${escapeHtml(tracking)}</div>
+      <div style="margin-top:4px;font-size:12px;color:${EMAIL_TEXT_FOOTER};">Úsala para rastrear tu paquete. El PDF de la guía va adjunto cuando está disponible.</div>
+    </td>
+  </tr>
+</table>`
+    : "";
+
+  if (!rows.length && !trackingBanner) return "";
 
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:12px;">
   <tr>
@@ -336,6 +366,7 @@ function buildShippingInfoHtml(info?: DeliveryEmailShippingInfo): string {
       Datos de este envío
     </td>
   </tr>
+  ${trackingBanner ? `<tr><td colspan="2">${trackingBanner}</td></tr>` : ""}
   ${rows.join("\n")}
 </table>`;
 }
@@ -385,11 +416,11 @@ function resolveIntroText(
     case "entregado":
       return "Gracias por comprar en PCInbox. Esperamos que disfrutes tus productos.";
     case "disponible":
-      return "Tu pedido ya está listo. Puedes pasar a recogerlo en la sucursal indicada.";
+      return "Tu orden ya está lista. Puedes pasar a recogerla en la sucursal indicada.";
     case "cancelado":
-      return "Lamentamos informarte que tu pedido fue cancelado. Si tienes dudas, contáctanos.";
+      return "Lamentamos informarte que tu orden fue cancelada. Si tienes dudas, contáctanos.";
     default:
-      return "Te compartimos la actualización de tu pedido.";
+      return "Te compartimos la actualización de tu orden.";
   }
 }
 
@@ -410,11 +441,10 @@ export function buildDeliveryStatusHtml(params: {
   hasDigitalLicenses?: boolean;
 }): string {
   const status = params.status;
-  const boxIconUrl = resolveBoxIconUrl();
   const clientBaseUrl = resolveClientBaseUrl();
   const headline = deliveryStatusHeadline(status);
   const bannerTitle = deliveryStatusBannerTitle(status);
-  const timeline = buildTimelineHtml(status, boxIconUrl);
+  const timeline = buildTimelineHtml(status);
   const intro = resolveIntroText(status, params.introHtml);
   const safeName = escapeHtml(params.customerName || "cliente");
   const safeOrderId = escapeHtml(String(params.orderId));
@@ -442,7 +472,7 @@ export function buildDeliveryStatusHtml(params: {
     blocks.length > 1
       ? `<tr>
   <td style="padding:0 24px 10px 24px;font-size:13px;line-height:20px;color:${EMAIL_TEXT_MUTED};">
-    Tu pedido tiene <strong>${blocks.length} envíos</strong>. Cada bloque muestra solo los productos y datos de ese envío para evitar confusiones.
+    Tu orden tiene <strong>${blocks.length} envíos</strong>. Cada bloque muestra solo los productos y datos de ese envío para evitar confusiones.
   </td>
 </tr>`
       : "";
@@ -453,7 +483,7 @@ export function buildDeliveryStatusHtml(params: {
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background-color:#f8f5ff;border:1px solid #e9d5ff;border-radius:10px;">
       <tr>
         <td style="padding:12px 14px;font-size:13px;line-height:20px;color:#5b21b6;">
-          <strong>Licencias digitales:</strong> si tu pedido incluye Windows, Office o antivirus,
+          <strong>Licencias digitales:</strong> si tu orden incluye Windows, Office o antivirus,
           las claves de activación llegan en un <strong>correo aparte</strong> cuando estén listas.
           Este mensaje solo aplica a productos físicos y envíos.
         </td>
@@ -500,7 +530,7 @@ export function buildDeliveryStatusHtml(params: {
                   ¡Hola, <b>${safeName}</b>! ${escapeHtml(intro)}
                 </p>
                 <p style="margin:0;line-height:22px;color:${EMAIL_TEXT_MUTED};font-size:14px;">
-                  Pedido <b>#${safeOrderId}</b>
+                  <b>Orden #${safeOrderId}</b>
                 </p>
               </td>
             </tr>
@@ -523,7 +553,7 @@ export function buildDeliveryStatusHtml(params: {
 
             <tr>
               <td align="center" style="padding:0 30px 28px 30px;font-size:13px;line-height:20px;color:${EMAIL_TEXT_MUTED};">
-                Si tienes dudas sobre tu pedido, responde este correo o contáctanos desde
+                Si tienes dudas sobre tu orden, responde este correo o contáctanos desde
                 <a href="${escapeHtml(clientBaseUrl)}" style="color:${EMAIL_BRAND_COLOR};text-decoration:none;">pcinbox.com.mx</a>.
               </td>
             </tr>

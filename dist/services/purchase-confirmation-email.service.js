@@ -139,7 +139,7 @@ async function sendPurchaseConfirmationEmail(orderId) {
     });
     const textLines = [
         `¡Hola, ${customerName}!`,
-        `Gracias por tu compra en PCInbox. Pedido #${order.idOrder}.`,
+        `Gracias por tu compra en PCInbox. Orden #${order.idOrder}.`,
         "",
         `Productos (${products.reduce((n, p) => n + p.quantity, 0)}):`,
         ...products.map((p) => `- ${p.name} x${p.quantity} — ${(0, purchaseConfirmationEmail_1.formatMxn)(p.lineTotal)}`),
@@ -165,7 +165,7 @@ async function sendPurchaseConfirmationEmail(orderId) {
     textLines.push("", `Subtotal: ${(0, purchaseConfirmationEmail_1.formatMxn)(productsSubtotal)}`, shippingTotal > 0 ? `Envío/seguros: ${(0, purchaseConfirmationEmail_1.formatMxn)(shippingTotal)}` : "", `Total pagado: ${(0, purchaseConfirmationEmail_1.formatMxn)(grandTotal)}`);
     const result = await (0, resend_1.sendCustomerEmailWithResend)({
         to: email,
-        subject: `Gracias por tu compra — Pedido #${order.idOrder} | PCInbox`,
+        subject: `Gracias por tu compra — Orden #${order.idOrder} | PCInbox`,
         text: textLines.filter(Boolean).join("\n"),
         html,
     });

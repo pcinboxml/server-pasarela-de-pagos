@@ -27,7 +27,11 @@ export function getDeliveryEmailDebounceMs(): number {
 function buildRedisKey(
   orderId: number,
   idShipment?: number | null,
+  idSale?: number | null,
 ): string {
+  if (idSale != null && Number.isFinite(Number(idSale))) {
+    return `delivery-email:debounce:${orderId}:sale:${Number(idSale)}`;
+  }
   const shipmentPart =
     idShipment != null && Number.isFinite(Number(idShipment))
       ? Number(idShipment)
@@ -68,7 +72,7 @@ export async function scheduleDebouncedDeliveryEmail(
     return;
   }
 
-  const redisKey = buildRedisKey(orderId, idShipment);
+  const redisKey = buildRedisKey(orderId, idShipment, idSale);
   const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const pending: PendingDeliveryEmail = {
     orderId,
