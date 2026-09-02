@@ -1451,7 +1451,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
     });
     const isPrimaryShipment =
       siblingShipments.length > 0 &&
-      Number(siblingShipments[0].idShipment) === shipmentIdNum;
+      Number(siblingShipments[0]?.idShipment) === shipmentIdNum;
 
     const salesWhere = isPrimaryShipment
       ? {
