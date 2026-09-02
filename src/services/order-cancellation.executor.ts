@@ -238,3 +238,95 @@ export async function executeAdminOrderCancellation(params: {
     manualOverride,
   };
 }
+
+/**
+ * Si todas las líneas de la orden están en shipStatus `cancelado`,
+ * cancela la orden y solicita reembolso según el método de pago
+ * (Mercado Pago / OpenPay / manual en sucursal).
+ */
+export async function maybeCancelOrderWhenAllProductsCancelled(
+  orderId: number,
+): Promise<{
+  cancelled: boolean;
+  gateway?: OrderCancellationGateway;
+  reason?: string;
+  error?: string;
+}> {
+  const idOrder = Number(orderId);
+  if (!Number.isFinite(idOrder) || idOrder <= 0) {
+    return { cancelled: false, reason: "invalid_order" };
+  }
+
+  const order = await prisma.order.findFirst({
+    where: { idOrder },
+    include: {
+      sales: { select: { idSale: true, shipStatus: true } },
+    },
+  });
+
+  if (!order) {
+    return { cancelled: false, reason: "not_found" };
+  }
+
+  const orderStatus = String(order.status || "").toLowerCase();
+  if (orderStatus === "cancelled" || orderStatus === "refunded") {
+    return { cancelled: false, reason: "already_cancelled" };
+  }
+
+  const sales = order.sales || [];
+  if (!sales.length) {
+    return { cancelled: false, reason: "no_sales" };
+  }
+
+  const allCancelled = sales.every(
+    (sale) =>
+      String(sale.shipStatus || "")
+        .trim()
+        .toLowerCase() === "cancelado",
+  );
+  if (!allCancelled) {
+    return { cancelled: false, reason: "not_all_cancelled" };
+  }
+
+  const userId = Number(order.userId);
+  if (!Number.isFinite(userId) || userId <= 0) {
+    return { cancelled: false, reason: "no_user" };
+  }
+
+  const gateway = resolveOrderCancellationGateway(order);
+  const isPaid = orderStatus === "paid" || orderStatus === "approved";
+
+  try {
+    if (isPaid) {
+      if (gateway === "mercadopago") {
+        const paymentId = order.idPayMP?.toString();
+        if (!paymentId) {
+          throw new Error(
+            "La orden no tiene un pago de Mercado Pago asociado para reembolso",
+          );
+        }
+        await refundMercadoPagoPayment(paymentId);
+      } else if (gateway === "openpay") {
+        await refundOpenPayCharge(idOrder);
+      }
+      // manual (efectivo / transferencia / oxxo): reembolso operativo en sucursal
+    }
+
+    await markOrderCancelledLocally(idOrder, userId, {
+      cancelReason:
+        "Cancelación automática: todos los productos en estatus cancelado",
+      manualOverride: true,
+    });
+
+    console.info(
+      `[auto-cancel] order=${idOrder} gateway=${gateway} paid=${isPaid} sales=${sales.length}`,
+    );
+
+    return { cancelled: true, gateway };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Error al auto-cancelar orden";
+    console.error(`[auto-cancel] Falló orden ${idOrder}:`, message);
+    return { cancelled: false, reason: "refund_failed", error: message };
+  }
+}

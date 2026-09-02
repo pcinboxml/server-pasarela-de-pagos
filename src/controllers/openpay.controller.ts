@@ -20,6 +20,7 @@ import {
   shouldProcessWebhookEvent,
 } from "../services/webhook-dedup.service";
 import { scheduleDebouncedDeliveryEmail } from "../services/delivery-email-debounce.service";
+import { maybeCancelOrderWhenAllProductsCancelled } from "../services/order-cancellation.executor";
 import path from "path";
 import fs from "fs";
 import ejs from "ejs";
@@ -1404,15 +1405,34 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
       });
 
+      let orderAutoCancel: Awaited<
+        ReturnType<typeof maybeCancelOrderWhenAllProductsCancelled>
+      > | null = null;
+      if (String(status).trim().toLowerCase() === "cancelado") {
+        orderAutoCancel = await maybeCancelOrderWhenAllProductsCancelled(
+          Number(sale.orderId),
+        );
+      }
+
       return res.status(200).json({
         ok: true,
-        message: "Estatus actualizado",
+        message: orderAutoCancel?.cancelled
+          ? "Estatus actualizado; orden cancelada y reembolso procesado"
+          : "Estatus actualizado",
         data: {
           data: {
             idSale: Number(idSale),
             idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
             idOrder: Number(sale.orderId),
             status,
+            ...(orderAutoCancel
+              ? {
+                  orderCancelled: orderAutoCancel.cancelled,
+                  orderCancelGateway: orderAutoCancel.gateway ?? null,
+                  orderCancelReason: orderAutoCancel.reason ?? null,
+                  orderCancelError: orderAutoCancel.error ?? null,
+                }
+              : {}),
           },
         },
       });
@@ -1495,9 +1515,20 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       idShipment: shipmentIdNum,
     });
 
+    let orderAutoCancel: Awaited<
+      ReturnType<typeof maybeCancelOrderWhenAllProductsCancelled>
+    > | null = null;
+    if (String(status).trim().toLowerCase() === "cancelado") {
+      orderAutoCancel = await maybeCancelOrderWhenAllProductsCancelled(
+        orderIdNum,
+      );
+    }
+
     return res.status(200).json({
       ok: true,
-      message: "Estatus actualizado",
+      message: orderAutoCancel?.cancelled
+        ? "Estatus actualizado; orden cancelada y reembolso procesado"
+        : "Estatus actualizado",
       data: {
         data: {
           idShipment: shipmentIdNum,
@@ -1505,6 +1536,14 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
           status,
           idSales: updatedSaleIds,
           updatedSalesCount: salesUpdate.count,
+          ...(orderAutoCancel
+            ? {
+                orderCancelled: orderAutoCancel.cancelled,
+                orderCancelGateway: orderAutoCancel.gateway ?? null,
+                orderCancelReason: orderAutoCancel.reason ?? null,
+                orderCancelError: orderAutoCancel.error ?? null,
+              }
+            : {}),
         },
       },
     });
