@@ -163,12 +163,13 @@ export function resolveProductImageUrl(imageUrl: unknown): string {
 }
 
 export function shippingMethodLabel(method: string | null | undefined): string {
-  switch (String(method || "").trim()) {
+  switch (String(method || "").trim().toLowerCase()) {
     case "sucursal":
+    case "sucursalext":
       return "Recoger en sucursal";
     case "digital":
       return "Entrega digital (licencia)";
-    case "envioLeon":
+    case "envioleon":
       return "Envío personalizado (León)";
     case "paqueteexpress":
       return "Paquete Express";

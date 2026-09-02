@@ -45,6 +45,15 @@ export type DeliveryEmailShippingInfo = {
   destinationLabel?: string;
   addressHtml?: string;
   trackingNumber?: string;
+  shippingCost?: number;
+  insuranceCost?: number;
+};
+
+/** Un bloque = un envío (shipment) con sus productos y datos. */
+export type DeliveryEmailShipmentBlock = {
+  title: string;
+  products: DeliveryEmailProductRow[];
+  shippingInfo?: DeliveryEmailShippingInfo;
 };
 
 const TIMELINE_STEPS = [
@@ -156,38 +165,56 @@ function buildTimelineHtml(
     stepLabels[2] = "Disponible";
   }
 
-  const circles = stepLabels
+  const stepCount = stepLabels.length;
+  const columnWidth = Math.floor(100 / stepCount);
+
+  const columns = stepLabels
     .map((label, index) => {
       const stepNumber = index + 1;
       const isDone = stepNumber <= activeStep;
+      const isActive = stepNumber === activeStep;
       const bg = isDone ? EMAIL_BRAND_COLOR : TIMELINE_INACTIVE;
-      const connector =
-        index < stepLabels.length - 1
-          ? `<td style="width:18%;padding:0 2px;vertical-align:middle;">
-              <div style="height:4px;border-radius:2px;background:${stepNumber < activeStep ? EMAIL_BRAND_COLOR : TIMELINE_CONNECTOR_IDLE};"></div>
-            </td>`
-          : "";
+      const leftLine =
+        index > 0
+          ? activeStep >= index
+            ? EMAIL_BRAND_COLOR
+            : TIMELINE_CONNECTOR_IDLE
+          : "transparent";
+      const rightLine =
+        index < stepCount - 1
+          ? activeStep > index
+            ? EMAIL_BRAND_COLOR
+            : TIMELINE_CONNECTOR_IDLE
+          : "transparent";
 
-      return `<td align="center" style="width:14%;vertical-align:top;padding:0 2px;">
-        <div style="width:34px;height:34px;border-radius:50%;background:${bg};margin:0 auto 8px auto;border:2px solid ${bg};text-align:center;line-height:30px;">
-          <img src="${escapeHtml(boxIconUrl)}" alt="" width="18" height="18" style="display:inline-block;border:0;object-fit:contain;vertical-align:middle;" />
+      return `<td width="${columnWidth}%" align="center" valign="top" style="padding:0 4px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+    <tr>
+      <td height="4" style="background:${leftLine};font-size:0;line-height:0;">&nbsp;</td>
+      <td width="36" align="center" valign="middle" style="padding:0 4px;">
+        <div style="width:32px;height:32px;border-radius:50%;background:${bg};margin:0 auto;border:2px solid ${bg};text-align:center;line-height:28px;">
+          <img src="${escapeHtml(boxIconUrl)}" alt="" width="16" height="16" style="display:inline-block;border:0;object-fit:contain;vertical-align:middle;" />
         </div>
-        <div style="font-size:11px;line-height:14px;color:${isDone ? EMAIL_BRAND_COLOR : EMAIL_TEXT_FOOTER};font-weight:${isDone && stepNumber === activeStep ? "700" : "500"};">
-          ${escapeHtml(label)}
-        </div>
-      </td>${connector}`;
+      </td>
+      <td height="4" style="background:${rightLine};font-size:0;line-height:0;">&nbsp;</td>
+    </tr>
+  </table>
+  <div style="margin-top:10px;min-height:28px;font-size:10px;line-height:13px;color:${isDone ? EMAIL_BRAND_COLOR : EMAIL_TEXT_FOOTER};font-weight:${isActive ? "700" : "500"};text-align:center;">
+    ${escapeHtml(label)}
+  </div>
+</td>`;
     })
     .join("");
 
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background-color:${EMAIL_SURFACE};border:1px solid ${EMAIL_BORDER_SOFT};border-radius:12px;">
   <tr>
-    <td style="padding:16px 18px;">
+    <td style="padding:18px 16px 14px 16px;">
       <div style="font-size:12px;color:${EMAIL_TEXT_MUTED};margin-bottom:6px;">Estatus del pedido</div>
-      <div style="font-size:16px;font-weight:bold;color:${EMAIL_BRAND_COLOR};margin-bottom:14px;">
+      <div style="font-size:16px;font-weight:bold;color:${EMAIL_BRAND_COLOR};margin-bottom:16px;">
         ${escapeHtml(deliveryStatusLabel(status))}
       </div>
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
-        <tr>${circles}</tr>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;table-layout:fixed;">
+        <tr>${columns}</tr>
       </table>
     </td>
   </tr>
@@ -234,6 +261,7 @@ function buildProductRowsHtml(products: DeliveryEmailProductRow[]): string {
 function buildProductsSectionHtml(
   status: DeliveryEmailStatus,
   products: DeliveryEmailProductRow[],
+  sectionTitle?: string,
 ): string {
   const titles: Record<DeliveryEmailStatus, string> = {
     procesando: "Productos en proceso de embarque",
@@ -247,11 +275,12 @@ function buildProductsSectionHtml(
     (sum, product) => sum + Math.max(1, Number(product.quantity) || 1),
     0,
   );
+  const heading = sectionTitle || `${titles[status]} (${productCount})`;
 
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
   <tr>
     <td colspan="4" style="padding:0 0 10px 0;font-size:15px;font-weight:bold;color:${EMAIL_TEXT_PRIMARY};">
-      ${escapeHtml(titles[status])} (${productCount})
+      ${escapeHtml(heading)}
     </td>
   </tr>
   <tr style="background-color:${EMAIL_SURFACE};">
@@ -277,33 +306,69 @@ function buildShippingInfoHtml(info?: DeliveryEmailShippingInfo): string {
 </tr>`);
   };
 
-  pushRow("Enviado por", info.carrier);
+  pushRow("Método de envío", info.carrier);
   pushRow("Destinatario", info.recipientName);
-  pushRow("Empresa destino", info.destinationLabel);
+  pushRow("Sucursal / destino", info.destinationLabel);
   if (info.trackingNumber) {
     pushRow("Número de guía", info.trackingNumber);
   }
   if (info.addressHtml) {
     rows.push(`<tr>
-  <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">Dirección</td>
+  <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">Dirección de entrega</td>
   <td style="padding:8px 0;font-size:13px;color:#333333;line-height:20px;vertical-align:top;">${info.addressHtml}</td>
 </tr>`);
   }
 
+  const shippingCost = Math.max(0, Number(info.shippingCost) || 0);
+  const insuranceCost = Math.max(0, Number(info.insuranceCost) || 0);
+  if (shippingCost > 0) {
+    pushRow("Costo de envío", formatMxn(shippingCost));
+  }
+  if (insuranceCost > 0) {
+    pushRow("Seguro de envío", formatMxn(insuranceCost));
+  }
+
   if (!rows.length) return "";
 
-  return `<tr>
-  <td style="padding:8px 24px 8px 24px;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
-      <tr>
-        <td colspan="2" style="padding:0 0 8px 0;font-size:15px;font-weight:bold;color:${EMAIL_TEXT_PRIMARY};">
-          Datos de envío
-        </td>
-      </tr>
-      ${rows.join("\n")}
-    </table>
-  </td>
-</tr>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:12px;">
+  <tr>
+    <td colspan="2" style="padding:0 0 8px 0;font-size:14px;font-weight:bold;color:${EMAIL_TEXT_PRIMARY};">
+      Datos de este envío
+    </td>
+  </tr>
+  ${rows.join("\n")}
+</table>`;
+}
+
+function buildShipmentBlockHtml(
+  status: DeliveryEmailStatus,
+  block: DeliveryEmailShipmentBlock,
+  index: number,
+  totalBlocks: number,
+): string {
+  const productCount = block.products.reduce(
+    (sum, product) => sum + Math.max(1, Number(product.quantity) || 1),
+    0,
+  );
+  const title =
+    block.title ||
+    (totalBlocks > 1 ? `Envío ${index + 1}` : "Envío");
+  const sectionTitle = `${title} · ${productCount} producto${productCount === 1 ? "" : "s"}`;
+  const productsHtml = buildProductsSectionHtml(
+    status,
+    block.products,
+    sectionTitle,
+  );
+  const shippingHtml = buildShippingInfoHtml(block.shippingInfo);
+
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;border:1px solid ${EMAIL_BORDER_SOFT};border-radius:12px;overflow:hidden;margin:0 0 14px 0;">
+  <tr>
+    <td style="padding:14px 14px 16px 14px;background-color:${EMAIL_CARD_BG};">
+      ${productsHtml}
+      ${shippingHtml}
+    </td>
+  </tr>
+</table>`;
 }
 
 function resolveIntroText(
@@ -333,10 +398,16 @@ export function buildDeliveryStatusHtml(params: {
   orderId: number | string;
   status: DeliveryEmailStatus;
   introHtml?: string;
-  products: DeliveryEmailProductRow[];
+  /** @deprecated Preferir `shipmentBlocks` para evitar mezclar envíos. */
+  products?: DeliveryEmailProductRow[];
+  /** @deprecated Preferir `shipmentBlocks`. */
   shippingInfo?: DeliveryEmailShippingInfo;
+  /** Bloques por envío: productos + dirección + costos de ese shipment. */
+  shipmentBlocks?: DeliveryEmailShipmentBlock[];
   ctaHref?: string;
   ctaLabel?: string;
+  /** Si la orden también tiene licencias digitales (correo aparte). */
+  hasDigitalLicenses?: boolean;
 }): string {
   const status = params.status;
   const boxIconUrl = resolveBoxIconUrl();
@@ -344,11 +415,53 @@ export function buildDeliveryStatusHtml(params: {
   const headline = deliveryStatusHeadline(status);
   const bannerTitle = deliveryStatusBannerTitle(status);
   const timeline = buildTimelineHtml(status, boxIconUrl);
-  const productsBlock = buildProductsSectionHtml(status, params.products);
-  const shippingBlock = buildShippingInfoHtml(params.shippingInfo);
   const intro = resolveIntroText(status, params.introHtml);
   const safeName = escapeHtml(params.customerName || "cliente");
   const safeOrderId = escapeHtml(String(params.orderId));
+
+  const blocks: DeliveryEmailShipmentBlock[] =
+    Array.isArray(params.shipmentBlocks) && params.shipmentBlocks.length
+      ? params.shipmentBlocks
+      : [
+          {
+            title: "Envío",
+            products: Array.isArray(params.products) ? params.products : [],
+            ...(params.shippingInfo
+              ? { shippingInfo: params.shippingInfo }
+              : {}),
+          },
+        ];
+
+  const blocksHtml = blocks
+    .map((block, index) =>
+      buildShipmentBlockHtml(status, block, index, blocks.length),
+    )
+    .join("\n");
+
+  const multiBlockNote =
+    blocks.length > 1
+      ? `<tr>
+  <td style="padding:0 24px 10px 24px;font-size:13px;line-height:20px;color:${EMAIL_TEXT_MUTED};">
+    Tu pedido tiene <strong>${blocks.length} envíos</strong>. Cada bloque muestra solo los productos y datos de ese envío para evitar confusiones.
+  </td>
+</tr>`
+      : "";
+
+  const digitalNote = params.hasDigitalLicenses
+    ? `<tr>
+  <td style="padding:0 24px 12px 24px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background-color:#f8f5ff;border:1px solid #e9d5ff;border-radius:10px;">
+      <tr>
+        <td style="padding:12px 14px;font-size:13px;line-height:20px;color:#5b21b6;">
+          <strong>Licencias digitales:</strong> si tu pedido incluye Windows, Office o antivirus,
+          las claves de activación llegan en un <strong>correo aparte</strong> cuando estén listas.
+          Este mensaje solo aplica a productos físicos y envíos.
+        </td>
+      </tr>
+    </table>
+  </td>
+</tr>`
+    : "";
 
   const ctaHref =
     params.ctaHref || `${clientBaseUrl}/historial-de-compras`;
@@ -398,13 +511,15 @@ export function buildDeliveryStatusHtml(params: {
                 : ""
             }
 
+            ${multiBlockNote}
+
             <tr>
               <td style="padding:18px 24px 8px 24px;">
-                ${productsBlock}
+                ${blocksHtml}
               </td>
             </tr>
 
-            ${shippingBlock}
+            ${digitalNote}
 
             <tr>
               <td align="center" style="padding:0 30px 28px 30px;font-size:13px;line-height:20px;color:${EMAIL_TEXT_MUTED};">

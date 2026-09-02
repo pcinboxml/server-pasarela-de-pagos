@@ -1,13 +1,16 @@
 import { prisma } from "../db/prismaClient";
 import { sendCustomerEmailWithResend } from "../config/resend";
 import { cacheSetNx } from "../infra/redis/cache.util";
+import { escapeHtml } from "../templates/emailTheme";
 import {
   buildDeliveryStatusHtml,
   deliveryStatusSubject,
+  formatMxn,
   mapSaleToEmailProduct,
   shippingMethodLabel,
-  type DeliveryEmailStatus,
+  type DeliveryEmailShipmentBlock,
   type DeliveryEmailShippingInfo,
+  type DeliveryEmailStatus,
 } from "../templates/deliveryStatusEmail";
 
 const DEDUP_TTL_SEC = 60 * 60 * 24 * 30;
@@ -25,6 +28,17 @@ type AddressLike = {
   phone1?: string | null;
   phone2?: string | null;
 } | null;
+
+type ShipmentLike = {
+  idShipment?: bigint | number | null;
+  shipping_method?: string | null;
+  trackingNumber?: string | null;
+  storeId?: number | null;
+  shippingCost?: unknown;
+  insuranceCost?: unknown;
+  status?: string | null;
+  addresses?: AddressLike;
+};
 
 export type NotifyDeliveryStatusParams = {
   orderId: number;
@@ -59,7 +73,23 @@ function isDigitalLicenseProduct(params: {
 }): boolean {
   const licenseType = String(params.licenseType || "").trim().toLowerCase();
   const shippingMethod = String(params.shippingMethod || "").trim().toLowerCase();
-  return licenseType === "digital" || shippingMethod === "digital";
+  return (
+    licenseType === "digital" ||
+    licenseType === "windows" ||
+    licenseType === "antivirus" ||
+    licenseType === "office" ||
+    shippingMethod === "digital"
+  );
+}
+
+function isDigitalSale(sale: {
+  products?: { licenseType?: string | null } | null;
+  shipments?: { shipping_method?: string | null } | null;
+}): boolean {
+  return isDigitalLicenseProduct({
+    licenseType: sale.products?.licenseType,
+    shippingMethod: sale.shipments?.shipping_method,
+  });
 }
 
 function resolveLineShipStatus(params: {
@@ -188,37 +218,62 @@ async function isOrderFullyDelivered(orderId: number): Promise<boolean> {
 }
 
 async function buildShippingInfoForShipment(
-  shipment: {
-    shipping_method?: string | null;
-    trackingNumber?: string | null;
-    storeId?: number | null;
-    addresses?: AddressLike;
-  },
+  shipment: ShipmentLike,
   recipientName: string,
 ): Promise<DeliveryEmailShippingInfo> {
   const method = String(shipment.shipping_method || "").trim();
+  const methodKey = method.toLowerCase();
   const carrier = shippingMethodLabel(method);
-  const branchName =
-    method === "sucursal" ? await loadBranchName(shipment.storeId) : "";
+  const isPickup = methodKey === "sucursal" || methodKey === "sucursalext";
+  const branchName = isPickup ? await loadBranchName(shipment.storeId) : "";
 
   const addressText = formatDeliveryAddress(shipment.addresses ?? null);
-  const addressHtml = addressText
-    ? addressText
-        .split(" · ")
-        .map((part) => part.trim())
-        .filter(Boolean)
-        .join("<br />")
-    : "";
+  const addressHtml =
+    !isPickup && addressText
+      ? addressText
+          .split(" · ")
+          .map((part) => escapeHtml(part.trim()))
+          .filter(Boolean)
+          .join("<br />")
+      : "";
+
+  const shippingCost = Math.max(0, Number(shipment.shippingCost) || 0);
+  const insuranceCost = Math.max(0, Number(shipment.insuranceCost) || 0);
 
   return {
     carrier,
     recipientName,
-    ...(branchName ? { destinationLabel: branchName } : {}),
+    ...(branchName
+      ? { destinationLabel: branchName }
+      : isPickup
+        ? { destinationLabel: "PCinBOX-León" }
+        : {}),
     ...(shipment.trackingNumber
-      ? { trackingNumber: shipment.trackingNumber }
+      ? { trackingNumber: String(shipment.trackingNumber) }
       : {}),
     ...(addressHtml ? { addressHtml } : {}),
+    ...(shippingCost > 0 ? { shippingCost } : {}),
+    ...(insuranceCost > 0 ? { insuranceCost } : {}),
   };
+}
+
+function moneyOrZero(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function resolveShipmentForSale(
+  sale: { shipmentId?: bigint | number | null; shipments?: ShipmentLike | null },
+  orderShipments: ShipmentLike[],
+): ShipmentLike | null {
+  if (sale.shipments) return sale.shipments;
+  if (sale.shipmentId != null) {
+    const found = orderShipments.find(
+      (item) => Number(item.idShipment) === Number(sale.shipmentId),
+    );
+    if (found) return found;
+  }
+  return orderShipments[0] ?? null;
 }
 
 /**
@@ -321,6 +376,17 @@ export async function notifyDeliveryStatusEmail(
     [order.users?.name, order.users?.lastname].filter(Boolean).join(" ").trim() ||
     "cliente";
 
+  const physicalSales = order.sales.filter((sale) => !isDigitalSale(sale));
+  const digitalSalesCount = order.sales.length - physicalSales.length;
+
+  if (!physicalSales.length) {
+    const message =
+      "Esta orden solo incluye licencias digitales; usa el correo de claves de activación.";
+    if (source === "admin") throw new Error(message);
+    console.log(`[delivery-email] Orden ${orderId}: ${message}`);
+    return;
+  }
+
   const shipmentFilterId =
     source === "admin"
       ? null
@@ -331,50 +397,122 @@ export async function notifyDeliveryStatusEmail(
   const salesForEmail =
     shipmentFilterId != null &&
     (status === "enviado" || status === "disponible")
-      ? order.sales.filter(
+      ? physicalSales.filter(
           (sale) => Number(sale.shipmentId) === shipmentFilterId,
         )
-      : order.sales;
+      : physicalSales;
 
-  const products = salesForEmail.map((sale) =>
-    mapSaleToEmailProduct({
-      quantity: sale.quantity,
-      total: sale.total,
-      shipStatus: resolveLineShipStatus({
-        licenseType: sale.products?.licenseType,
-        shippingMethod: sale.shipments?.shipping_method,
-        licenseDeliveredAt: sale.licenseDeliveredAt,
-        saleShipStatus: sale.shipStatus,
-        shipmentStatus: sale.shipments?.status,
+  if (!salesForEmail.length) {
+    const message = "No hay productos físicos para este correo de estatus.";
+    if (source === "admin") throw new Error(message);
+    console.log(`[delivery-email] Orden ${orderId}: ${message}`);
+    return;
+  }
+
+  // Agrupar por shipment para que dirección/costos no se mezclen entre bloques.
+  const groups = new Map<
+    string,
+    {
+      idShipment: number | null;
+      shipment: ShipmentLike | null;
+      sales: typeof salesForEmail;
+    }
+  >();
+
+  for (const sale of salesForEmail) {
+    const shipment = resolveShipmentForSale(sale, order.shipments);
+    const idShipment =
+      shipment?.idShipment != null
+        ? Number(shipment.idShipment)
+        : sale.shipmentId != null
+          ? Number(sale.shipmentId)
+          : null;
+    const key =
+      idShipment != null && Number.isFinite(idShipment)
+        ? `shipment-${idShipment}`
+        : "orphan";
+
+    const existing = groups.get(key);
+    if (existing) {
+      existing.sales.push(sale);
+      if (!existing.shipment && shipment) existing.shipment = shipment;
+      continue;
+    }
+    groups.set(key, {
+      idShipment,
+      shipment,
+      sales: [sale],
+    });
+  }
+
+  const groupList = [...groups.values()].sort((a, b) => {
+    const aId = a.idShipment ?? Number.MAX_SAFE_INTEGER;
+    const bId = b.idShipment ?? Number.MAX_SAFE_INTEGER;
+    return aId - bId;
+  });
+
+  const shipmentBlocks: DeliveryEmailShipmentBlock[] = [];
+  for (let index = 0; index < groupList.length; index += 1) {
+    const group = groupList[index];
+    if (!group) continue;
+
+    const products = group.sales.map((sale) =>
+      mapSaleToEmailProduct({
+        quantity: sale.quantity,
+        total: sale.total,
+        shipStatus: resolveLineShipStatus({
+          licenseType: sale.products?.licenseType,
+          shippingMethod:
+            sale.shipments?.shipping_method ?? group.shipment?.shipping_method,
+          licenseDeliveredAt: sale.licenseDeliveredAt,
+          saleShipStatus: sale.shipStatus,
+          shipmentStatus:
+            (sale.shipments as ShipmentLike | null | undefined)?.status ??
+            group.shipment?.status ??
+            undefined,
+        }),
+        products: sale.products,
       }),
-      products: sale.products,
-    }),
-  );
+    );
 
-  let shippingInfo: DeliveryEmailShippingInfo | undefined;
-  if (status === "enviado" || status === "disponible") {
-    const shipment =
-      (shipmentFilterId != null
-        ? order.shipments.find(
-            (item) => Number(item.idShipment) === shipmentFilterId,
-          )
-        : order.shipments.find((item) => item.trackingNumber) ||
-          order.shipments[0]) || salesForEmail[0]?.shipments;
+    const methodLabel = shippingMethodLabel(
+      group.shipment?.shipping_method ||
+        group.sales[0]?.shipments?.shipping_method,
+    );
+    const title =
+      group.idShipment != null
+        ? groupList.length > 1
+          ? `Envío #${group.idShipment} · ${methodLabel}`
+          : methodLabel
+        : groupList.length > 1
+          ? `Envío ${index + 1} · ${methodLabel}`
+          : methodLabel;
 
-    if (shipment) {
+    let shippingInfo: DeliveryEmailShippingInfo | undefined;
+    if (group.shipment) {
       shippingInfo = await buildShippingInfoForShipment(
-        shipment,
+        {
+          ...group.shipment,
+          shippingCost: moneyOrZero(group.shipment.shippingCost),
+          insuranceCost: moneyOrZero(group.shipment.insuranceCost),
+        },
         customerName,
       );
     }
+
+    shipmentBlocks.push({
+      title,
+      products,
+      ...(shippingInfo ? { shippingInfo } : {}),
+    });
   }
 
   const html = buildDeliveryStatusHtml({
     customerName,
     orderId,
     status,
-    products,
-    ...(shippingInfo ? { shippingInfo } : {}),
+    shipmentBlocks,
+    hasDigitalLicenses: digitalSalesCount > 0,
     ctaLabel:
       status === "entregado"
         ? "Ver mis compras"
@@ -387,17 +525,38 @@ export async function notifyDeliveryStatusEmail(
     `Hola, ${customerName}.`,
     deliveryStatusSubject(status, orderId),
     "",
-    ...products.map((product) => `- ${product.quantity}x ${product.name}`),
   ];
 
-  if (shippingInfo?.trackingNumber) {
-    textLines.push("", `Guía: ${shippingInfo.trackingNumber}`);
-  }
-  if (shippingInfo?.addressHtml) {
-    textLines.push(
-      "",
-      `Dirección: ${shippingInfo.addressHtml.replace(/<br \/>/g, ", ")}`,
-    );
+  for (const block of shipmentBlocks) {
+    textLines.push(block.title);
+    for (const product of block.products) {
+      textLines.push(`- ${product.quantity}x ${product.name}`);
+    }
+    if (block.shippingInfo?.trackingNumber) {
+      textLines.push(`Guía: ${block.shippingInfo.trackingNumber}`);
+    }
+    if (block.shippingInfo?.addressHtml) {
+      textLines.push(
+        `Dirección: ${block.shippingInfo.addressHtml.replace(/<br \/>/g, ", ")}`,
+      );
+    }
+    if (
+      block.shippingInfo?.shippingCost != null &&
+      block.shippingInfo.shippingCost > 0
+    ) {
+      textLines.push(
+        `Costo de envío: ${formatMxn(block.shippingInfo.shippingCost)}`,
+      );
+    }
+    if (
+      block.shippingInfo?.insuranceCost != null &&
+      block.shippingInfo.insuranceCost > 0
+    ) {
+      textLines.push(
+        `Seguro: ${formatMxn(block.shippingInfo.insuranceCost)}`,
+      );
+    }
+    textLines.push("");
   }
 
   const result = await sendCustomerEmailWithResend({
@@ -408,7 +567,7 @@ export async function notifyDeliveryStatusEmail(
   });
 
   console.log(
-    `[delivery-email] ${status} enviado a ${email} (orden ${orderId}, resendId=${result.id || "n/a"})`,
+    `[delivery-email] ${status} enviado a ${email} (orden ${orderId}, bloques=${shipmentBlocks.length}, resendId=${result.id || "n/a"})`,
   );
 }
 

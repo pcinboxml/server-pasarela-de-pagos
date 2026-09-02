@@ -1420,9 +1420,10 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       });
     }
 
+    const shipmentIdNum = Number(idShipment);
     const slcShipment = await prisma.shipments.findFirst({
       where: {
-        idShipment: Number(idShipment),
+        idShipment: shipmentIdNum,
       },
       include: {
         order: {
@@ -1439,39 +1440,62 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       });
     }
 
-    await prisma.$transaction([
+    const orderIdNum = Number(slcShipment.orderId);
+
+    // En admin, sales sin shipmentId se agrupan bajo el primer envío de la orden.
+    // Si este es ese envío, también sincronizamos esos productos.
+    const siblingShipments = await prisma.shipments.findMany({
+      where: { orderId: orderIdNum },
+      select: { idShipment: true },
+      orderBy: { idShipment: "asc" },
+    });
+    const isPrimaryShipment =
+      siblingShipments.length > 0 &&
+      Number(siblingShipments[0].idShipment) === shipmentIdNum;
+
+    const salesWhere = isPrimaryShipment
+      ? {
+          orderId: orderIdNum,
+          OR: [{ shipmentId: shipmentIdNum }, { shipmentId: null }],
+        }
+      : {
+          orderId: orderIdNum,
+          shipmentId: shipmentIdNum,
+        };
+
+    const [, salesUpdate] = await prisma.$transaction([
       prisma.shipments.update({
-        data: {
-          status,
-          createdAt: new Date(),
-        },
-        where: {
-          idShipment: Number(idShipment),
-        },
+        data: { status },
+        where: { idShipment: shipmentIdNum },
       }),
       prisma.sales.updateMany({
-        where: { shipmentId: Number(idShipment) },
+        where: salesWhere,
         data: { shipStatus: status },
       }),
     ]);
 
-    const targetUserId = Number(
-      slcShipment?.order?.userId ?? idUser ?? 0,
-    );
+    const updatedSales = await prisma.sales.findMany({
+      where: salesWhere,
+      select: { idSale: true },
+    });
+    const updatedSaleIds = updatedSales.map((sale) => Number(sale.idSale));
+
+    const targetUserId = Number(slcShipment?.order?.userId ?? idUser ?? 0);
 
     if (targetUserId) {
       emitToEvent(`user-${targetUserId}`, "changeStatusShipment", {
-        idShipment: Number(slcShipment?.idShipment),
-        idOrder: Number(slcShipment?.orderId),
+        idShipment: shipmentIdNum,
+        idOrder: orderIdNum,
         status,
+        idSales: updatedSaleIds,
       });
     }
 
     if (isDeliveryEmailAutoEnabled()) {
       notifyDeliveryStatusEmailFireAndForget({
-        orderId: Number(slcShipment?.orderId),
+        orderId: orderIdNum,
         status: String(status),
-        idShipment: Number(slcShipment?.idShipment),
+        idShipment: shipmentIdNum,
       });
     }
 
@@ -1480,9 +1504,11 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       message: "Estatus actualizado",
       data: {
         data: {
-          idShipment: Number(slcShipment?.idShipment),
-          idOrder: Number(slcShipment?.orderId),
-          status: status,
+          idShipment: shipmentIdNum,
+          idOrder: orderIdNum,
+          status,
+          idSales: updatedSaleIds,
+          updatedSalesCount: salesUpdate.count,
         },
       },
     });
