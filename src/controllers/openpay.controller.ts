@@ -1582,6 +1582,8 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
     });
   }
 };
+
+export const updateStatusPayByOrden = async (req: Request, res: Response) => {
   try {
     const { idOrder, status, idUser } = req.body;
 
