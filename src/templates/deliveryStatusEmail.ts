@@ -16,6 +16,7 @@ import {
   EMAIL_TEXT_MUTED,
   EMAIL_TEXT_PRIMARY,
   escapeHtml,
+  resolveBoxIconUrl,
   resolveClientBaseUrl,
 } from "./emailTheme";
 
@@ -168,26 +169,24 @@ function buildTimelineHtml(status: DeliveryEmailStatus): string {
     1,
     Math.floor((100 - nodeWidthPct * stepCount) / Math.max(1, stepCount - 1)),
   );
+  const boxIconUrl = escapeHtml(resolveBoxIconUrl());
 
   const progressRowCells: string[] = [];
   const labelRowCells: string[] = [];
 
   for (let index = 0; index < stepCount; index += 1) {
     const stepNumber = index + 1;
-    const isDone = stepNumber < activeStep;
     const isActive = stepNumber === activeStep;
     const isReached = stepNumber <= activeStep;
 
-    const nodeBg = isReached ? EMAIL_BRAND_COLOR : "#ffffff";
-    const nodeBorder = isReached ? EMAIL_BRAND_COLOR : TIMELINE_INACTIVE;
-    const nodeFg = isReached ? "#ffffff" : TIMELINE_LABEL_IDLE;
-    const nodeText = isDone ? "&#10003;" : String(stepNumber);
+    // Sin border CSS: Outlook lo pinta como cuadrado rojo. Solo fondo + cajita.
+    const nodeBg = isReached ? EMAIL_BRAND_COLOR : TIMELINE_INACTIVE;
 
     progressRowCells.push(`<td width="${nodeWidthPct}%" align="center" valign="middle" style="padding:0;">
   <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 auto;">
     <tr>
-      <td align="center" valign="middle" width="28" height="28" bgcolor="${nodeBg}" style="width:28px;height:28px;background-color:${nodeBg};border:2px solid ${nodeBorder};border-radius:14px;color:${nodeFg};font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700;line-height:28px;text-align:center;">
-        ${nodeText}
+      <td align="center" valign="middle" width="32" height="32" bgcolor="${nodeBg}" style="width:32px;height:32px;background-color:${nodeBg};border:0;border-radius:16px;text-align:center;line-height:32px;">
+        <img src="${boxIconUrl}" alt="" width="16" height="16" style="display:inline-block;border:0;outline:none;text-decoration:none;vertical-align:middle;" />
       </td>
     </tr>
   </table>
@@ -206,7 +205,6 @@ function buildTimelineHtml(status: DeliveryEmailStatus): string {
     if (index < stepCount - 1) {
       const connectorColor =
         activeStep > stepNumber ? EMAIL_BRAND_COLOR : TIMELINE_CONNECTOR_IDLE;
-      // border-top (no height+background): evita barras gordas en Outlook/Gmail.
       progressRowCells.push(`<td width="${connectorWidthPct}%" align="center" valign="middle" style="padding:0 2px;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
     <tr>
