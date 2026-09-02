@@ -438,11 +438,30 @@ function resolveIntroText(
   }
 }
 
+function buildCancelReasonHtml(cancelReason?: string | null): string {
+  const reason = String(cancelReason || "").trim();
+  if (!reason) return "";
+
+  return `<tr>
+  <td style="padding:0 24px 16px 24px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background-color:#fff7ed;border:1px solid #fed7aa;border-radius:10px;">
+      <tr>
+        <td style="padding:14px 16px;font-size:14px;line-height:22px;color:#9a3412;">
+          <strong style="display:block;margin-bottom:6px;color:#7c2d12;">Motivo de la cancelación</strong>
+          ${escapeHtml(reason)}
+        </td>
+      </tr>
+    </table>
+  </td>
+</tr>`;
+}
+
 export function buildDeliveryStatusHtml(params: {
   customerName: string;
   orderId: number | string;
   status: DeliveryEmailStatus;
   introHtml?: string;
+  cancelReason?: string | null;
   /** @deprecated Preferir `shipmentBlocks` para evitar mezclar envíos. */
   products?: DeliveryEmailProductRow[];
   /** @deprecated Preferir `shipmentBlocks`. */
@@ -462,6 +481,8 @@ export function buildDeliveryStatusHtml(params: {
   const intro = resolveIntroText(status, params.introHtml);
   const safeName = escapeHtml(params.customerName || "cliente");
   const safeOrderId = escapeHtml(String(params.orderId));
+  const cancelReasonBlock =
+    status === "cancelado" ? buildCancelReasonHtml(params.cancelReason) : "";
 
   const blocks: DeliveryEmailShipmentBlock[] =
     Array.isArray(params.shipmentBlocks) && params.shipmentBlocks.length
@@ -554,6 +575,8 @@ export function buildDeliveryStatusHtml(params: {
                 ? `<tr><td style="padding:18px 24px 0 24px;">${timeline}</td></tr>`
                 : ""
             }
+
+            ${cancelReasonBlock}
 
             ${multiBlockNote}
 

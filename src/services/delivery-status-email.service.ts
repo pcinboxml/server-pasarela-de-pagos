@@ -619,19 +619,27 @@ export async function notifyDeliveryStatusEmail(
   const useCourierCta =
     status === "enviado" && Boolean(courierTrackingUrl);
 
+  const orderCancelReason =
+    status === "cancelado"
+      ? String(order.cancelReason || "").trim() || null
+      : null;
+
   const html = buildDeliveryStatusHtml({
     customerName,
     orderId,
     status,
     shipmentBlocks,
     hasDigitalLicenses: digitalSalesCount > 0,
+    ...(orderCancelReason ? { cancelReason: orderCancelReason } : {}),
     ctaLabel: useCourierCta
       ? "Rastrear tu orden"
       : status === "entregado"
         ? "Ver mis compras"
         : status === "disponible"
           ? "Ver detalle de la orden"
-          : "Rastrear tu orden",
+          : status === "cancelado"
+            ? "Ver mis compras"
+            : "Rastrear tu orden",
     ...(useCourierCta && courierTrackingUrl
       ? { ctaHref: courierTrackingUrl }
       : {}),
@@ -642,6 +650,10 @@ export async function notifyDeliveryStatusEmail(
     deliveryStatusSubject(status, orderId),
     "",
   ];
+
+  if (orderCancelReason) {
+    textLines.push(`Motivo de la cancelación: ${orderCancelReason}`, "");
+  }
 
   for (const block of shipmentBlocks) {
     textLines.push(block.title);
