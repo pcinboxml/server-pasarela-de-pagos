@@ -17,6 +17,7 @@ import { sendEmailMailer } from "./config/nodemailer";
 import { startRetrySupplierOrdersCron } from "./cron/retry-supplier-orders.cron";
 import { closeRedisClient, redisPing } from "./infra/redis/redis.client";
 import { startPostPaymentWorker } from "./workers/post-payment.worker";
+import { startDeliveryEmailDebounceWorker } from "./workers/delivery-email-debounce.worker";
 import {
   applySecurityBaseline,
   blockMaliciousProbePaths,
@@ -117,6 +118,7 @@ server.listen(process.env.PORT, async () => {
   );
 
   await startPostPaymentWorker();
+  await startDeliveryEmailDebounceWorker();
 
   // ⏰ Iniciar el CRON de reintento de proveedores
   // DESACTIVADO TEMPORALMENTE A PETICIÓN DEL USUARIO

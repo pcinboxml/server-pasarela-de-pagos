@@ -19,8 +19,7 @@ import {
   buildOpenPayWebhookEventId,
   shouldProcessWebhookEvent,
 } from "../services/webhook-dedup.service";
-import { notifyDeliveryStatusEmailFireAndForget } from "../services/delivery-status-email.service";
-import { isDeliveryEmailAutoEnabled } from "../utils/delivery-email-auto.util";
+import { scheduleDebouncedDeliveryEmail } from "../services/delivery-email-debounce.service";
 import path from "path";
 import fs from "fs";
 import ejs from "ejs";
@@ -1397,14 +1396,13 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         });
       }
 
-      if (isDeliveryEmailAutoEnabled()) {
-        notifyDeliveryStatusEmailFireAndForget({
-          orderId: Number(sale.orderId),
-          status: String(status),
-          idSale: Number(idSale),
-          idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
-        });
-      }
+      // Correo con debounce persistente (Redis/BullMQ): un solo envío tras el último cambio.
+      void scheduleDebouncedDeliveryEmail({
+        orderId: Number(sale.orderId),
+        status: String(status),
+        idSale: Number(idSale),
+        idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
+      });
 
       return res.status(200).json({
         ok: true,
@@ -1491,13 +1489,11 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       });
     }
 
-    if (isDeliveryEmailAutoEnabled()) {
-      notifyDeliveryStatusEmailFireAndForget({
-        orderId: orderIdNum,
-        status: String(status),
-        idShipment: shipmentIdNum,
-      });
-    }
+    void scheduleDebouncedDeliveryEmail({
+      orderId: orderIdNum,
+      status: String(status),
+      idShipment: shipmentIdNum,
+    });
 
     return res.status(200).json({
       ok: true,
