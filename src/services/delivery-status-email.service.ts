@@ -225,6 +225,7 @@ async function buildShippingInfoForShipment(
   const method = String(shipment.shipping_method || "").trim();
   const carrier = shippingMethodLabel(method);
   const isPickup = isPickupShippingMethod(method);
+  const isCourier = isCourierShippingMethod(method);
 
   const addressText = formatDeliveryAddress(shipment.addresses ?? null);
   const addressHtml =
@@ -238,13 +239,14 @@ async function buildShippingInfoForShipment(
 
   const shippingCost = Math.max(0, Number(shipment.shippingCost) || 0);
   const insuranceCost = Math.max(0, Number(shipment.insuranceCost) || 0);
+  const trackingNumber = isCourier
+    ? resolveTrackingNumber(shipment.trackingNumber)
+    : "";
 
   return {
     carrier,
     recipientName,
-    ...(shipment.trackingNumber
-      ? { trackingNumber: String(shipment.trackingNumber) }
-      : {}),
+    ...(trackingNumber ? { trackingNumber } : {}),
     ...(addressHtml ? { addressHtml } : {}),
     ...(shippingCost > 0 ? { shippingCost } : {}),
     ...(insuranceCost > 0 ? { insuranceCost } : {}),
@@ -571,11 +573,8 @@ export async function notifyDeliveryStatusEmail(
       shippingInfo = await buildShippingInfoForShipment(
         {
           ...group.shipment,
-          ...(blockTracking
-            ? { trackingNumber: blockTracking }
-            : group.shipment.trackingNumber
-              ? { trackingNumber: String(group.shipment.trackingNumber) }
-              : {}),
+          // Solo paquetería (Estafeta / Paquete Express) lleva guía.
+          trackingNumber: blockTracking || null,
           shippingCost: moneyOrZero(group.shipment.shippingCost),
           insuranceCost: moneyOrZero(group.shipment.insuranceCost),
         },

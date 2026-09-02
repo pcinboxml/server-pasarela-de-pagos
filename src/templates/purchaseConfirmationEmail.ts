@@ -1,3 +1,5 @@
+import { resolveClientBaseUrl } from "./emailTheme";
+
 /**
  * Plantilla HTML — confirmación de compra PCInbox (Resend)
  *
@@ -9,6 +11,7 @@
  * {{{NAME}}} {{{ORDER_ID}}} {{{PRODUCTS_COUNT}}} {{{PRODUCTS_ROWS}}}
  * {{{SHIPPING_BLOCK}}} {{{SUBTOTAL}}} {{{SHIPPING_TOTAL_ROW}}}
  * {{{GRAND_TOTAL}}} {{{PAY_METHOD}}} {{{YEAR}}}
+ * {{{CLIENT_BASE_URL}}} {{{HISTORIAL_URL}}}
  */
 export const PURCHASE_CONFIRMATION_EMAIL_TEMPLATE = `<!DOCTYPE html>
 <html lang="es">
@@ -89,14 +92,14 @@ export const PURCHASE_CONFIRMATION_EMAIL_TEMPLATE = `<!DOCTYPE html>
             <tr>
               <td align="center" style="padding:0 30px 28px 30px;font-size:13px;line-height:20px;color:#777777;">
                 Si tienes dudas sobre tu orden, responde este correo o contáctanos desde
-                <a href="https://www.pcinbox.com.mx" style="color:#bb3d4b;text-decoration:none;">pcinbox.com.mx</a>.
+                <a href="{{{CLIENT_BASE_URL}}}" style="color:#bb3d4b;text-decoration:none;">pcinbox.com.mx</a>.
               </td>
             </tr>
 
             <tr>
               <td align="center" style="padding-bottom:30px;">
                 <a
-                  href="https://www.pcinbox.com.mx/historial-de-compras"
+                  href="{{{HISTORIAL_URL}}}"
                   style="background-color:#bb3d4b;color:#ffffff;text-decoration:none;padding:14px 28px;border-radius:8px;display:inline-block;font-size:15px;font-weight:bold;"
                 >
                   Ver mis compras
@@ -403,6 +406,10 @@ export function buildPurchaseConfirmationHtml(params: {
           return formatMxn(params.grandTotal);
         case "YEAR":
           return String(new Date().getFullYear());
+        case "CLIENT_BASE_URL":
+          return escapeHtml(resolveClientBaseUrl());
+        case "HISTORIAL_URL":
+          return escapeHtml(`${resolveClientBaseUrl()}/historial-de-compras`);
         default:
           return "";
       }

@@ -234,15 +234,6 @@ export async function sendPurchaseConfirmationEmail(
 
   const shipments = aggregateShipmentsForEmail(order.shipments || []);
 
-  // Completa guías de bloque con las de techsmart si el shipment aún no las tiene.
-  for (const row of shipments) {
-    if (row.trackingNumber) continue;
-    const matchingProduct = products.find((product) => product.trackingNumber);
-    if (matchingProduct?.trackingNumber) {
-      row.trackingNumber = matchingProduct.trackingNumber;
-    }
-  }
-
   const productsSubtotal = products.reduce(
     (sum, item) => sum + item.lineTotal,
     0,
