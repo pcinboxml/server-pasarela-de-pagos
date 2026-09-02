@@ -17,6 +17,7 @@ import {
 } from "../templates/deliveryStatusEmail";
 import { generateShippingGuidePdfBase64 } from "./techsmart/guide-pdf.service";
 import {
+  buildCourierTrackingUrl,
   isCourierShippingMethod,
   resolveTrackingNumber,
 } from "../utils/courier-shipping.util";
@@ -478,6 +479,7 @@ export async function notifyDeliveryStatusEmail(
 
   const shipmentBlocks: DeliveryEmailShipmentBlock[] = [];
   const guideAttachments = new Map<string, CustomerEmailAttachment>();
+  let courierTrackingUrl: string | null = null;
 
   for (let index = 0; index < groupList.length; index += 1) {
     const group = groupList[index];
@@ -502,6 +504,10 @@ export async function notifyDeliveryStatusEmail(
           ...saleGuideCandidates,
         )
       : "";
+
+    if (!courierTrackingUrl && blockTracking) {
+      courierTrackingUrl = buildCourierTrackingUrl(methodRaw, blockTracking);
+    }
 
     const products = group.sales.map((sale) => {
       const guide = guideBySaleId.get(Number(sale.idSale));
@@ -593,18 +599,25 @@ export async function notifyDeliveryStatusEmail(
     });
   }
 
+  const useCourierCta =
+    status === "enviado" && Boolean(courierTrackingUrl);
+
   const html = buildDeliveryStatusHtml({
     customerName,
     orderId,
     status,
     shipmentBlocks,
     hasDigitalLicenses: digitalSalesCount > 0,
-    ctaLabel:
-      status === "entregado"
+    ctaLabel: useCourierCta
+      ? "Rastrear tu orden"
+      : status === "entregado"
         ? "Ver mis compras"
         : status === "disponible"
           ? "Ver detalle de la orden"
-          : "Rastrea tu orden",
+          : "Rastrear tu orden",
+    ...(useCourierCta && courierTrackingUrl
+      ? { ctaHref: courierTrackingUrl }
+      : {}),
   });
 
   const textLines = [
@@ -642,6 +655,11 @@ export async function notifyDeliveryStatusEmail(
         `Seguro: ${formatMxn(block.shippingInfo.insuranceCost)}`,
       );
     }
+    textLines.push("");
+  }
+
+  if (useCourierCta && courierTrackingUrl) {
+    textLines.push(`Rastrear tu orden: ${courierTrackingUrl}`);
     textLines.push("");
   }
 
