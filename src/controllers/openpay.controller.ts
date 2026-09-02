@@ -854,6 +854,126 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
   }
 };
 
+/**
+ * Reconsulta cargos OpenPay por order_id y aplica el mismo flujo del webhook.
+ * Útil cuando el webhook no llegó o el server estaba caído (ej. orden queda pending).
+ */
+export const reconcileOpenPayOrder = async (req: Request, res: Response) => {
+  try {
+    const idOrder = Number(req.body?.idOrder);
+    if (!Number.isFinite(idOrder) || idOrder <= 0) {
+      return res.status(400).json({
+        ok: false,
+        message: "Falta idOrder válido",
+      });
+    }
+
+    const order = await prisma.order.findFirst({
+      where: { idOrder },
+    });
+    if (!order) {
+      return res.status(404).json({
+        ok: false,
+        message: `Orden ${idOrder} no encontrada`,
+      });
+    }
+
+    if (String(order.status || "").toLowerCase() === "paid") {
+      return res.status(200).json({
+        ok: true,
+        message: "La orden ya está pagada",
+        data: { data: { idOrder, status: "paid", reconciled: false } },
+      });
+    }
+
+    const merchantId = process.env.MERCHANT_ID_OPENPAY || "";
+    const resp = await ApiOpenPay.get(
+      `/${merchantId}/charges?order_id=${idOrder}`,
+    );
+    const charges = Array.isArray(resp.data) ? resp.data : [];
+    const charge =
+      charges.find(
+        (item: { status?: string }) =>
+          String(item.status || "").toLowerCase() === "completed",
+      ) ?? charges[0];
+
+    if (!charge?.id) {
+      return res.status(404).json({
+        ok: false,
+        message:
+          "OpenPay no devolvió cargos para esta orden. Verifica MERCHANT_ID y que el pago use order_id numérico.",
+      });
+    }
+
+    const chargeStatus = String(charge.status || "").toLowerCase();
+    const orderStatus = mapOpenPayTransactionToOrderStatus(
+      chargeStatus === "completed" ? "charge.succeeded" : "reconcile",
+      chargeStatus,
+    );
+
+    if (!orderStatus) {
+      return res.status(409).json({
+        ok: false,
+        message: `El cargo OpenPay está en estatus "${chargeStatus}" y no se puede marcar como pagado.`,
+        data: { data: { chargeId: charge.id, chargeStatus } },
+      });
+    }
+
+    const payMethod = resolveOpenPayMethod({
+      transaction: charge,
+    });
+
+    const webhookPayload: PaymentWebhookInput = {
+      provider: "openpay",
+      orderId: idOrder,
+      payMethod,
+      orderStatus,
+      paymentPlan: charge.payment_plan?.payments ?? null,
+      updatedAt: charge.operation_date || new Date(),
+      paidAmount: Number(charge.amount),
+      externalPaymentId: String(charge.id),
+      skipAmountCheck: req.body?.force === true,
+    };
+
+    const result = await processPaymentWebhook(webhookPayload);
+    emitPaymentWebhookSideEffects(result);
+
+    if (!result.processed) {
+      return res.status(409).json({
+        ok: false,
+        message:
+          result.reason === "amount_mismatch"
+            ? "El monto de OpenPay no coincide con la orden. Reintenta con force:true si es correcto."
+            : `No se aplicó el pago (reason=${result.reason || "unknown"}).`,
+        data: { data: result },
+      });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      message: "Orden reconciliada con OpenPay",
+      data: {
+        data: {
+          idOrder,
+          statusPay: result.statusPay,
+          chargeId: charge.id,
+          chargeStatus,
+          reconciled: true,
+        },
+      },
+    });
+  } catch (error: any) {
+    console.error("[reconcile] OpenPay error", error);
+    return res.status(500).json({
+      ok: false,
+      message:
+        error?.response?.data?.description ||
+        error?.message ||
+        "No se pudo reconciliar el pago OpenPay",
+    });
+  }
+};
+
 export const retryPaymentOpenPay = async (req: Request, res: Response) => {
   try {
     const { orderId, idUser, idAddress } = req.body; // El ID de la orden fallida

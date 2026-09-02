@@ -41,14 +41,36 @@ async function markOrderCancelledLocally(
       ? String(meta.cancelReason).trim()
       : null;
 
-  await prisma.order.update({
-    where: { idOrder: Number(idOrder) },
-    data: {
-      status: "cancelled",
-      updatedAt: new Date(),
-      ...(cancelReason ? { cancelReason } : {}),
-    },
-  });
+  try {
+    await prisma.order.update({
+      where: { idOrder: Number(idOrder) },
+      data: {
+        status: "cancelled",
+        updatedAt: new Date(),
+        ...(cancelReason ? { cancelReason } : {}),
+      },
+    });
+  } catch (error) {
+    const message = extractErrorMessage(error);
+    // QA sin migrate: no tumbar la cancelación si falta la columna cancelReason.
+    if (
+      cancelReason &&
+      /cancelReason|Unknown column|Unknown arg/i.test(message)
+    ) {
+      console.warn(
+        `[cancel] order=${idOrder}: no se pudo guardar cancelReason (${message}). Marcando sin motivo.`,
+      );
+      await prisma.order.update({
+        where: { idOrder: Number(idOrder) },
+        data: {
+          status: "cancelled",
+          updatedAt: new Date(),
+        },
+      });
+    } else {
+      throw error;
+    }
+  }
 
   await prisma.sales.updateMany({
     where: {
@@ -142,13 +164,22 @@ function extractErrorMessage(error: unknown): string {
 
   if (error && typeof error === "object") {
     const anyErr = error as Record<string, any>;
+    const data = anyErr.response?.data;
     const fromResponse =
-      anyErr.response?.data?.description ||
-      anyErr.response?.data?.message ||
-      anyErr.response?.data?.error_message ||
-      anyErr.response?.data?.error;
-    if (fromResponse) return String(fromResponse);
+      data?.description ||
+      data?.message ||
+      data?.error_message ||
+      data?.error ||
+      (typeof data === "string" ? data : null);
+    if (fromResponse != null && String(fromResponse).trim()) {
+      return String(fromResponse);
+    }
     if (anyErr.message) return String(anyErr.message);
+    try {
+      return JSON.stringify(error);
+    } catch {
+      /* ignore */
+    }
   }
 
   return "Error al auto-cancelar orden";

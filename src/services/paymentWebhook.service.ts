@@ -34,6 +34,8 @@ export type PaymentWebhookInput = {
   paymentPlan?: number | null | undefined;
   updatedAt?: Date | string | undefined;
   paidAmount?: number | undefined;
+  /** Reconciliación manual: no bloquear por diferencia de centavos. */
+  skipAmountCheck?: boolean;
 };
 
 export type PaymentWebhookResult = {
@@ -56,35 +58,37 @@ export function mapOpenPayTransactionToOrderStatus(
   eventType: string,
   transactionStatus: string,
 ): order_status | null {
-  if (eventType === "charge.succeeded" && transactionStatus === "completed") {
+  const type = String(eventType || "").trim().toLowerCase();
+  const status = String(transactionStatus || "").trim().toLowerCase();
+
+  if (
+    (type === "charge.succeeded" || type === "reconcile") &&
+    (status === "completed" || status === "succeeded")
+  ) {
+    return "paid";
+  }
+  // Cargo ya completed en API (sin evento): tratar como pagado.
+  if (status === "completed" && (!type || type === "charge.succeeded" || type === "reconcile")) {
     return "paid";
   }
   if (
-    eventType === "charge.failed" ||
-    eventType === "charge.rejected" ||
-    transactionStatus === "failed" ||
-    transactionStatus === "rejected"
+    type === "charge.failed" ||
+    type === "charge.rejected" ||
+    status === "failed" ||
+    status === "rejected"
   ) {
     return "rejected";
   }
-  if (
-    eventType === "charge.cancelled" ||
-    transactionStatus === "cancelled"
-  ) {
+  if (type === "charge.cancelled" || status === "cancelled") {
     return "cancelled";
   }
-  if (eventType === "charge.refunded" || transactionStatus === "refunded") {
+  if (type === "charge.refunded" || status === "refunded") {
     return "refunded";
   }
-  if (
-    eventType === "charge.charged_back" ||
-    transactionStatus === "charged_back"
-  ) {
+  if (type === "charge.charged_back" || status === "charged_back") {
     return "charged_back";
   }
-  if (
-    ["in_progress", "charge_pending", "pending"].includes(transactionStatus)
-  ) {
+  if (["in_progress", "charge_pending", "pending"].includes(status)) {
     return "payment_pending";
   }
   return null;
@@ -306,6 +310,7 @@ export async function processPaymentWebhook(
 
     if (
       isSuccessfulPayment(input.orderStatus) &&
+      !input.skipAmountCheck &&
       !amountsMatch(input.paidAmount, order.totalAmount)
     ) {
       console.error("[webhook] Monto pagado no coincide con la orden", {
