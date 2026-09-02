@@ -1351,7 +1351,14 @@ export const changeStatusShipOrdenInvitado = async (
 
 export const updateStatusShipByOrden = async (req: Request, res: Response) => {
   try {
-    const { idSale, idShipment, status, idUser, skipDeliveryEmail } = req.body;
+    const {
+      idSale,
+      idShipment,
+      status,
+      idUser,
+      skipDeliveryEmail,
+      cancelReason,
+    } = req.body;
     const shouldSkipEmail =
       skipDeliveryEmail === true ||
       skipDeliveryEmail === "true" ||
@@ -1360,6 +1367,10 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       String(status || "")
         .trim()
         .toLowerCase() === "cancelado";
+    const trimmedCancelReason =
+      cancelReason != null && String(cancelReason).trim()
+        ? String(cancelReason).trim()
+        : null;
 
     if (!idSale && !idShipment) {
       return res.status(400).json({
@@ -1372,6 +1383,13 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       return res.status(400).json({
         ok: false,
         message: "Falta status en el body json",
+      });
+    }
+
+    if (isCancelling && !trimmedCancelReason) {
+      return res.status(400).json({
+        ok: false,
+        message: "El motivo de cancelación es obligatorio",
       });
     }
 
@@ -1400,6 +1418,13 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         data: { shipStatus: status },
       });
 
+      if (isCancelling && trimmedCancelReason) {
+        await prisma.order.update({
+          where: { idOrder: Number(sale.orderId) },
+          data: { cancelReason: trimmedCancelReason, updatedAt: new Date() },
+        });
+      }
+
       const targetUserId = Number(sale.order?.userId ?? idUser ?? 0);
       if (targetUserId) {
         emitToEvent(`user-${targetUserId}`, "changeStatusShipment", {
@@ -1423,9 +1448,10 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       let orderAutoCancel: Awaited<
         ReturnType<typeof maybeCancelOrderWhenAllProductsCancelled>
       > | null = null;
-      if (String(status).trim().toLowerCase() === "cancelado") {
+      if (isCancelling) {
         orderAutoCancel = await maybeCancelOrderWhenAllProductsCancelled(
           Number(sale.orderId),
+          trimmedCancelReason,
         );
       }
 
@@ -1440,6 +1466,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
             idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
             idOrder: Number(sale.orderId),
             status,
+            cancelReason: trimmedCancelReason,
             ...(orderAutoCancel
               ? {
                   orderCancelled: orderAutoCancel.cancelled,
@@ -1511,6 +1538,13 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       }),
     ]);
 
+    if (isCancelling && trimmedCancelReason) {
+      await prisma.order.update({
+        where: { idOrder: orderIdNum },
+        data: { cancelReason: trimmedCancelReason, updatedAt: new Date() },
+      });
+    }
+
     const updatedSales = await prisma.sales.findMany({
       where: salesWhere,
       select: { idSale: true },
@@ -1539,9 +1573,10 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
     let orderAutoCancel: Awaited<
       ReturnType<typeof maybeCancelOrderWhenAllProductsCancelled>
     > | null = null;
-    if (String(status).trim().toLowerCase() === "cancelado") {
+    if (isCancelling) {
       orderAutoCancel = await maybeCancelOrderWhenAllProductsCancelled(
         orderIdNum,
+        trimmedCancelReason,
       );
     }
 
@@ -1557,6 +1592,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
           status,
           idSales: updatedSaleIds,
           updatedSalesCount: salesUpdate.count,
+          cancelReason: trimmedCancelReason,
           ...(orderAutoCancel
             ? {
                 orderCancelled: orderAutoCancel.cancelled,

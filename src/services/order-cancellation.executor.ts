@@ -36,11 +36,17 @@ async function markOrderCancelledLocally(
   userId: number,
   meta?: { cancelReason?: string; manualOverride?: boolean; adminUserId?: number },
 ) {
+  const cancelReason =
+    meta?.cancelReason != null && String(meta.cancelReason).trim()
+      ? String(meta.cancelReason).trim()
+      : null;
+
   await prisma.order.update({
     where: { idOrder: Number(idOrder) },
     data: {
       status: "cancelled",
       updatedAt: new Date(),
+      ...(cancelReason ? { cancelReason } : {}),
     },
   });
 
@@ -49,7 +55,7 @@ async function markOrderCancelledLocally(
       userId: Number(userId),
       orderId: Number(idOrder),
     },
-    data: { status: "cancelled" },
+    data: { status: "cancelled", shipStatus: "cancelado" },
   });
 
   await prisma.shipments.updateMany({
@@ -61,7 +67,7 @@ async function markOrderCancelledLocally(
     idOrder: Number(idOrder),
     idUser: Number(userId),
     status: "cancelado",
-    cancelReason: meta?.cancelReason ?? null,
+    cancelReason,
     manualOverride: meta?.manualOverride === true,
     adminUserId: meta?.adminUserId ?? null,
   });
@@ -71,14 +77,25 @@ async function refundMercadoPagoPayment(paymentId: string) {
   const payment = new Payment(sdkMp);
   const result = await payment.get({ id: paymentId });
 
-  if (!result) {
+  if (!result?.id) {
     throw new Error("Pago de Mercado Pago no encontrado");
+  }
+
+  const status = String(result.status ?? "").toLowerCase();
+  if (status === "refunded" || status === "cancelled") {
+    return;
+  }
+
+  if (status !== "approved") {
+    throw new Error(
+      `No se puede reembolsar un pago de Mercado Pago con estado: ${result.status}`,
+    );
   }
 
   const refunded = new PaymentRefund(sdkMp);
   const refundedMP = await refunded.create({ payment_id: paymentId });
 
-  if (!refundedMP) {
+  if (!refundedMP?.id) {
     throw new Error(
       "No se pudo procesar el reembolso en Mercado Pago. Comunícate con PCInBOX.",
     );
@@ -91,27 +108,63 @@ async function refundOpenPayCharge(idOrder: number) {
   );
 
   if (resp.status !== 200) {
-    throw new Error("No se encontró el cargo de OpenPay para reembolsar");
+    throw new Error("No se pudo consultar el cargo de OpenPay para reembolsar");
   }
 
-  const transactionId = resp.data[0]?.id;
-  if (!transactionId) {
-    throw new Error("OpenPay no devolvió un cargo válido para esta orden");
+  const charges = Array.isArray(resp.data) ? resp.data : [];
+  const charge =
+    charges.find(
+      (item: { status?: string }) =>
+        item.status === "completed" || item.status === "in_progress",
+    ) ?? charges[0];
+
+  if (!charge?.id) {
+    throw new Error(
+      "OpenPay no devolvió un cargo válido para esta orden (¿pago de prueba/sandbox?)",
+    );
+  }
+
+  if (charge.status === "refunded" || charge.status === "cancelled") {
+    return;
   }
 
   await ApiOpenPay.post(
-    `/${process.env.MERCHANT_ID_OPENPAY}/charges/${transactionId}/refund`,
+    `/${process.env.MERCHANT_ID_OPENPAY}/charges/${charge.id}/refund`,
     {
-      description: "Reembolso solicitado por el cliente",
+      description: "Reembolso por cancelación de orden PCInbox",
     },
   );
+}
+
+function extractErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (typeof error === "string" && error.trim()) return error;
+
+  if (error && typeof error === "object") {
+    const anyErr = error as Record<string, any>;
+    const fromResponse =
+      anyErr.response?.data?.description ||
+      anyErr.response?.data?.message ||
+      anyErr.response?.data?.error_message ||
+      anyErr.response?.data?.error;
+    if (fromResponse) return String(fromResponse);
+    if (anyErr.message) return String(anyErr.message);
+  }
+
+  return "Error al auto-cancelar orden";
 }
 
 export async function executeOrderCancellation(params: {
   idOrder: number;
   userId: number;
+  cancelReason: string;
 }) {
-  const { idOrder, userId } = params;
+  const { idOrder, userId, cancelReason } = params;
+  const trimmedReason = String(cancelReason || "").trim();
+
+  if (!trimmedReason) {
+    throw new Error("El motivo de cancelación es obligatorio");
+  }
 
   await assertOrderCancellable(idOrder, userId);
 
@@ -138,13 +191,16 @@ export async function executeOrderCancellation(params: {
     await refundOpenPayCharge(idOrder);
   }
 
-  await markOrderCancelledLocally(idOrder, userId);
+  await markOrderCancelledLocally(idOrder, userId, {
+    cancelReason: trimmedReason,
+  });
 
   return {
     idOrder,
     idUser: userId,
     status: "cancelado" as const,
     gateway,
+    cancelReason: trimmedReason,
   };
 }
 
@@ -244,11 +300,15 @@ export async function executeAdminOrderCancellation(params: {
  * Si todas las líneas de la orden están en shipStatus `cancelado`,
  * cancela la orden y solicita reembolso según el método de pago
  * (Mercado Pago / OpenPay / manual en sucursal).
+ *
+ * La orden se marca cancelada aunque el reembolso API falle (queda aviso).
  */
 export async function maybeCancelOrderWhenAllProductsCancelled(
   orderId: number,
+  cancelReason?: string | null,
 ): Promise<{
   cancelled: boolean;
+  refunded?: boolean;
   gateway?: OrderCancellationGateway;
   reason?: string;
   error?: string;
@@ -257,6 +317,11 @@ export async function maybeCancelOrderWhenAllProductsCancelled(
   if (!Number.isFinite(idOrder) || idOrder <= 0) {
     return { cancelled: false, reason: "invalid_order" };
   }
+
+  const trimmedCancelReason =
+    cancelReason != null && String(cancelReason).trim()
+      ? String(cancelReason).trim()
+      : null;
 
   const order = await prisma.order.findFirst({
     where: { idOrder },
@@ -275,7 +340,7 @@ export async function maybeCancelOrderWhenAllProductsCancelled(
     return {
       cancelled: false,
       reason: "window_expired",
-      error: error instanceof Error ? error.message : "Fuera de plazo de 24 h",
+      error: extractErrorMessage(error),
     };
   }
 
@@ -307,8 +372,11 @@ export async function maybeCancelOrderWhenAllProductsCancelled(
   const gateway = resolveOrderCancellationGateway(order);
   const isPaid = orderStatus === "paid" || orderStatus === "approved";
 
-  try {
-    if (isPaid) {
+  let refunded = false;
+  let refundError: string | undefined;
+
+  if (isPaid && gateway !== "manual") {
+    try {
       if (gateway === "mercadopago") {
         const paymentId = order.idPayMP?.toString();
         if (!paymentId) {
@@ -317,27 +385,48 @@ export async function maybeCancelOrderWhenAllProductsCancelled(
           );
         }
         await refundMercadoPagoPayment(paymentId);
+        refunded = true;
       } else if (gateway === "openpay") {
         await refundOpenPayCharge(idOrder);
+        refunded = true;
       }
-      // manual (efectivo / transferencia / oxxo): reembolso operativo en sucursal
+    } catch (error) {
+      refundError = extractErrorMessage(error);
+      console.error(
+        `[auto-cancel] Reembolso falló orden ${idOrder} gateway=${gateway}:`,
+        refundError,
+      );
     }
+  }
 
+  try {
     await markOrderCancelledLocally(idOrder, userId, {
       cancelReason:
+        trimmedCancelReason ||
+        order.cancelReason ||
         "Cancelación automática: todos los productos en estatus cancelado",
       manualOverride: true,
     });
-
-    console.info(
-      `[auto-cancel] order=${idOrder} gateway=${gateway} paid=${isPaid} sales=${sales.length}`,
-    );
-
-    return { cancelled: true, gateway };
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Error al auto-cancelar orden";
-    console.error(`[auto-cancel] Falló orden ${idOrder}:`, message);
-    return { cancelled: false, reason: "refund_failed", error: message };
+    const message = extractErrorMessage(error);
+    console.error(`[auto-cancel] No se pudo marcar orden ${idOrder}:`, message);
+    return {
+      cancelled: false,
+      refunded,
+      gateway,
+      reason: "mark_failed",
+      error: message,
+    };
   }
+
+  console.info(
+    `[auto-cancel] order=${idOrder} gateway=${gateway} paid=${isPaid} refunded=${refunded} sales=${sales.length}`,
+  );
+
+  return {
+    cancelled: true,
+    gateway,
+    ...(gateway === "manual" ? {} : { refunded }),
+    ...(refundError ? { error: refundError, reason: "refund_failed" } : {}),
+  };
 }
