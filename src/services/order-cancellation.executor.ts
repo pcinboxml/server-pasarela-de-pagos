@@ -3,6 +3,7 @@ import { sdkMp } from "../config/mercadopago";
 import { prisma } from "../db/prismaClient";
 import { Payment, PaymentRefund } from "mercadopago";
 import { emitEvent } from "../socket/socket.handler";
+import { assertOrderWithinCancellationWindow } from "./orderCancellation.service";
 import { assertOrderCancellable, getAdminOrderCancellationStatus } from "./order-cancellation.service";
 
 export type OrderCancellationGateway = "mercadopago" | "openpay" | "manual";
@@ -266,6 +267,16 @@ export async function maybeCancelOrderWhenAllProductsCancelled(
 
   if (!order) {
     return { cancelled: false, reason: "not_found" };
+  }
+
+  try {
+    assertOrderWithinCancellationWindow(order);
+  } catch (error) {
+    return {
+      cancelled: false,
+      reason: "window_expired",
+      error: error instanceof Error ? error.message : "Fuera de plazo de 24 h",
+    };
   }
 
   const orderStatus = String(order.status || "").toLowerCase();

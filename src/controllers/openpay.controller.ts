@@ -30,6 +30,7 @@ import { Payment } from "mercadopago";
 import {
   cancelOrderWithRefund,
   OrderCancellationError,
+  assertCanCancelShipStatusForOrder,
 } from "../services/orderCancellation.service";
 import { validatePaymentAmount } from "../services/shippingCalculation.service";
 import {
@@ -1350,7 +1351,15 @@ export const changeStatusShipOrdenInvitado = async (
 
 export const updateStatusShipByOrden = async (req: Request, res: Response) => {
   try {
-    const { idSale, idShipment, status, idUser } = req.body;
+    const { idSale, idShipment, status, idUser, skipDeliveryEmail } = req.body;
+    const shouldSkipEmail =
+      skipDeliveryEmail === true ||
+      skipDeliveryEmail === "true" ||
+      skipDeliveryEmail === 1;
+    const isCancelling =
+      String(status || "")
+        .trim()
+        .toLowerCase() === "cancelado";
 
     if (!idSale && !idShipment) {
       return res.status(400).json({
@@ -1382,6 +1391,10 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         });
       }
 
+      if (isCancelling) {
+        await assertCanCancelShipStatusForOrder(Number(sale.orderId));
+      }
+
       await prisma.sales.update({
         where: { idSale: Number(idSale) },
         data: { shipStatus: status },
@@ -1397,13 +1410,15 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         });
       }
 
-      // Correo con debounce persistente (Redis/BullMQ): un solo envío tras el último cambio.
-      void scheduleDebouncedDeliveryEmail({
-        orderId: Number(sale.orderId),
-        status: String(status),
-        idSale: Number(idSale),
-        idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
-      });
+      // Correo automático opcional (admin suele enviar solo con el botón del panel).
+      if (!shouldSkipEmail) {
+        void scheduleDebouncedDeliveryEmail({
+          orderId: Number(sale.orderId),
+          status: String(status),
+          idSale: Number(idSale),
+          idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
+        });
+      }
 
       let orderAutoCancel: Awaited<
         ReturnType<typeof maybeCancelOrderWhenAllProductsCancelled>
@@ -1460,6 +1475,10 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
 
     const orderIdNum = Number(slcShipment.orderId);
 
+    if (isCancelling) {
+      await assertCanCancelShipStatusForOrder(orderIdNum);
+    }
+
     // En admin, sales sin shipmentId se agrupan bajo el primer envío de la orden.
     // Si este es ese envío, también sincronizamos esos productos.
     const siblingShipments = await prisma.shipments.findMany({
@@ -1509,11 +1528,13 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       });
     }
 
-    void scheduleDebouncedDeliveryEmail({
-      orderId: orderIdNum,
-      status: String(status),
-      idShipment: shipmentIdNum,
-    });
+    if (!shouldSkipEmail) {
+      void scheduleDebouncedDeliveryEmail({
+        orderId: orderIdNum,
+        status: String(status),
+        idShipment: shipmentIdNum,
+      });
+    }
 
     let orderAutoCancel: Awaited<
       ReturnType<typeof maybeCancelOrderWhenAllProductsCancelled>
@@ -1548,15 +1569,19 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       },
     });
   } catch (error: any) {
+    if (error instanceof OrderCancellationError) {
+      return res.status(error.statusCode || 400).json({
+        ok: false,
+        message: error.message,
+      });
+    }
     return res.status(400).json({
       ok: false,
-      message: "Error interno del servidor",
+      message: error?.message || "Error interno del servidor",
       error: error.message,
     });
   }
 };
-
-export const updateStatusPayByOrden = async (req: Request, res: Response) => {
   try {
     const { idOrder, status, idUser } = req.body;
 
