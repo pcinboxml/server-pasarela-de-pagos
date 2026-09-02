@@ -274,7 +274,8 @@ function resolveShipmentForSale(
 /**
  * Punto de entrada para correos de estatus de entrega.
  * - Con `idSale` / `idShipment`: correo acotado a ese producto/envío.
- * - Sin scope: `entregado` solo cuando toda la orden física está entregada.
+ * - Sin scope (debounce automático): un correo de la orden con productos en ese estatus.
+ * - `entregado` sin scope: solo cuando toda la orden física está entregada.
  */
 export async function notifyDeliveryStatusEmail(
   params: NotifyDeliveryStatusParams,
@@ -428,6 +429,19 @@ export async function notifyDeliveryStatusEmail(
         if (isPrimary && sale.shipmentId == null) return true;
         const linked = resolveShipmentForSale(sale, orderShipments);
         return Number(linked?.idShipment) === shipmentFilterId;
+      });
+    } else {
+      // Correo consolidado de la orden: solo líneas que ya están en ese estatus.
+      // (entregado sin scope ya validó orden completa arriba.)
+      salesForEmail = physicalSales.filter((sale) => {
+        const lineStatus = resolveLineShipStatus({
+          licenseType: sale.products?.licenseType,
+          shippingMethod: sale.shipments?.shipping_method,
+          licenseDeliveredAt: sale.licenseDeliveredAt,
+          saleShipStatus: sale.shipStatus,
+          shipmentStatus: sale.shipments?.status,
+        });
+        return lineStatus === status;
       });
     }
   }

@@ -6,8 +6,6 @@ export const DELIVERY_EMAIL_DEBOUNCE_QUEUE_NAME = "delivery-email-debounce";
 export type DeliveryEmailDebounceJobData = {
   orderId: number;
   status: string;
-  idShipment?: number | null;
-  idSale?: number | null;
   token: string;
   redisKey: string;
 };

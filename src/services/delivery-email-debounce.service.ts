@@ -8,11 +8,14 @@ const memoryTimers = new Map<string, NodeJS.Timeout>();
 export type ScheduleDebouncedDeliveryEmailParams = {
   orderId: number;
   status: string;
+  /** Ignorados a propósito: el correo se consolida a nivel orden. */
   idShipment?: number | null;
   idSale?: number | null;
 };
 
-type PendingDeliveryEmail = ScheduleDebouncedDeliveryEmailParams & {
+type PendingDeliveryEmail = {
+  orderId: number;
+  status: string;
   token: string;
   redisKey: string;
   scheduledAt: number;
@@ -24,24 +27,14 @@ export function getDeliveryEmailDebounceMs(): number {
   return Math.floor(parsed);
 }
 
-function buildRedisKey(
-  orderId: number,
-  idShipment?: number | null,
-  idSale?: number | null,
-): string {
-  if (idSale != null && Number.isFinite(Number(idSale))) {
-    return `delivery-email:debounce:${orderId}:sale:${Number(idSale)}`;
-  }
-  const shipmentPart =
-    idShipment != null && Number.isFinite(Number(idShipment))
-      ? Number(idShipment)
-      : "order";
-  return `delivery-email:debounce:${orderId}:${shipmentPart}`;
+/** Una sola cola por orden: varios cambios de envío/producto → un correo. */
+function buildRedisKey(orderId: number): string {
+  return `delivery-email:debounce:${orderId}`;
 }
 
 /**
  * Programa un único correo tras X ms sin nuevos cambios de estatus
- * para el mismo order+shipment. Persistente vía Redis + BullMQ (o timer local).
+ * en la misma orden. Persistente vía Redis + BullMQ (o timer local).
  * Sobrevive a refresh/logout del admin.
  */
 export async function scheduleDebouncedDeliveryEmail(
@@ -52,33 +45,21 @@ export async function scheduleDebouncedDeliveryEmail(
   if (!Number.isFinite(orderId) || orderId <= 0 || !status) return;
 
   const debounceMs = getDeliveryEmailDebounceMs();
-  const idShipment =
-    params.idShipment != null && Number.isFinite(Number(params.idShipment))
-      ? Number(params.idShipment)
-      : null;
-  const idSale =
-    params.idSale != null && Number.isFinite(Number(params.idSale))
-      ? Number(params.idSale)
-      : null;
 
   if (debounceMs === 0) {
     notifyDeliveryStatusEmailFireAndForget({
       orderId,
       status,
       source: "auto",
-      ...(idShipment != null ? { idShipment } : {}),
-      ...(idSale != null ? { idSale } : {}),
     });
     return;
   }
 
-  const redisKey = buildRedisKey(orderId, idShipment, idSale);
+  const redisKey = buildRedisKey(orderId);
   const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const pending: PendingDeliveryEmail = {
     orderId,
     status,
-    idShipment,
-    idSale,
     token,
     redisKey,
     scheduledAt: Date.now(),
@@ -87,7 +68,15 @@ export async function scheduleDebouncedDeliveryEmail(
   const ttlSec = Math.ceil(debounceMs / 1000) + 120;
   await cacheSetJson(redisKey, pending, ttlSec);
 
-  const queued = await enqueueDebouncedDeliveryEmail(pending, debounceMs);
+  const queued = await enqueueDebouncedDeliveryEmail(
+    {
+      orderId,
+      status,
+      token,
+      redisKey,
+    },
+    debounceMs,
+  );
   if (queued) {
     const existing = memoryTimers.get(redisKey);
     if (existing) {
@@ -97,8 +86,7 @@ export async function scheduleDebouncedDeliveryEmail(
     return;
   }
 
-  // Fallback sin cola: timer en proceso + payload en Redis (sobrevive logout del admin;
-  // si cae el proceso de Node, el próximo cambio reprograma).
+  // Fallback sin cola: timer en proceso + payload en Redis.
   const previous = memoryTimers.get(redisKey);
   if (previous) clearTimeout(previous);
 
@@ -110,15 +98,12 @@ export async function scheduleDebouncedDeliveryEmail(
   memoryTimers.set(redisKey, timer);
 
   console.log(
-    `[delivery-email-debounce] Orden ${orderId} status=${status} en ${debounceMs}ms (memoria+redis)`,
+    `[delivery-email-debounce] Orden ${orderId} status=${status} en ${debounceMs}ms (memoria+redis, scope=order)`,
   );
 }
 
 export async function flushDebouncedDeliveryEmail(
-  job: Pick<
-    PendingDeliveryEmail,
-    "orderId" | "status" | "idShipment" | "idSale" | "token" | "redisKey"
-  >,
+  job: Pick<PendingDeliveryEmail, "orderId" | "status" | "token" | "redisKey">,
 ): Promise<void> {
   const current = await cacheGetJson<PendingDeliveryEmail>(job.redisKey);
 
@@ -132,11 +117,10 @@ export async function flushDebouncedDeliveryEmail(
 
   await cacheDel(job.redisKey);
 
+  // Siempre correo de orden completa (sin idShipment/idSale).
   notifyDeliveryStatusEmailFireAndForget({
     orderId: job.orderId,
     status: job.status,
     source: "auto",
-    ...(job.idShipment != null ? { idShipment: job.idShipment } : {}),
-    ...(job.idSale != null ? { idSale: job.idSale } : {}),
   });
 }
