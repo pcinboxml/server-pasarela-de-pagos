@@ -48,7 +48,11 @@ async function markOrderCancelledLocally(
       userId: Number(userId),
       orderId: Number(idOrder),
     },
-    data: { status: "cancelled" },
+    data: {
+      status: "cancelled",
+      shipStatus: "cancelado",
+      statusChangedAt: new Date(),
+    },
   });
 
   await prisma.shipments.updateMany({

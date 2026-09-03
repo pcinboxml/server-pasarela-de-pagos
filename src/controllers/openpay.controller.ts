@@ -29,6 +29,10 @@ import {
   cancelOrderWithRefund,
   OrderCancellationError,
 } from "../services/orderCancellation.service";
+import {
+  syncShipmentStatusBySaleId,
+  syncShipmentStatusByShipmentId,
+} from "../services/shipment-status-sync.service";
 import { validatePaymentAmount } from "../services/shippingCalculation.service";
 import {
   parsePurchaseGroupEntries,
@@ -1364,119 +1368,41 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       });
     }
 
-    if (idSale) {
-      const sale = await prisma.sales.findFirst({
-        where: { idSale: Number(idSale) },
-        include: {
-          order: { select: { userId: true, idOrder: true } },
-          shipments: { select: { idShipment: true } },
-        },
-      });
-
-      if (!sale) {
-        return res.status(404).json({
-          ok: false,
-          message: `Venta #${idSale} no encontrada`,
-        });
-      }
-
-      const shipmentIdNum = sale.shipmentId
-        ? Number(sale.shipmentId)
-        : sale.shipments?.idShipment
-          ? Number(sale.shipments.idShipment)
-          : null;
-      const statusChangedAt = new Date();
-
-      await prisma.$transaction(async (tx) => {
-        await tx.sales.update({
-          where: { idSale: Number(idSale) },
-          data: { shipStatus: status },
-        });
-
-        if (shipmentIdNum) {
-          await tx.shipments.update({
-            where: { idShipment: shipmentIdNum },
-            data: {
-              status,
-              statusChangedAt,
-            },
-          });
-        }
-      });
-
-      const targetUserId = Number(sale.order?.userId ?? idUser ?? 0);
-      if (targetUserId) {
-        emitToEvent(`user-${targetUserId}`, "changeStatusShipment", {
+    let synced;
+    try {
+      if (idSale) {
+        synced = await syncShipmentStatusBySaleId({
           idSale: Number(idSale),
-          idShipment: shipmentIdNum,
-          idOrder: Number(sale.orderId),
           status,
-          statusChangedAt,
+        });
+      } else {
+        synced = await syncShipmentStatusByShipmentId({
+          idShipment: Number(idShipment),
+          status,
         });
       }
-
-      return res.status(200).json({
-        ok: true,
-        message: "Estatus actualizado",
-        data: {
-          data: {
-            idSale: Number(idSale),
-            idShipment: shipmentIdNum,
-            idOrder: Number(sale.orderId),
-            status,
-            statusChangedAt,
-          },
-        },
-      });
-    }
-
-    const slcShipment = await prisma.shipments.findFirst({
-      where: {
-        idShipment: Number(idShipment),
-      },
-      include: {
-        order: {
-          select: { userId: true },
-        },
-        sales: { select: { idSale: true } },
-      },
-    });
-
-    if (!slcShipment) {
-      return res.status(400).json({
+    } catch (error: any) {
+      const statusCode = Number(error?.statusCode) || 400;
+      return res.status(statusCode).json({
         ok: false,
-        message: "Shipment no encontrado " + idShipment,
+        message: error?.message || "No se pudo actualizar el estatus de envío",
       });
     }
 
-    const statusChangedAt = new Date();
-
-    await prisma.$transaction([
-      prisma.shipments.update({
-        data: {
-          status,
-          statusChangedAt,
-        },
-        where: {
-          idShipment: Number(idShipment),
-        },
-      }),
-      prisma.sales.updateMany({
-        where: { shipmentId: Number(idShipment) },
-        data: { shipStatus: status },
-      }),
-    ]);
-
-    const targetUserId = Number(
-      slcShipment?.order?.userId ?? idUser ?? 0,
-    );
+    const order = await prisma.order.findFirst({
+      where: { idOrder: synced.idOrder },
+      select: { userId: true },
+    });
+    const targetUserId = Number(order?.userId ?? idUser ?? 0);
 
     if (targetUserId) {
       emitToEvent(`user-${targetUserId}`, "changeStatusShipment", {
-        idShipment: Number(slcShipment?.idShipment),
-        idOrder: Number(slcShipment?.orderId),
-        status,
-        statusChangedAt,
+        idSale: synced.idSale,
+        idShipment: synced.idShipment,
+        idOrder: synced.idOrder,
+        status: synced.status,
+        statusChangedAt: synced.statusChangedAt,
+        syncedSaleIds: synced.syncedSaleIds,
       });
     }
 
@@ -1485,10 +1411,12 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       message: "Estatus actualizado",
       data: {
         data: {
-          idShipment: Number(slcShipment?.idShipment),
-          idOrder: Number(slcShipment?.orderId),
-          status: status,
-          statusChangedAt,
+          idSale: synced.idSale,
+          idShipment: synced.idShipment,
+          idOrder: synced.idOrder,
+          status: synced.status,
+          statusChangedAt: synced.statusChangedAt,
+          syncedSaleIds: synced.syncedSaleIds,
         },
       },
     });
