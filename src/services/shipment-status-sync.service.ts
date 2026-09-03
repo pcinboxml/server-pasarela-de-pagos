@@ -3,6 +3,37 @@ import { prisma } from "../db/prismaClient";
 
 type DbClient = Prisma.TransactionClient | typeof prisma;
 
+type ApplyShipmentStatusSyncParams = {
+  idShipment: number;
+  idOrder: number;
+  status: shipments_status;
+  statusChangedAt?: Date;
+  idSale?: number | null;
+};
+
+function buildApplyShipmentStatusSyncParams(params: {
+  idShipment: number;
+  idOrder: number;
+  status: shipments_status;
+  statusChangedAt?: Date | undefined;
+  idSale?: number | null;
+}): ApplyShipmentStatusSyncParams {
+  const next: ApplyShipmentStatusSyncParams = {
+    idShipment: params.idShipment,
+    idOrder: params.idOrder,
+    status: params.status,
+  };
+
+  if (params.statusChangedAt) {
+    next.statusChangedAt = params.statusChangedAt;
+  }
+  if (params.idSale != null) {
+    next.idSale = params.idSale;
+  }
+
+  return next;
+}
+
 const SHIPMENT_STATUSES = new Set<string>([
   "entregado",
   "cancelado",
@@ -45,7 +76,7 @@ export type SyncedShipmentStatus = {
 
 function resolveStatusChangedAtValue(
   status: shipments_status,
-  explicit?: Date,
+  explicit?: Date | undefined,
 ): Date | null {
   if (!shouldPersistStatusChangedAt(status)) return null;
   return explicit ?? new Date();
@@ -53,13 +84,7 @@ function resolveStatusChangedAtValue(
 
 async function applyShipmentStatusSync(
   db: DbClient,
-  params: {
-    idShipment: number;
-    idOrder: number;
-    status: shipments_status;
-    statusChangedAt?: Date;
-    idSale?: number | null;
-  },
+  params: ApplyShipmentStatusSyncParams,
 ): Promise<SyncedShipmentStatus> {
   const { idShipment, idOrder, status, idSale = null } = params;
   const statusChangedAt = resolveStatusChangedAtValue(
@@ -104,7 +129,7 @@ async function applyShipmentStatusSync(
 export async function syncShipmentStatusBySaleId(params: {
   idSale: number;
   status: unknown;
-  statusChangedAt?: Date;
+  statusChangedAt?: Date | undefined;
 }): Promise<SyncedShipmentStatus> {
   const status = normalizeShipmentStatus(params.status);
   if (!status) {
@@ -151,20 +176,23 @@ export async function syncShipmentStatusBySaleId(params: {
       });
     }
 
-    return applyShipmentStatusSync(tx, {
-      idShipment: shipmentIdNum,
-      idOrder: Number(sale.orderId),
-      status,
-      statusChangedAt: params.statusChangedAt,
-      idSale: Number(sale.idSale),
-    });
+    return applyShipmentStatusSync(
+      tx,
+      buildApplyShipmentStatusSyncParams({
+        idShipment: shipmentIdNum,
+        idOrder: Number(sale.orderId),
+        status,
+        statusChangedAt: params.statusChangedAt,
+        idSale: Number(sale.idSale),
+      }),
+    );
   });
 }
 
 export async function syncShipmentStatusByShipmentId(params: {
   idShipment: number;
   status: unknown;
-  statusChangedAt?: Date;
+  statusChangedAt?: Date | undefined;
 }): Promise<SyncedShipmentStatus> {
   const status = normalizeShipmentStatus(params.status);
   if (!status) {
@@ -193,12 +221,15 @@ export async function syncShipmentStatusByShipmentId(params: {
       );
     }
 
-    return applyShipmentStatusSync(tx, {
-      idShipment: Number(shipment.idShipment),
-      idOrder: Number(shipment.orderId),
-      status,
-      statusChangedAt: params.statusChangedAt,
-    });
+    return applyShipmentStatusSync(
+      tx,
+      buildApplyShipmentStatusSyncParams({
+        idShipment: Number(shipment.idShipment),
+        idOrder: Number(shipment.orderId),
+        status,
+        statusChangedAt: params.statusChangedAt,
+      }),
+    );
   });
 }
 
@@ -210,7 +241,7 @@ export async function syncSalesShipStatusForOrderShipments(
   params: {
     orderId: number;
     status: shipments_status;
-    statusChangedAt?: Date;
+    statusChangedAt?: Date | undefined;
   },
 ) {
   const statusChangedAt = resolveStatusChangedAtValue(
