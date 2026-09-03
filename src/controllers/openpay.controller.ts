@@ -1380,18 +1380,38 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         });
       }
 
-      await prisma.sales.update({
-        where: { idSale: Number(idSale) },
-        data: { shipStatus: status },
+      const shipmentIdNum = sale.shipmentId
+        ? Number(sale.shipmentId)
+        : sale.shipments?.idShipment
+          ? Number(sale.shipments.idShipment)
+          : null;
+      const statusChangedAt = new Date();
+
+      await prisma.$transaction(async (tx) => {
+        await tx.sales.update({
+          where: { idSale: Number(idSale) },
+          data: { shipStatus: status },
+        });
+
+        if (shipmentIdNum) {
+          await tx.shipments.update({
+            where: { idShipment: shipmentIdNum },
+            data: {
+              status,
+              statusChangedAt,
+            },
+          });
+        }
       });
 
       const targetUserId = Number(sale.order?.userId ?? idUser ?? 0);
       if (targetUserId) {
         emitToEvent(`user-${targetUserId}`, "changeStatusShipment", {
           idSale: Number(idSale),
-          idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
+          idShipment: shipmentIdNum,
           idOrder: Number(sale.orderId),
           status,
+          statusChangedAt,
         });
       }
 
@@ -1401,9 +1421,10 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         data: {
           data: {
             idSale: Number(idSale),
-            idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
+            idShipment: shipmentIdNum,
             idOrder: Number(sale.orderId),
             status,
+            statusChangedAt,
           },
         },
       });
@@ -1428,11 +1449,13 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       });
     }
 
+    const statusChangedAt = new Date();
+
     await prisma.$transaction([
       prisma.shipments.update({
         data: {
           status,
-          createdAt: new Date(),
+          statusChangedAt,
         },
         where: {
           idShipment: Number(idShipment),
@@ -1453,6 +1476,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         idShipment: Number(slcShipment?.idShipment),
         idOrder: Number(slcShipment?.orderId),
         status,
+        statusChangedAt,
       });
     }
 
@@ -1464,6 +1488,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
           idShipment: Number(slcShipment?.idShipment),
           idOrder: Number(slcShipment?.orderId),
           status: status,
+          statusChangedAt,
         },
       },
     });
