@@ -15,7 +15,6 @@ import {
   syncShipmentStoreIdsForOrder,
 } from "./paymentFulfillment.service";
 import { assignCourierTrackingNumbersForOrder } from "./trackingNumber.service";
-import { syncSalesShipStatusForOrderShipments } from "./shipment-status-sync.service";
 import {
   WebhookRetryableError,
   isRetryableWebhookError,
@@ -335,9 +334,9 @@ export async function processPaymentWebhook(
             data: { status: "paid" },
           });
 
-          await syncSalesShipStatusForOrderShipments(tx, {
-            orderId: input.orderId,
-            status: "procesando",
+          await tx.shipments.updateMany({
+            where: { orderId: input.orderId },
+            data: { status: "procesando" },
           });
 
           await assignCourierTrackingNumbersForOrder(input.orderId, tx);
@@ -441,9 +440,9 @@ export async function processPaymentWebhook(
         });
 
         if (shipmentStatus) {
-          await syncSalesShipStatusForOrderShipments(tx, {
-            orderId: input.orderId,
-            status: shipmentStatus,
+          await tx.shipments.updateMany({
+            where: { orderId: input.orderId },
+            data: { status: shipmentStatus },
           });
         }
 
