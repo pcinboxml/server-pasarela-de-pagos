@@ -165,7 +165,7 @@ async function markOrderCancelledInDb(idOrder: number, userId: number) {
 
   await prisma.shipments.updateMany({
     where: { orderId: idOrder },
-    data: { status: "cancelado", statusChangedAt: new Date() },
+    data: { status: "cancelado" },
   });
 }
 
