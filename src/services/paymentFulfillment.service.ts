@@ -86,9 +86,29 @@ export async function linkSalesToShipments(tx: any, orderId: number) {
 
   if (shipments.length === 0) return;
 
-  // Siempre vincular por groupKey (store+provider / digital por producto).
-  // Nunca pegar todas las sales huérfanas al único shipment: en órdenes
-  // multi-proveedor eso cruza estatus y fechas entre grupos distintos.
+
+
+  if (shipments.length === 1) {
+
+    const shipmentId = Number(shipments[0].idShipment);
+
+    for (const sale of sales) {
+
+      await tx.sales.update({
+
+        where: { idSale: Number(sale.idSale) },
+
+        data: { shipmentId },
+
+      });
+
+    }
+
+    return;
+
+  }
+
+
 
   const shipmentByGroupKey = new Map<string, number>();
 

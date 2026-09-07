@@ -11,13 +11,6 @@ const SHIPMENT_STATUSES = new Set<string>([
   "disponible",
 ]);
 
-/** Solo estos estatus guardan fecha (entrega / listo en sucursal / cancelación). */
-const STATUSES_WITH_CHANGED_AT = new Set<shipments_status>([
-  "entregado",
-  "disponible",
-  "cancelado",
-]);
-
 export function normalizeShipmentStatus(
   status: unknown,
 ): shipments_status | null {
@@ -28,28 +21,14 @@ export function normalizeShipmentStatus(
   return value as shipments_status;
 }
 
-export function shouldPersistStatusChangedAt(
-  status: shipments_status,
-): boolean {
-  return STATUSES_WITH_CHANGED_AT.has(status);
-}
-
 export type SyncedShipmentStatus = {
   idOrder: number;
   idShipment: number;
   idSale: number | null;
   status: shipments_status;
-  statusChangedAt: Date | null;
+  statusChangedAt: Date;
   syncedSaleIds: number[];
 };
-
-function resolveStatusChangedAtValue(
-  status: shipments_status,
-  explicit?: Date,
-): Date | null {
-  if (!shouldPersistStatusChangedAt(status)) return null;
-  return explicit ?? new Date();
-}
 
 async function applyShipmentStatusSync(
   db: DbClient,
@@ -57,15 +36,12 @@ async function applyShipmentStatusSync(
     idShipment: number;
     idOrder: number;
     status: shipments_status;
-    statusChangedAt?: Date;
+    statusChangedAt: Date;
     idSale?: number | null;
   },
 ): Promise<SyncedShipmentStatus> {
-  const { idShipment, idOrder, status, idSale = null } = params;
-  const statusChangedAt = resolveStatusChangedAtValue(
-    status,
-    params.statusChangedAt,
-  );
+  const { idShipment, idOrder, status, statusChangedAt, idSale = null } =
+    params;
 
   await db.shipments.update({
     where: { idShipment },
@@ -99,7 +75,7 @@ async function applyShipmentStatusSync(
 }
 
 /**
- * Sincroniza status (+ statusChangedAt solo si aplica) en shipments y sales del envío.
+ * Sincroniza status + statusChangedAt en shipments y en todas las sales del mismo envío.
  */
 export async function syncShipmentStatusBySaleId(params: {
   idSale: number;
@@ -112,6 +88,8 @@ export async function syncShipmentStatusBySaleId(params: {
       statusCode: 400,
     });
   }
+
+  const statusChangedAt = params.statusChangedAt ?? new Date();
 
   return prisma.$transaction(async (tx) => {
     const sale = await tx.sales.findFirst({
@@ -144,6 +122,7 @@ export async function syncShipmentStatusBySaleId(params: {
       );
     }
 
+    // Por si la FK en memoria faltaba, asegurar el vínculo
     if (!sale.shipmentId) {
       await tx.sales.update({
         where: { idSale: Number(params.idSale) },
@@ -155,7 +134,7 @@ export async function syncShipmentStatusBySaleId(params: {
       idShipment: shipmentIdNum,
       idOrder: Number(sale.orderId),
       status,
-      statusChangedAt: params.statusChangedAt,
+      statusChangedAt,
       idSale: Number(sale.idSale),
     });
   });
@@ -172,6 +151,8 @@ export async function syncShipmentStatusByShipmentId(params: {
       statusCode: 400,
     });
   }
+
+  const statusChangedAt = params.statusChangedAt ?? new Date();
 
   return prisma.$transaction(async (tx) => {
     const shipment = await tx.shipments.findFirst({
@@ -197,7 +178,7 @@ export async function syncShipmentStatusByShipmentId(params: {
       idShipment: Number(shipment.idShipment),
       idOrder: Number(shipment.orderId),
       status,
-      statusChangedAt: params.statusChangedAt,
+      statusChangedAt,
     });
   });
 }
@@ -213,10 +194,7 @@ export async function syncSalesShipStatusForOrderShipments(
     statusChangedAt?: Date;
   },
 ) {
-  const statusChangedAt = resolveStatusChangedAtValue(
-    params.status,
-    params.statusChangedAt,
-  );
+  const statusChangedAt = params.statusChangedAt ?? new Date();
 
   await tx.shipments.updateMany({
     where: { orderId: Number(params.orderId) },
