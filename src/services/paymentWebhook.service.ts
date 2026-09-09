@@ -19,8 +19,13 @@ import {
   WebhookRetryableError,
   isRetryableWebhookError,
 } from "../utils/webhookRetry.util";
+import { extractCardLast4 } from "../templates/emailTheme";
 
 const AMOUNT_TOLERANCE = 0.05;
+
+function normalizeCardLast4(value?: string | null): string | null {
+  return extractCardLast4(value);
+}
 
 export type PaymentWebhookProvider = "openpay" | "mercadopago";
 
@@ -36,7 +41,7 @@ export type PaymentWebhookInput = {
   paidAmount?: number | undefined;
   /** Reconciliación manual: no bloquear por diferencia de centavos. */
   skipAmountCheck?: boolean;
-  /** Últimos 4 dígitos de tarjeta (OpenPay / MP) para el correo de pago. */
+  /** Últimos 4 dígitos de tarjeta (OpenPay / MP) para correo y UI. */
   cardLast4?: string | null;
 };
 
@@ -335,8 +340,19 @@ export async function processPaymentWebhook(
       orderWasAlreadyPaid &&
       isSuccessfulPayment(input.orderStatus)
     ) {
+      const cardLast4 = normalizeCardLast4(input.cardLast4);
       stockUpdates = await prisma.$transaction(
         async (tx) => {
+          if (cardLast4) {
+            await tx.order.updateMany({
+              where: {
+                idOrder: input.orderId,
+                OR: [{ cardLast4: null }, { cardLast4: "" }],
+              },
+              data: { cardLast4 },
+            });
+          }
+
           await tx.sales.updateMany({
             where: { orderId: input.orderId, status: { not: "paid" } },
             data: { status: "paid" },
@@ -370,6 +386,7 @@ export async function processPaymentWebhook(
         stockUpdates,
         notifyClient: true,
         purchaseEmailEligible: false,
+        cardLast4,
       };
     }
 
@@ -395,6 +412,11 @@ export async function processPaymentWebhook(
           status: input.orderStatus,
           updatedAt: input.updatedAt ?? new Date(),
         };
+
+        const cardLast4 = normalizeCardLast4(input.cardLast4);
+        if (cardLast4) {
+          orderData.cardLast4 = cardLast4;
+        }
 
         if (input.paymentPlan != null) {
           orderData.payment_plan = input.paymentPlan;
@@ -489,7 +511,7 @@ export async function processPaymentWebhook(
       stockUpdates,
       notifyClient: true,
       purchaseEmailEligible: input.orderStatus === "paid",
-      cardLast4: input.cardLast4 ?? null,
+      cardLast4: normalizeCardLast4(input.cardLast4),
     };
   } catch (error) {
     console.error("[webhook] Error procesando pago", {
@@ -533,7 +555,7 @@ export function emitPaymentWebhookSideEffects(
 
     if (result.purchaseEmailEligible) {
       void sendPurchaseConfirmationEmail(result.orderId, {
-        cardLast4: result.cardLast4,
+        cardLast4: result.cardLast4 ?? null,
       }).catch((err) =>
         console.error(
           `[webhook] Error enviando correo de compra (orden ${result.orderId}):`,

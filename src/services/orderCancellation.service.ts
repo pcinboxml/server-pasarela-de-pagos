@@ -2,7 +2,10 @@ import { order_status } from "@prisma/client";
 import { Payment, PaymentRefund } from "mercadopago";
 import {
   getOrderPaidReferenceDate,
+  isWithinOrderCancellationWindow,
   NON_CANCELLABLE_SHIPMENT_STATUSES,
+  ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE as CORE_ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE,
+  ORDER_CANCELLATION_WINDOW_MS,
 } from "@pcinbox/core";
 import ApiOpenPay from "../config/openpay";
 import { sdkMp } from "../config/mercadopago";
@@ -18,10 +21,11 @@ export class OrderCancellationError extends Error {
   }
 }
 
-export const ORDER_CANCELLATION_WINDOW_MS = 24 * 60 * 60 * 1000;
+export { ORDER_CANCELLATION_WINDOW_MS };
 
 export const ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE =
-  "Ya no es posible cancelar esta compra. El plazo de cancelación es de 24 horas después de la compra confirmada.";
+  CORE_ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE;
+
 
 export type OrderPaidAtSource = {
   status?: order_status | string | null;
@@ -54,8 +58,7 @@ export function assertOrderWithinCancellationWindow(
   const paidAt = resolveOrderPaidAt(order);
   if (!paidAt || Number.isNaN(paidAt.getTime())) return;
 
-  const elapsedMs = Date.now() - paidAt.getTime();
-  if (elapsedMs > ORDER_CANCELLATION_WINDOW_MS) {
+  if (!isWithinOrderCancellationWindow(paidAt)) {
     throw new OrderCancellationError(
       ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE,
       400,

@@ -210,7 +210,7 @@ export function payMethodLabel(
 
   switch (String(method || "").trim().toLowerCase()) {
     case "mercadopago":
-      return "Mercado Pago";
+      return `Mercado Pago${withCard}`;
     case "tarjeta_de_credito":
       return `Tarjeta de crédito${withCard}`;
     case "tarjeta_de_debito":
@@ -290,60 +290,56 @@ function buildShippingBlockHtml(
     const mapsUrl = String(row.mapsUrl || "").trim();
     const methodVisual = buildShippingMethodVisualHtml(row.shippingMethod);
     const label = mapsUrl
-      ? `<a href="${escapeHtml(mapsUrl)}" style="color:#bb3d4b;text-decoration:underline;font-weight:bold;" target="_blank" rel="noopener noreferrer">${escapeHtml(rawLabel)}</a>`
-      : escapeHtml(rawLabel);
+      ? `<a href="${escapeHtml(mapsUrl)}" style="color:#bb3d4b;text-decoration:none;font-weight:bold;" target="_blank" rel="noopener noreferrer">${escapeHtml(rawLabel)}</a>`
+      : `<span style="color:#222222;font-weight:bold;">${escapeHtml(rawLabel)}</span>`;
     const labelWithVisual = methodVisual
-      ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td style="padding:0 10px 0 0;vertical-align:middle;">${methodVisual}</td><td style="padding:0;vertical-align:middle;font-size:13px;color:#555555;">${label}</td></tr></table>`
-      : `<div>${label}</div>`;
+      ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td style="padding:0 12px 0 0;vertical-align:middle;">${methodVisual}</td><td style="padding:0;vertical-align:middle;font-size:14px;">${label}</td></tr></table>`
+      : `<div style="font-size:14px;">${label}</div>`;
     const shippingCost = Math.max(0, Number(row.shippingCost) || 0);
     const insuranceCost = Math.max(0, Number(row.insuranceCost) || 0);
     const addressText = String(row.addressText || "").trim();
     const tracking = String(row.trackingNumber || "").trim();
     const addressHtml = addressText
-      ? `<div style="margin-top:4px;font-size:12px;color:#888888;line-height:18px;">${escapeHtml(addressText)}</div>`
+      ? `<div style="margin-top:8px;padding:10px 12px;border-radius:10px;background:#ffffff;border:1px solid #ececec;"><div style="font-size:11px;letter-spacing:0.05em;text-transform:uppercase;color:#bb3d4b;font-weight:700;margin-bottom:4px;">Dirección</div><div style="font-size:13px;color:#222222;line-height:1.45;font-weight:600;">${escapeHtml(addressText)}</div></div>`
       : "";
     const mapsHintHtml =
       mapsUrl && !addressText
-        ? `<div style="margin-top:4px;font-size:12px;color:#888888;line-height:18px;"><a href="${escapeHtml(mapsUrl)}" style="color:#bb3d4b;text-decoration:underline;" target="_blank" rel="noopener noreferrer">Ver ubicación en Google Maps</a></div>`
+        ? `<div style="margin-top:8px;"><a href="${escapeHtml(mapsUrl)}" style="display:inline-block;padding:8px 12px;border-radius:999px;background:#bb3d4b;color:#ffffff;text-decoration:none;font-size:12px;font-weight:700;" target="_blank" rel="noopener noreferrer">Ver ubicación en Maps</a></div>`
         : "";
     const trackingHtml = tracking
-      ? `<div style="margin-top:6px;font-size:12px;color:#bb3d4b;font-weight:bold;line-height:18px;">Número de guía: ${escapeHtml(tracking)}</div>`
+      ? `<div style="margin-top:8px;padding:10px 12px;border-radius:10px;background:#fff7f8;border:1px solid #f0c9ce;"><div style="font-size:11px;letter-spacing:0.05em;text-transform:uppercase;color:#bb3d4b;font-weight:700;margin-bottom:4px;">Número de guía</div><div style="font-size:14px;color:#222222;font-weight:bold;word-break:break-all;">${escapeHtml(tracking)}</div></div>`
       : "";
+
+    const blockBody = `${labelWithVisual}${addressHtml}${mapsHintHtml}${trackingHtml}`;
 
     if (shippingCost > 0) {
       parts.push(`<tr>
-  <td style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
-    ${labelWithVisual}
-    ${addressHtml}
-    ${mapsHintHtml}
-    ${trackingHtml}
+  <td style="padding:12px 14px;border-bottom:1px solid #f0f0f0;vertical-align:top;">
+    <div style="font-size:11px;letter-spacing:0.05em;text-transform:uppercase;color:#bb3d4b;font-weight:700;margin-bottom:6px;">Método de envío</div>
+    ${blockBody}
   </td>
-  <td align="right" style="padding:8px 0;font-size:13px;color:#333333;font-weight:bold;vertical-align:top;">${formatMxn(shippingCost)}</td>
+  <td align="right" style="padding:12px 14px;border-bottom:1px solid #f0f0f0;font-size:15px;color:#bb3d4b;font-weight:bold;vertical-align:top;white-space:nowrap;">${formatMxn(shippingCost)}</td>
 </tr>`);
     } else if (FREE_LABELS.has(row.label)) {
       parts.push(`<tr>
-  <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
-    ${labelWithVisual}
-    ${addressHtml}
-    ${mapsHintHtml}
-    ${trackingHtml}
+  <td colspan="2" style="padding:12px 14px;border-bottom:1px solid #f0f0f0;vertical-align:top;">
+    <div style="font-size:11px;letter-spacing:0.05em;text-transform:uppercase;color:#bb3d4b;font-weight:700;margin-bottom:6px;">Entrega</div>
+    ${blockBody}
   </td>
 </tr>`);
     } else if (addressHtml || trackingHtml || mapsHintHtml || methodVisual) {
       parts.push(`<tr>
-  <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
-    ${labelWithVisual}
-    ${addressHtml}
-    ${mapsHintHtml}
-    ${trackingHtml}
+  <td colspan="2" style="padding:12px 14px;border-bottom:1px solid #f0f0f0;vertical-align:top;">
+    <div style="font-size:11px;letter-spacing:0.05em;text-transform:uppercase;color:#bb3d4b;font-weight:700;margin-bottom:6px;">Envío</div>
+    ${blockBody}
   </td>
 </tr>`);
     }
 
     if (insuranceCost > 0) {
       parts.push(`<tr>
-  <td style="padding:8px 0;font-size:13px;color:#555555;">Seguro de envío${rawLabel ? ` (${escapeHtml(rawLabel)})` : ""}</td>
-  <td align="right" style="padding:8px 0;font-size:13px;color:#333333;font-weight:bold;">${formatMxn(insuranceCost)}</td>
+  <td style="padding:12px 14px;border-bottom:1px solid #f0f0f0;font-size:13px;color:#222222;font-weight:600;">Seguro de envío${rawLabel ? ` (${escapeHtml(rawLabel)})` : ""}</td>
+  <td align="right" style="padding:12px 14px;border-bottom:1px solid #f0f0f0;font-size:15px;color:#bb3d4b;font-weight:bold;">${formatMxn(insuranceCost)}</td>
 </tr>`);
     }
   }
@@ -352,9 +348,9 @@ function buildShippingBlockHtml(
 
   return `<tr>
   <td style="padding:8px 24px 8px 24px;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;border:1px solid #ececec;border-radius:14px;overflow:hidden;background:#ffffff;">
       <tr>
-        <td colspan="2" style="padding:0 0 8px 0;font-size:15px;font-weight:bold;color:#222222;">
+        <td colspan="2" style="padding:12px 14px;background:linear-gradient(135deg,#bb3d4b 0%,#992230 100%);font-size:13px;font-weight:bold;color:#ffffff;letter-spacing:0.02em;">
           Envío y extras
         </td>
       </tr>
@@ -403,7 +399,7 @@ export function buildPurchaseConfirmationHtml(params: {
           return escapeHtml(String(params.orderId));
         case "PAY_METHOD":
           return escapeHtml(
-            payMethodLabel(params.payMethod, { cardLast4: params.cardLast4 }),
+            payMethodLabel(params.payMethod, { cardLast4: params.cardLast4 ?? null }),
           );
         case "PRODUCTS_COUNT":
           return String(productsCount);

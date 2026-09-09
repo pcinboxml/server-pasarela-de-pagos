@@ -320,71 +320,71 @@ function buildProductsSectionHtml(
 function buildShippingInfoHtml(info?: DeliveryEmailShippingInfo): string {
   if (!info) return "";
 
+  const labelStyle = `padding:0;font-size:11px;letter-spacing:0.05em;text-transform:uppercase;color:${EMAIL_BRAND_COLOR};font-weight:700;margin:0 0 4px 0;`;
+  const valueStyle = `padding:0;font-size:14px;color:${EMAIL_TEXT_PRIMARY};line-height:1.45;font-weight:700;`;
+  const cellStyle = `padding:12px 14px;border-bottom:1px solid ${EMAIL_BORDER_SOFT};vertical-align:top;`;
+
   const rows: string[] = [];
-  const pushRow = (label: string, value?: string) => {
-    const text = String(value || "").trim();
-    if (!text) return;
+  const pushCardRow = (label: string, valueHtml: string) => {
+    const html = String(valueHtml || "").trim();
+    if (!html) return;
     rows.push(`<tr>
-  <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">${escapeHtml(label)}</td>
-  <td style="padding:8px 0;font-size:13px;color:#333333;line-height:20px;vertical-align:top;font-weight:bold;">${escapeHtml(text)}</td>
+  <td style="${cellStyle}">
+    <div style="${labelStyle}">${escapeHtml(label)}</div>
+    <div style="${valueStyle}">${html}</div>
+  </td>
 </tr>`);
   };
 
   const carrier = String(info.carrier || "").trim();
   const carrierMapsUrl = String(info.carrierMapsUrl || "").trim();
   const methodVisual = buildShippingMethodVisualHtml(info.shippingMethod);
-  if (carrier && carrierMapsUrl) {
-    rows.push(`<tr>
-  <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">Método de envío</td>
-  <td style="padding:8px 0;font-size:13px;color:#333333;line-height:20px;vertical-align:top;font-weight:bold;">
-    ${
-      methodVisual
-        ? `<div style="margin-bottom:8px;">${methodVisual}</div>`
-        : ""
-    }
-    <a href="${escapeHtml(carrierMapsUrl)}" style="color:${EMAIL_BRAND_COLOR};text-decoration:underline;" target="_blank" rel="noopener noreferrer">${escapeHtml(carrier)}</a>
-    <div style="margin-top:4px;font-size:12px;font-weight:normal;color:${EMAIL_TEXT_FOOTER};">
-      <a href="${escapeHtml(carrierMapsUrl)}" style="color:${EMAIL_BRAND_COLOR};text-decoration:underline;" target="_blank" rel="noopener noreferrer">Ver ubicación en Google Maps</a>
-    </div>
-  </td>
-</tr>`);
-  } else if (carrier) {
-    rows.push(`<tr>
-  <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">Método de envío</td>
-  <td style="padding:8px 0;font-size:13px;color:#333333;line-height:20px;vertical-align:top;font-weight:bold;">
-    ${
-      methodVisual
-        ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td style="padding:0 10px 0 0;vertical-align:middle;">${methodVisual}</td><td style="padding:0;vertical-align:middle;">${escapeHtml(carrier)}</td></tr></table>`
+
+  if (carrier || methodVisual) {
+    const mapsLink = carrierMapsUrl
+      ? `<div style="margin-top:8px;"><a href="${escapeHtml(carrierMapsUrl)}" style="display:inline-block;padding:8px 12px;border-radius:999px;background:${EMAIL_BRAND_COLOR};color:#ffffff;text-decoration:none;font-size:12px;font-weight:700;" target="_blank" rel="noopener noreferrer">Ver ubicación en Maps</a></div>`
+      : "";
+    const carrierLine = carrier
+      ? carrierMapsUrl
+        ? `<a href="${escapeHtml(carrierMapsUrl)}" style="color:${EMAIL_BRAND_COLOR};text-decoration:none;font-weight:700;" target="_blank" rel="noopener noreferrer">${escapeHtml(carrier)}</a>`
         : escapeHtml(carrier)
-    }
-  </td>
-</tr>`);
+      : "";
+    const methodBody = methodVisual
+      ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td style="padding:0 12px 0 0;vertical-align:middle;">${methodVisual}</td><td style="padding:0;vertical-align:middle;">${carrierLine}</td></tr></table>${mapsLink}`
+      : `${carrierLine}${mapsLink}`;
+    pushCardRow("Método de envío", methodBody);
   }
-  pushRow("Destinatario", info.recipientName);
+
+  if (info.recipientName) {
+    pushCardRow("Destinatario", escapeHtml(String(info.recipientName)));
+  }
   if (info.addressHtml) {
-    rows.push(`<tr>
-  <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">Dirección de entrega</td>
-  <td style="padding:8px 0;font-size:13px;color:#333333;line-height:20px;vertical-align:top;">${info.addressHtml}</td>
-</tr>`);
+    pushCardRow("Dirección de entrega", info.addressHtml);
   }
 
   const shippingCost = Math.max(0, Number(info.shippingCost) || 0);
   const insuranceCost = Math.max(0, Number(info.insuranceCost) || 0);
   if (shippingCost > 0) {
-    pushRow("Costo de envío", formatMxn(shippingCost));
+    pushCardRow(
+      "Costo de envío",
+      `<span style="color:${EMAIL_BRAND_COLOR};">${escapeHtml(formatMxn(shippingCost))}</span>`,
+    );
   }
   if (insuranceCost > 0) {
-    pushRow("Seguro de envío", formatMxn(insuranceCost));
+    pushCardRow(
+      "Seguro de envío",
+      `<span style="color:${EMAIL_BRAND_COLOR};">${escapeHtml(formatMxn(insuranceCost))}</span>`,
+    );
   }
 
   const tracking = String(info.trackingNumber || "").trim();
   const trackingBanner = tracking
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 0 12px 0;background-color:#fff7f8;border:1px solid #f0d4d8;border-radius:10px;">
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 0 14px 0;background:linear-gradient(135deg,#fff5f6 0%,#ffffff 100%);border:1px solid #f0c9ce;border-radius:12px;">
   <tr>
-    <td style="padding:12px 14px;">
-      <div style="font-size:11px;letter-spacing:0.04em;text-transform:uppercase;color:${EMAIL_TEXT_MUTED};font-weight:700;margin-bottom:4px;">Número de guía</div>
-      <div style="font-size:16px;font-weight:bold;color:${EMAIL_BRAND_COLOR};letter-spacing:0.02em;word-break:break-all;">${escapeHtml(tracking)}</div>
-      <div style="margin-top:4px;font-size:12px;color:${EMAIL_TEXT_FOOTER};">Úsala para rastrear tu paquete. El PDF de la guía va adjunto cuando está disponible.</div>
+    <td style="padding:14px 16px;">
+      <div style="font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:${EMAIL_BRAND_COLOR};font-weight:700;margin-bottom:6px;">Número de guía</div>
+      <div style="font-size:18px;font-weight:bold;color:${EMAIL_TEXT_PRIMARY};letter-spacing:0.03em;word-break:break-all;">${escapeHtml(tracking)}</div>
+      <div style="margin-top:6px;font-size:12px;color:${EMAIL_TEXT_MUTED};line-height:1.4;">Úsala para rastrear tu paquete. El PDF de la guía va adjunto cuando está disponible.</div>
     </td>
   </tr>
 </table>`
@@ -392,14 +392,32 @@ function buildShippingInfoHtml(info?: DeliveryEmailShippingInfo): string {
 
   if (!rows.length && !trackingBanner) return "";
 
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:12px;">
+  const lastIdx = rows.length - 1;
+  const rowsHtml = rows
+    .map((row, idx) =>
+      idx === lastIdx
+        ? row.replace(
+            `border-bottom:1px solid ${EMAIL_BORDER_SOFT};`,
+            "border-bottom:none;",
+          )
+        : row,
+    )
+    .join("\n");
+
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:14px;background:${EMAIL_CARD_BG};border:1px solid ${EMAIL_BORDER};border-radius:14px;overflow:hidden;">
   <tr>
-    <td colspan="2" style="padding:0 0 8px 0;font-size:14px;font-weight:bold;color:${EMAIL_TEXT_PRIMARY};">
-      Datos de este envío
+    <td style="padding:12px 14px;background:linear-gradient(135deg,${EMAIL_BRAND_COLOR} 0%,#992230 100%);">
+      <div style="font-size:13px;font-weight:bold;color:#ffffff;letter-spacing:0.02em;">Datos de este envío</div>
     </td>
   </tr>
-  ${trackingBanner ? `<tr><td colspan="2">${trackingBanner}</td></tr>` : ""}
-  ${rows.join("\n")}
+  ${trackingBanner ? `<tr><td style="padding:14px 14px 0 14px;">${trackingBanner}</td></tr>` : ""}
+  <tr>
+    <td style="padding:0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+        ${rowsHtml}
+      </table>
+    </td>
+  </tr>
 </table>`;
 }
 
