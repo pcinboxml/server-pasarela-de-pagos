@@ -1529,13 +1529,29 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         });
       }
 
+      const currentShipStatus = String(sale.shipStatus || "")
+        .trim()
+        .toLowerCase();
+      if (
+        currentShipStatus === "entregado" ||
+        currentShipStatus === "cancelado"
+      ) {
+        return res.status(409).json({
+          ok: false,
+          message:
+            "No se puede cambiar el estatus: el producto ya está Entregado o Cancelado.",
+        });
+      }
+
       if (isCancelling) {
         await assertCanCancelShipStatusForOrder(Number(sale.orderId));
       }
 
+      const statusChangedAt = new Date();
+
       await prisma.sales.update({
         where: { idSale: Number(idSale) },
-        data: { shipStatus: status },
+        data: { shipStatus: status, statusChangedAt },
       });
 
       if (isCancelling && trimmedCancelReason) {
@@ -1552,6 +1568,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
           idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
           idOrder: Number(sale.orderId),
           status,
+          statusChangedAt: statusChangedAt.toISOString(),
         });
       }
 
@@ -1586,6 +1603,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
             idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
             idOrder: Number(sale.orderId),
             status,
+            statusChangedAt: statusChangedAt.toISOString(),
             cancelReason: trimmedCancelReason,
             ...(orderAutoCancel
               ? {
@@ -1620,6 +1638,20 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       });
     }
 
+    const currentShipmentStatus = String(slcShipment.status || "")
+      .trim()
+      .toLowerCase();
+    if (
+      currentShipmentStatus === "entregado" ||
+      currentShipmentStatus === "cancelado"
+    ) {
+      return res.status(409).json({
+        ok: false,
+        message:
+          "No se puede cambiar el estatus: el envío ya está Entregado o Cancelado.",
+      });
+    }
+
     const orderIdNum = Number(slcShipment.orderId);
 
     if (isCancelling) {
@@ -1647,14 +1679,20 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
           shipmentId: shipmentIdNum,
         };
 
+    const statusChangedAt = new Date();
+
     const [, salesUpdate] = await prisma.$transaction([
       prisma.shipments.update({
-        data: { status },
+        data: {
+          status,
+          lastUpdated: statusChangedAt,
+          statusChangedAt,
+        },
         where: { idShipment: shipmentIdNum },
       }),
       prisma.sales.updateMany({
         where: salesWhere,
-        data: { shipStatus: status },
+        data: { shipStatus: status, statusChangedAt },
       }),
     ]);
 
@@ -1679,6 +1717,7 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         idOrder: orderIdNum,
         status,
         idSales: updatedSaleIds,
+        statusChangedAt: statusChangedAt.toISOString(),
       });
     }
 
@@ -1705,25 +1744,26 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       message: orderAutoCancel?.cancelled
         ? "Estatus actualizado; orden cancelada y reembolso procesado"
         : "Estatus actualizado",
-      data: {
         data: {
-          idShipment: shipmentIdNum,
-          idOrder: orderIdNum,
-          status,
-          idSales: updatedSaleIds,
-          updatedSalesCount: salesUpdate.count,
-          cancelReason: trimmedCancelReason,
-          ...(orderAutoCancel
-            ? {
-                orderCancelled: orderAutoCancel.cancelled,
-                orderCancelGateway: orderAutoCancel.gateway ?? null,
-                orderCancelReason: orderAutoCancel.reason ?? null,
-                orderCancelError: orderAutoCancel.error ?? null,
-              }
-            : {}),
+          data: {
+            idShipment: shipmentIdNum,
+            idOrder: orderIdNum,
+            status,
+            statusChangedAt: statusChangedAt.toISOString(),
+            idSales: updatedSaleIds,
+            updatedSalesCount: salesUpdate.count,
+            cancelReason: trimmedCancelReason,
+            ...(orderAutoCancel
+              ? {
+                  orderCancelled: orderAutoCancel.cancelled,
+                  orderCancelGateway: orderAutoCancel.gateway ?? null,
+                  orderCancelReason: orderAutoCancel.reason ?? null,
+                  orderCancelError: orderAutoCancel.error ?? null,
+                }
+              : {}),
+          },
         },
-      },
-    });
+      });
   } catch (error: any) {
     if (error instanceof OrderCancellationError) {
       return res.status(error.statusCode || 400).json({

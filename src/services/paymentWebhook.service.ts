@@ -341,7 +341,11 @@ export async function processPaymentWebhook(
 
           await tx.shipments.updateMany({
             where: { orderId: input.orderId },
-            data: { status: "procesando" },
+            data: {
+              status: "procesando",
+              lastUpdated: new Date(),
+              statusChangedAt: new Date(),
+            },
           });
 
           await assignCourierTrackingNumbersForOrder(input.orderId, tx);
@@ -447,7 +451,11 @@ export async function processPaymentWebhook(
         if (shipmentStatus) {
           await tx.shipments.updateMany({
             where: { orderId: input.orderId },
-            data: { status: shipmentStatus },
+            data: {
+              status: shipmentStatus,
+              lastUpdated: new Date(),
+              statusChangedAt: new Date(),
+            },
           });
         }
 
@@ -502,6 +510,7 @@ export async function processPaymentWebhook(
 import { dispatchPostPaymentOrder } from "./post-payment-dispatch.service";
 import { sendPurchaseConfirmationEmail } from "./purchase-confirmation-email.service";
 import { notifyDeliveryStatusEmailFireAndForget } from "./delivery-status-email.service";
+import { notifyPaymentPendingEmailFireAndForget } from "./payment-pending-email.service";
 import { isDeliveryEmailAutoEnabled } from "../utils/delivery-email-auto.util";
 import { publishCatalogInvalidation } from "../infra/redis/catalog-invalidate.pubsub";
 
@@ -525,6 +534,7 @@ export function emitPaymentWebhookSideEffects(
           err,
         ),
       );
+      notifyPaymentPendingEmailFireAndForget(result.orderId);
       if (isDeliveryEmailAutoEnabled()) {
         notifyDeliveryStatusEmailFireAndForget({
           orderId: result.orderId,

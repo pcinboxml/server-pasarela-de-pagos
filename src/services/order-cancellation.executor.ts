@@ -5,6 +5,7 @@ import { Payment, PaymentRefund } from "mercadopago";
 import { emitEvent } from "../socket/socket.handler";
 import { assertOrderWithinCancellationWindow } from "./orderCancellation.service";
 import { assertOrderCancellable, getAdminOrderCancellationStatus } from "./order-cancellation.service";
+import { notifyDeliveryStatusEmailFireAndForget } from "./delivery-status-email.service";
 
 export type OrderCancellationGateway = "mercadopago" | "openpay" | "manual";
 
@@ -77,12 +78,20 @@ async function markOrderCancelledLocally(
       userId: Number(userId),
       orderId: Number(idOrder),
     },
-    data: { status: "cancelled", shipStatus: "cancelado" },
+    data: {
+      status: "cancelled",
+      shipStatus: "cancelado",
+      statusChangedAt: new Date(),
+    },
   });
 
   await prisma.shipments.updateMany({
     where: { orderId: Number(idOrder) },
-    data: { status: "cancelado" },
+    data: {
+      status: "cancelado",
+      lastUpdated: new Date(),
+      statusChangedAt: new Date(),
+    },
   });
 
   emitEvent("cancelledCompra", {
@@ -92,6 +101,13 @@ async function markOrderCancelledLocally(
     cancelReason,
     manualOverride: meta?.manualOverride === true,
     adminUserId: meta?.adminUserId ?? null,
+  });
+
+  notifyDeliveryStatusEmailFireAndForget({
+    orderId: Number(idOrder),
+    status: "cancelado",
+    source: "admin",
+    force: true,
   });
 }
 
