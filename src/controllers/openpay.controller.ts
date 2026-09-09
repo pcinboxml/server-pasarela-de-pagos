@@ -19,6 +19,8 @@ import {
   buildOpenPayWebhookEventId,
   shouldProcessWebhookEvent,
 } from "../services/webhook-dedup.service";
+import { scheduleDebouncedDeliveryEmail } from "../services/delivery-email-debounce.service";
+import { maybeCancelOrderWhenAllProductsCancelled } from "../services/order-cancellation.executor";
 import path from "path";
 import fs from "fs";
 import ejs from "ejs";
@@ -28,6 +30,7 @@ import { Payment } from "mercadopago";
 import {
   cancelOrderWithRefund,
   OrderCancellationError,
+  assertCanCancelShipStatusForOrder,
 } from "../services/orderCancellation.service";
 import { validatePaymentAmount } from "../services/shippingCalculation.service";
 import {
@@ -38,6 +41,7 @@ import { rollbackCreatedOrder } from "../utils/order-rollback.util";
 import { isRetryableWebhookError } from "../utils/webhookRetry.util";
 import CustomRequestI from "../interface/customrequest.interface";
 import { validateDicotechStockForCheckoutItems } from "../services/dicotech/stock-validation.service";
+import { extractCardLast4 } from "../templates/emailTheme";
 
 function resolveOpenPayMethod(event: any): order_pay_method {
   if (event.transaction.method === "card") {
@@ -58,6 +62,14 @@ function resolveOpenPayMethod(event: any): order_pay_method {
   }
 
   return "esperando";
+}
+
+function resolveOpenPayCardLast4(event: any): string | null {
+  return extractCardLast4(
+    event?.transaction?.card?.card_number ??
+      event?.transaction?.card?.number ??
+      null,
+  );
 }
 
 function isOfflineOpenPayTransaction(transaction: any) {
@@ -617,6 +629,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
       orderStatus,
       paymentPlan: event.transaction.payment_plan?.payments ?? null,
       updatedAt: event.transaction.operation_date,
+      cardLast4: resolveOpenPayCardLast4(event),
     };
 
     if (event.type === "charge.succeeded") {
@@ -848,6 +861,127 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
     }
     console.warn("[webhook] OpenPay error no fatal", error);
     return res.sendStatus(200);
+  }
+};
+
+/**
+ * Reconsulta cargos OpenPay por order_id y aplica el mismo flujo del webhook.
+ * Útil cuando el webhook no llegó o el server estaba caído (ej. orden queda pending).
+ */
+export const reconcileOpenPayOrder = async (req: Request, res: Response) => {
+  try {
+    const idOrder = Number(req.body?.idOrder);
+    if (!Number.isFinite(idOrder) || idOrder <= 0) {
+      return res.status(400).json({
+        ok: false,
+        message: "Falta idOrder válido",
+      });
+    }
+
+    const order = await prisma.order.findFirst({
+      where: { idOrder },
+    });
+    if (!order) {
+      return res.status(404).json({
+        ok: false,
+        message: `Orden ${idOrder} no encontrada`,
+      });
+    }
+
+    if (String(order.status || "").toLowerCase() === "paid") {
+      return res.status(200).json({
+        ok: true,
+        message: "La orden ya está pagada",
+        data: { data: { idOrder, status: "paid", reconciled: false } },
+      });
+    }
+
+    const merchantId = process.env.MERCHANT_ID_OPENPAY || "";
+    const resp = await ApiOpenPay.get(
+      `/${merchantId}/charges?order_id=${idOrder}`,
+    );
+    const charges = Array.isArray(resp.data) ? resp.data : [];
+    const charge =
+      charges.find(
+        (item: { status?: string }) =>
+          String(item.status || "").toLowerCase() === "completed",
+      ) ?? charges[0];
+
+    if (!charge?.id) {
+      return res.status(404).json({
+        ok: false,
+        message:
+          "OpenPay no devolvió cargos para esta orden. Verifica MERCHANT_ID y que el pago use order_id numérico.",
+      });
+    }
+
+    const chargeStatus = String(charge.status || "").toLowerCase();
+    const orderStatus = mapOpenPayTransactionToOrderStatus(
+      chargeStatus === "completed" ? "charge.succeeded" : "reconcile",
+      chargeStatus,
+    );
+
+    if (!orderStatus) {
+      return res.status(409).json({
+        ok: false,
+        message: `El cargo OpenPay está en estatus "${chargeStatus}" y no se puede marcar como pagado.`,
+        data: { data: { chargeId: charge.id, chargeStatus } },
+      });
+    }
+
+    const payMethod = resolveOpenPayMethod({
+      transaction: charge,
+    });
+
+    const webhookPayload: PaymentWebhookInput = {
+      provider: "openpay",
+      orderId: idOrder,
+      payMethod,
+      orderStatus,
+      paymentPlan: charge.payment_plan?.payments ?? null,
+      updatedAt: charge.operation_date || new Date(),
+      paidAmount: Number(charge.amount),
+      externalPaymentId: String(charge.id),
+      skipAmountCheck: req.body?.force === true,
+      cardLast4: resolveOpenPayCardLast4({ transaction: charge }),
+    };
+
+    const result = await processPaymentWebhook(webhookPayload);
+    emitPaymentWebhookSideEffects(result);
+
+    if (!result.processed) {
+      return res.status(409).json({
+        ok: false,
+        message:
+          result.reason === "amount_mismatch"
+            ? "El monto de OpenPay no coincide con la orden. Reintenta con force:true si es correcto."
+            : `No se aplicó el pago (reason=${result.reason || "unknown"}).`,
+        data: { data: result },
+      });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      message: "Orden reconciliada con OpenPay",
+      data: {
+        data: {
+          idOrder,
+          statusPay: result.statusPay,
+          chargeId: charge.id,
+          chargeStatus,
+          reconciled: true,
+        },
+      },
+    });
+  } catch (error: any) {
+    console.error("[reconcile] OpenPay error", error);
+    return res.status(500).json({
+      ok: false,
+      message:
+        error?.response?.data?.description ||
+        error?.message ||
+        "No se pudo reconciliar el pago OpenPay",
+    });
   }
 };
 
@@ -1348,7 +1482,26 @@ export const changeStatusShipOrdenInvitado = async (
 
 export const updateStatusShipByOrden = async (req: Request, res: Response) => {
   try {
-    const { idSale, idShipment, status, idUser } = req.body;
+    const {
+      idSale,
+      idShipment,
+      status,
+      idUser,
+      skipDeliveryEmail,
+      cancelReason,
+    } = req.body;
+    const shouldSkipEmail =
+      skipDeliveryEmail === true ||
+      skipDeliveryEmail === "true" ||
+      skipDeliveryEmail === 1;
+    const isCancelling =
+      String(status || "")
+        .trim()
+        .toLowerCase() === "cancelado";
+    const trimmedCancelReason =
+      cancelReason != null && String(cancelReason).trim()
+        ? String(cancelReason).trim()
+        : null;
 
     if (!idSale && !idShipment) {
       return res.status(400).json({
@@ -1361,6 +1514,13 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       return res.status(400).json({
         ok: false,
         message: "Falta status en el body json",
+      });
+    }
+
+    if (isCancelling && !trimmedCancelReason) {
+      return res.status(400).json({
+        ok: false,
+        message: "El motivo de cancelación es obligatorio",
       });
     }
 
@@ -1380,10 +1540,37 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
         });
       }
 
+      const currentShipStatus = String(sale.shipStatus || "")
+        .trim()
+        .toLowerCase();
+      if (
+        currentShipStatus === "entregado" ||
+        currentShipStatus === "cancelado"
+      ) {
+        return res.status(409).json({
+          ok: false,
+          message:
+            "No se puede cambiar el estatus: el producto ya está Entregado o Cancelado.",
+        });
+      }
+
+      if (isCancelling) {
+        await assertCanCancelShipStatusForOrder(Number(sale.orderId));
+      }
+
+      const statusChangedAt = new Date();
+
       await prisma.sales.update({
         where: { idSale: Number(idSale) },
-        data: { shipStatus: status },
+        data: { shipStatus: status, statusChangedAt },
       });
+
+      if (isCancelling && trimmedCancelReason) {
+        await prisma.order.update({
+          where: { idOrder: Number(sale.orderId) },
+          data: { cancelReason: trimmedCancelReason, updatedAt: new Date() },
+        });
+      }
 
       const targetUserId = Number(sale.order?.userId ?? idUser ?? 0);
       if (targetUserId) {
@@ -1392,26 +1579,60 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
           idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
           idOrder: Number(sale.orderId),
           status,
+          statusChangedAt: statusChangedAt.toISOString(),
         });
+      }
+
+      // Correo automático opcional (admin suele enviar solo con el botón del panel).
+      if (!shouldSkipEmail) {
+        void scheduleDebouncedDeliveryEmail({
+          orderId: Number(sale.orderId),
+          status: String(status),
+          idSale: Number(idSale),
+          idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
+        });
+      }
+
+      let orderAutoCancel: Awaited<
+        ReturnType<typeof maybeCancelOrderWhenAllProductsCancelled>
+      > | null = null;
+      if (isCancelling) {
+        orderAutoCancel = await maybeCancelOrderWhenAllProductsCancelled(
+          Number(sale.orderId),
+          trimmedCancelReason,
+        );
       }
 
       return res.status(200).json({
         ok: true,
-        message: "Estatus actualizado",
+        message: orderAutoCancel?.cancelled
+          ? "Estatus actualizado; orden cancelada y reembolso procesado"
+          : "Estatus actualizado",
         data: {
           data: {
             idSale: Number(idSale),
             idShipment: sale.shipmentId ? Number(sale.shipmentId) : null,
             idOrder: Number(sale.orderId),
             status,
+            statusChangedAt: statusChangedAt.toISOString(),
+            cancelReason: trimmedCancelReason,
+            ...(orderAutoCancel
+              ? {
+                  orderCancelled: orderAutoCancel.cancelled,
+                  orderCancelGateway: orderAutoCancel.gateway ?? null,
+                  orderCancelReason: orderAutoCancel.reason ?? null,
+                  orderCancelError: orderAutoCancel.error ?? null,
+                }
+              : {}),
           },
         },
       });
     }
 
+    const shipmentIdNum = Number(idShipment);
     const slcShipment = await prisma.shipments.findFirst({
       where: {
-        idShipment: Number(idShipment),
+        idShipment: shipmentIdNum,
       },
       include: {
         order: {
@@ -1428,49 +1649,142 @@ export const updateStatusShipByOrden = async (req: Request, res: Response) => {
       });
     }
 
-    await prisma.$transaction([
+    const currentShipmentStatus = String(slcShipment.status || "")
+      .trim()
+      .toLowerCase();
+    if (
+      currentShipmentStatus === "entregado" ||
+      currentShipmentStatus === "cancelado"
+    ) {
+      return res.status(409).json({
+        ok: false,
+        message:
+          "No se puede cambiar el estatus: el envío ya está Entregado o Cancelado.",
+      });
+    }
+
+    const orderIdNum = Number(slcShipment.orderId);
+
+    if (isCancelling) {
+      await assertCanCancelShipStatusForOrder(orderIdNum);
+    }
+
+    // En admin, sales sin shipmentId se agrupan bajo el primer envío de la orden.
+    // Si este es ese envío, también sincronizamos esos productos.
+    const siblingShipments = await prisma.shipments.findMany({
+      where: { orderId: orderIdNum },
+      select: { idShipment: true },
+      orderBy: { idShipment: "asc" },
+    });
+    const isPrimaryShipment =
+      siblingShipments.length > 0 &&
+      Number(siblingShipments[0]?.idShipment) === shipmentIdNum;
+
+    const salesWhere = isPrimaryShipment
+      ? {
+          orderId: orderIdNum,
+          OR: [{ shipmentId: shipmentIdNum }, { shipmentId: null }],
+        }
+      : {
+          orderId: orderIdNum,
+          shipmentId: shipmentIdNum,
+        };
+
+    const statusChangedAt = new Date();
+
+    const [, salesUpdate] = await prisma.$transaction([
       prisma.shipments.update({
         data: {
           status,
-          createdAt: new Date(),
+          lastUpdated: statusChangedAt,
+          statusChangedAt,
         },
-        where: {
-          idShipment: Number(idShipment),
-        },
+        where: { idShipment: shipmentIdNum },
       }),
       prisma.sales.updateMany({
-        where: { shipmentId: Number(idShipment) },
-        data: { shipStatus: status },
+        where: salesWhere,
+        data: { shipStatus: status, statusChangedAt },
       }),
     ]);
 
-    const targetUserId = Number(
-      slcShipment?.order?.userId ?? idUser ?? 0,
-    );
+    if (isCancelling && trimmedCancelReason) {
+      await prisma.order.update({
+        where: { idOrder: orderIdNum },
+        data: { cancelReason: trimmedCancelReason, updatedAt: new Date() },
+      });
+    }
+
+    const updatedSales = await prisma.sales.findMany({
+      where: salesWhere,
+      select: { idSale: true },
+    });
+    const updatedSaleIds = updatedSales.map((sale) => Number(sale.idSale));
+
+    const targetUserId = Number(slcShipment?.order?.userId ?? idUser ?? 0);
 
     if (targetUserId) {
       emitToEvent(`user-${targetUserId}`, "changeStatusShipment", {
-        idShipment: Number(slcShipment?.idShipment),
-        idOrder: Number(slcShipment?.orderId),
+        idShipment: shipmentIdNum,
+        idOrder: orderIdNum,
         status,
+        idSales: updatedSaleIds,
+        statusChangedAt: statusChangedAt.toISOString(),
       });
+    }
+
+    if (!shouldSkipEmail) {
+      void scheduleDebouncedDeliveryEmail({
+        orderId: orderIdNum,
+        status: String(status),
+        idShipment: shipmentIdNum,
+      });
+    }
+
+    let orderAutoCancel: Awaited<
+      ReturnType<typeof maybeCancelOrderWhenAllProductsCancelled>
+    > | null = null;
+    if (isCancelling) {
+      orderAutoCancel = await maybeCancelOrderWhenAllProductsCancelled(
+        orderIdNum,
+        trimmedCancelReason,
+      );
     }
 
     return res.status(200).json({
       ok: true,
-      message: "Estatus actualizado",
-      data: {
+      message: orderAutoCancel?.cancelled
+        ? "Estatus actualizado; orden cancelada y reembolso procesado"
+        : "Estatus actualizado",
         data: {
-          idShipment: Number(slcShipment?.idShipment),
-          idOrder: Number(slcShipment?.orderId),
-          status: status,
+          data: {
+            idShipment: shipmentIdNum,
+            idOrder: orderIdNum,
+            status,
+            statusChangedAt: statusChangedAt.toISOString(),
+            idSales: updatedSaleIds,
+            updatedSalesCount: salesUpdate.count,
+            cancelReason: trimmedCancelReason,
+            ...(orderAutoCancel
+              ? {
+                  orderCancelled: orderAutoCancel.cancelled,
+                  orderCancelGateway: orderAutoCancel.gateway ?? null,
+                  orderCancelReason: orderAutoCancel.reason ?? null,
+                  orderCancelError: orderAutoCancel.error ?? null,
+                }
+              : {}),
+          },
         },
-      },
-    });
+      });
   } catch (error: any) {
+    if (error instanceof OrderCancellationError) {
+      return res.status(error.statusCode || 400).json({
+        ok: false,
+        message: error.message,
+      });
+    }
     return res.status(400).json({
       ok: false,
-      message: "Error interno del servidor",
+      message: error?.message || "Error interno del servidor",
       error: error.message,
     });
   }

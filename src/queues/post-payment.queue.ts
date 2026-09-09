@@ -61,7 +61,8 @@ export async function enqueuePostPaymentJob(
 
   try {
     await queue.add("fulfill", data, {
-      jobId: `post-payment:${data.orderId}`,
+      // BullMQ: jobId no puede contener ":"
+      jobId: `post-payment-${data.orderId}`,
     });
 
     console.log(

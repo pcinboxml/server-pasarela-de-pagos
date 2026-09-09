@@ -48,8 +48,8 @@ exports.PURCHASE_CONFIRMATION_EMAIL_TEMPLATE = `<!DOCTYPE html>
                 <h2 style="margin:0 0 12px 0;color:#222222;">¡Hola, {{{NAME}}}!</h2>
                 <p style="margin:0 0 10px 0;line-height:24px;color:#555555;">
                   Recibimos tu pago correctamente. Gracias por confiar en
-                  <b>PCInbox</b>. Aquí tienes el resumen de tu pedido
-                  <b>#{{{ORDER_ID}}}</b>.
+                  <b>PCInbox</b>. Aquí tienes el resumen de tu
+                  <b>Orden #{{{ORDER_ID}}}</b>.
                 </p>
                 <p style="margin:0;line-height:22px;color:#777777;font-size:14px;">
                   Método de pago: <b>{{{PAY_METHOD}}}</b>
@@ -96,7 +96,7 @@ exports.PURCHASE_CONFIRMATION_EMAIL_TEMPLATE = `<!DOCTYPE html>
 
             <tr>
               <td align="center" style="padding:0 30px 28px 30px;font-size:13px;line-height:20px;color:#777777;">
-                Si tienes dudas sobre tu pedido, responde este correo o contáctanos desde
+                Si tienes dudas sobre tu orden, responde este correo o contáctanos desde
                 <a href="https://www.pcinbox.com.mx" style="color:#bb3d4b;text-decoration:none;">pcinbox.com.mx</a>.
               </td>
             </tr>

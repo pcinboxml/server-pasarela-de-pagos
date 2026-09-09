@@ -6,6 +6,7 @@ import {
   canCancelOrder,
 } from "../controllers/order-cancellation.controller";
 import { adminRetryDicotechPostPayment } from "../controllers/dicotech-retry.controller";
+import { adminSendDeliveryStatusEmail } from "../controllers/delivery-status-email-admin.controller";
 import { MiddleAuthRoute } from "../middleware/index.middleware";
 import { MiddleAdminRoute } from "../middleware/requireAdmin.middleware";
 
@@ -19,6 +20,11 @@ router.post(
   "/admin/retryDicotechPostPayment",
   ...MiddleAdminRoute,
   adminRetryDicotechPostPayment,
+);
+router.post(
+  "/admin/sendDeliveryStatusEmail",
+  ...MiddleAdminRoute,
+  adminSendDeliveryStatusEmail,
 );
 
 export default router;

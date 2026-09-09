@@ -40,3 +40,13 @@ export async function cacheSetNx(
     return null;
   }
 }
+
+export async function cacheDel(key: string): Promise<void> {
+  try {
+    const redis = await ensureRedisConnected();
+    if (!redis) return;
+    await redis.del(key);
+  } catch {
+    // fail-open
+  }
+}

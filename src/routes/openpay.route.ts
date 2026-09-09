@@ -5,6 +5,7 @@ import {
   getDataOrderOpenPay,
   retryPaymentOpenPay,
   WebhookOpenPay,
+  reconcileOpenPayOrder,
   linkPayOnline,
   retryLinkPayOnline,
   changeStatusShipOrdenInvitado,
@@ -15,6 +16,7 @@ import {
 import { canCancelOrder } from "../controllers/order-cancellation.controller";
 
 import { MiddleAuthRoute } from "../middleware/index.middleware";
+import { MiddleAdminRoute } from "../middleware/requireAdmin.middleware";
 
 const router = Router();
 
@@ -30,6 +32,11 @@ router.post(
   cancelledPaymantOpenPay,
 );
 router.post("/canCancelOrder", MiddleAuthRoute, canCancelOrder);
+router.post(
+  "/admin/reconcileOpenPayOrder",
+  ...MiddleAdminRoute,
+  reconcileOpenPayOrder,
+);
 
 router.post(
   "/changeStatusShipOrdenInvitado",

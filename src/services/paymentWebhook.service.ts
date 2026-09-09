@@ -19,8 +19,13 @@ import {
   WebhookRetryableError,
   isRetryableWebhookError,
 } from "../utils/webhookRetry.util";
+import { extractCardLast4 } from "../templates/emailTheme";
 
 const AMOUNT_TOLERANCE = 0.05;
+
+function normalizeCardLast4(value?: string | null): string | null {
+  return extractCardLast4(value);
+}
 
 export type PaymentWebhookProvider = "openpay" | "mercadopago";
 
@@ -34,6 +39,10 @@ export type PaymentWebhookInput = {
   paymentPlan?: number | null | undefined;
   updatedAt?: Date | string | undefined;
   paidAmount?: number | undefined;
+  /** Reconciliación manual: no bloquear por diferencia de centavos. */
+  skipAmountCheck?: boolean;
+  /** Últimos 4 dígitos de tarjeta (OpenPay / MP) para correo y UI. */
+  cardLast4?: string | null;
 };
 
 export type PaymentWebhookResult = {
@@ -50,41 +59,44 @@ export type PaymentWebhookResult = {
   notifyClient: boolean;
   /** true solo en la primera transición a paid (evita reenvíos en retries). */
   purchaseEmailEligible?: boolean;
+  cardLast4?: string | null;
 };
 
 export function mapOpenPayTransactionToOrderStatus(
   eventType: string,
   transactionStatus: string,
 ): order_status | null {
-  if (eventType === "charge.succeeded" && transactionStatus === "completed") {
+  const type = String(eventType || "").trim().toLowerCase();
+  const status = String(transactionStatus || "").trim().toLowerCase();
+
+  if (
+    (type === "charge.succeeded" || type === "reconcile") &&
+    (status === "completed" || status === "succeeded")
+  ) {
+    return "paid";
+  }
+  // Cargo ya completed en API (sin evento): tratar como pagado.
+  if (status === "completed" && (!type || type === "charge.succeeded" || type === "reconcile")) {
     return "paid";
   }
   if (
-    eventType === "charge.failed" ||
-    eventType === "charge.rejected" ||
-    transactionStatus === "failed" ||
-    transactionStatus === "rejected"
+    type === "charge.failed" ||
+    type === "charge.rejected" ||
+    status === "failed" ||
+    status === "rejected"
   ) {
     return "rejected";
   }
-  if (
-    eventType === "charge.cancelled" ||
-    transactionStatus === "cancelled"
-  ) {
+  if (type === "charge.cancelled" || status === "cancelled") {
     return "cancelled";
   }
-  if (eventType === "charge.refunded" || transactionStatus === "refunded") {
+  if (type === "charge.refunded" || status === "refunded") {
     return "refunded";
   }
-  if (
-    eventType === "charge.charged_back" ||
-    transactionStatus === "charged_back"
-  ) {
+  if (type === "charge.charged_back" || status === "charged_back") {
     return "charged_back";
   }
-  if (
-    ["in_progress", "charge_pending", "pending"].includes(transactionStatus)
-  ) {
+  if (["in_progress", "charge_pending", "pending"].includes(status)) {
     return "payment_pending";
   }
   return null;
@@ -306,6 +318,7 @@ export async function processPaymentWebhook(
 
     if (
       isSuccessfulPayment(input.orderStatus) &&
+      !input.skipAmountCheck &&
       !amountsMatch(input.paidAmount, order.totalAmount)
     ) {
       console.error("[webhook] Monto pagado no coincide con la orden", {
@@ -327,8 +340,19 @@ export async function processPaymentWebhook(
       orderWasAlreadyPaid &&
       isSuccessfulPayment(input.orderStatus)
     ) {
+      const cardLast4 = normalizeCardLast4(input.cardLast4);
       stockUpdates = await prisma.$transaction(
         async (tx) => {
+          if (cardLast4) {
+            await tx.order.updateMany({
+              where: {
+                idOrder: input.orderId,
+                OR: [{ cardLast4: null }, { cardLast4: "" }],
+              },
+              data: { cardLast4 },
+            });
+          }
+
           await tx.sales.updateMany({
             where: { orderId: input.orderId, status: { not: "paid" } },
             data: { status: "paid" },
@@ -336,7 +360,11 @@ export async function processPaymentWebhook(
 
           await tx.shipments.updateMany({
             where: { orderId: input.orderId },
-            data: { status: "procesando" },
+            data: {
+              status: "procesando",
+              lastUpdated: new Date(),
+              statusChangedAt: new Date(),
+            },
           });
 
           await assignCourierTrackingNumbersForOrder(input.orderId, tx);
@@ -358,6 +386,7 @@ export async function processPaymentWebhook(
         stockUpdates,
         notifyClient: true,
         purchaseEmailEligible: false,
+        cardLast4,
       };
     }
 
@@ -383,6 +412,11 @@ export async function processPaymentWebhook(
           status: input.orderStatus,
           updatedAt: input.updatedAt ?? new Date(),
         };
+
+        const cardLast4 = normalizeCardLast4(input.cardLast4);
+        if (cardLast4) {
+          orderData.cardLast4 = cardLast4;
+        }
 
         if (input.paymentPlan != null) {
           orderData.payment_plan = input.paymentPlan;
@@ -442,7 +476,11 @@ export async function processPaymentWebhook(
         if (shipmentStatus) {
           await tx.shipments.updateMany({
             where: { orderId: input.orderId },
-            data: { status: shipmentStatus },
+            data: {
+              status: shipmentStatus,
+              lastUpdated: new Date(),
+              statusChangedAt: new Date(),
+            },
           });
         }
 
@@ -473,6 +511,7 @@ export async function processPaymentWebhook(
       stockUpdates,
       notifyClient: true,
       purchaseEmailEligible: input.orderStatus === "paid",
+      cardLast4: normalizeCardLast4(input.cardLast4),
     };
   } catch (error) {
     console.error("[webhook] Error procesando pago", {
@@ -496,6 +535,9 @@ export async function processPaymentWebhook(
 
 import { dispatchPostPaymentOrder } from "./post-payment-dispatch.service";
 import { sendPurchaseConfirmationEmail } from "./purchase-confirmation-email.service";
+import { notifyDeliveryStatusEmailFireAndForget } from "./delivery-status-email.service";
+import { notifyPaymentPendingEmailFireAndForget } from "./payment-pending-email.service";
+import { isDeliveryEmailAutoEnabled } from "../utils/delivery-email-auto.util";
 import { publishCatalogInvalidation } from "../infra/redis/catalog-invalidate.pubsub";
 
 export function emitPaymentWebhookSideEffects(
@@ -512,12 +554,21 @@ export function emitPaymentWebhookSideEffects(
     );
 
     if (result.purchaseEmailEligible) {
-      void sendPurchaseConfirmationEmail(result.orderId).catch((err) =>
+      void sendPurchaseConfirmationEmail(result.orderId, {
+        cardLast4: result.cardLast4 ?? null,
+      }).catch((err) =>
         console.error(
           `[webhook] Error enviando correo de compra (orden ${result.orderId}):`,
           err,
         ),
       );
+      notifyPaymentPendingEmailFireAndForget(result.orderId);
+      if (isDeliveryEmailAutoEnabled()) {
+        notifyDeliveryStatusEmailFireAndForget({
+          orderId: result.orderId,
+          status: "procesando",
+        });
+      }
     }
   }
 
