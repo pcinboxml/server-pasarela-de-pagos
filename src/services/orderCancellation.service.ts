@@ -2,15 +2,13 @@ import { order_status } from "@prisma/client";
 import { Payment, PaymentRefund } from "mercadopago";
 import {
   getOrderPaidReferenceDate,
-  isWithinOrderCancellationWindow,
   NON_CANCELLABLE_SHIPMENT_STATUSES,
-  ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE as CORE_ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE,
-  ORDER_CANCELLATION_WINDOW_MS,
 } from "@pcinbox/core";
 import ApiOpenPay from "../config/openpay";
 import { sdkMp } from "../config/mercadopago";
 import { prisma } from "../db/prismaClient";
 import { emitEvent } from "../socket/socket.handler";
+import { getBusinessAwareDeadline } from "../utils/mexicoBusinessDays";
 
 export class OrderCancellationError extends Error {
   statusCode: number;
@@ -21,11 +19,21 @@ export class OrderCancellationError extends Error {
   }
 }
 
-export { ORDER_CANCELLATION_WINDOW_MS };
+export const ORDER_CANCELLATION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export const ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE =
-  CORE_ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE;
+  "Ya no es posible cancelar esta compra. El plazo es de 24 horas después del pago; si vence en fin de semana o día festivo nacional de descanso obligatorio, se extiende al siguiente día hábil.";
 
+function isWithinOrderCancellationWindow(
+  paidAt: Date,
+  now: Date = new Date(),
+): boolean {
+  const deadline = getBusinessAwareDeadline(
+    paidAt,
+    ORDER_CANCELLATION_WINDOW_MS,
+  );
+  return now.getTime() <= deadline.getTime();
+}
 
 export type OrderPaidAtSource = {
   status?: order_status | string | null;
