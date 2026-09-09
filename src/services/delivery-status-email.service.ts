@@ -245,6 +245,7 @@ async function buildShippingInfoForShipment(
 
   return {
     carrier,
+    shippingMethod: method || null,
     recipientName,
     ...(trackingNumber ? { trackingNumber } : {}),
     ...(addressHtml ? { addressHtml } : {}),
@@ -583,6 +584,7 @@ export async function notifyDeliveryStatusEmail(
     } else if (blockTracking) {
       shippingInfo = {
         carrier: methodLabel,
+        shippingMethod: methodRaw || null,
         recipientName: customerName,
         trackingNumber: blockTracking,
       };

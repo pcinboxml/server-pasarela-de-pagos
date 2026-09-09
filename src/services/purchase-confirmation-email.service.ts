@@ -106,6 +106,7 @@ function aggregateShipmentsForEmail(
     const isPickup = isPickupShippingMethod(shipment.shipping_method);
     byBlock.set(key, {
       label: shippingMethodLabel(shipment.shipping_method),
+      shippingMethod: method === "none" ? null : method,
       shippingCost,
       insuranceCost,
       addressText,
@@ -124,6 +125,7 @@ function aggregateShipmentsForEmail(
  */
 export async function sendPurchaseConfirmationEmail(
   orderId: number,
+  options?: { cardLast4?: string | null },
 ): Promise<void> {
   if (!Number.isFinite(orderId) || orderId <= 0) return;
 
@@ -255,6 +257,7 @@ export async function sendPurchaseConfirmationEmail(
     customerName,
     orderId: Number(order.idOrder),
     payMethod: String(order.pay_method || ""),
+    cardLast4: options?.cardLast4 ?? null,
     products,
     shipments,
     productsSubtotal,

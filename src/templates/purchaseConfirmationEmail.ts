@@ -1,4 +1,4 @@
-import { resolveClientBaseUrl } from "./emailTheme";
+import { resolveClientBaseUrl, buildShippingMethodVisualHtml, escapeHtml as themeEscapeHtml } from "./emailTheme";
 
 /**
  * Plantilla HTML — confirmación de compra PCInbox (Resend)
@@ -133,6 +133,8 @@ export type PurchaseEmailShippingRow = {
   label: string;
   shippingCost: number;
   insuranceCost: number;
+  /** Clave del método (paqueteexpress, estafeta, envioLeon, …). */
+  shippingMethod?: string | null;
   /** Dirección de entrega del bloque (si aplica). */
   addressText?: string;
   /** Número de guía cuando el método es paquetería. */
@@ -156,11 +158,7 @@ const FALLBACK_IMAGE =
   "https://ik.imagekit.io/pcinboxkit/logos/logo.png?updatedAt=1759534318587";
 
 function escapeHtml(value: string): string {
-  return String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return themeEscapeHtml(value);
 }
 
 export function formatMxn(amount: number): string {
@@ -200,21 +198,30 @@ export function shippingMethodLabel(method: string | null | undefined): string {
   }
 }
 
-export function payMethodLabel(method: string | null | undefined): string {
+export function payMethodLabel(
+  method: string | null | undefined,
+  options?: { cardLast4?: string | null },
+): string {
+  const last4 = String(options?.cardLast4 || "")
+    .replace(/\D/g, "")
+    .slice(-4);
+  const withCard =
+    last4.length === 4 ? ` terminada en ${last4}` : "";
+
   switch (String(method || "").trim().toLowerCase()) {
     case "mercadopago":
       return "Mercado Pago";
     case "tarjeta_de_credito":
-      return "Tarjeta de crédito";
+      return `Tarjeta de crédito${withCard}`;
     case "tarjeta_de_debito":
     case "debito":
-      return "Tarjeta de débito";
+      return `Tarjeta de débito${withCard}`;
     case "oxxo":
       return "Efectivo";
     case "efectivo_sucursal":
       return "Efectivo en sucursal";
     case "tarjeta_sucursal":
-      return "Tarjeta en sucursal";
+      return `Tarjeta en sucursal${withCard}`;
     case "transferencia_bancaria":
       return "Transferencia bancaria";
     case "esperando":
@@ -281,9 +288,13 @@ function buildShippingBlockHtml(
   for (const row of shipments) {
     const rawLabel = row.label || "Envío";
     const mapsUrl = String(row.mapsUrl || "").trim();
+    const methodVisual = buildShippingMethodVisualHtml(row.shippingMethod);
     const label = mapsUrl
       ? `<a href="${escapeHtml(mapsUrl)}" style="color:#bb3d4b;text-decoration:underline;font-weight:bold;" target="_blank" rel="noopener noreferrer">${escapeHtml(rawLabel)}</a>`
       : escapeHtml(rawLabel);
+    const labelWithVisual = methodVisual
+      ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td style="padding:0 10px 0 0;vertical-align:middle;">${methodVisual}</td><td style="padding:0;vertical-align:middle;font-size:13px;color:#555555;">${label}</td></tr></table>`
+      : `<div>${label}</div>`;
     const shippingCost = Math.max(0, Number(row.shippingCost) || 0);
     const insuranceCost = Math.max(0, Number(row.insuranceCost) || 0);
     const addressText = String(row.addressText || "").trim();
@@ -302,7 +313,7 @@ function buildShippingBlockHtml(
     if (shippingCost > 0) {
       parts.push(`<tr>
   <td style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
-    <div>${label}</div>
+    ${labelWithVisual}
     ${addressHtml}
     ${mapsHintHtml}
     ${trackingHtml}
@@ -312,16 +323,16 @@ function buildShippingBlockHtml(
     } else if (FREE_LABELS.has(row.label)) {
       parts.push(`<tr>
   <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
-    <div>${label}</div>
+    ${labelWithVisual}
     ${addressHtml}
     ${mapsHintHtml}
     ${trackingHtml}
   </td>
 </tr>`);
-    } else if (addressHtml || trackingHtml || mapsHintHtml) {
+    } else if (addressHtml || trackingHtml || mapsHintHtml || methodVisual) {
       parts.push(`<tr>
   <td colspan="2" style="padding:8px 0;font-size:13px;color:#555555;vertical-align:top;">
-    <div>${label}</div>
+    ${labelWithVisual}
     ${addressHtml}
     ${mapsHintHtml}
     ${trackingHtml}
@@ -366,6 +377,8 @@ export function buildPurchaseConfirmationHtml(params: {
   customerName: string;
   orderId: number | string;
   payMethod: string;
+  /** Últimos 4 dígitos si el pago fue con tarjeta. */
+  cardLast4?: string | null;
   products: PurchaseEmailProductRow[];
   shipments: PurchaseEmailShippingRow[];
   productsSubtotal: number;
@@ -389,7 +402,9 @@ export function buildPurchaseConfirmationHtml(params: {
         case "ORDER_ID":
           return escapeHtml(String(params.orderId));
         case "PAY_METHOD":
-          return escapeHtml(payMethodLabel(params.payMethod));
+          return escapeHtml(
+            payMethodLabel(params.payMethod, { cardLast4: params.cardLast4 }),
+          );
         case "PRODUCTS_COUNT":
           return String(productsCount);
         case "PRODUCTS_ROWS":

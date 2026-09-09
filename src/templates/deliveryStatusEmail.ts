@@ -18,6 +18,7 @@ import {
   escapeHtml,
   resolveBoxIconUrl,
   resolveClientBaseUrl,
+  buildShippingMethodVisualHtml,
 } from "./emailTheme";
 
 export type DeliveryEmailStatus =
@@ -41,6 +42,8 @@ export type DeliveryEmailProductRow = {
 
 export type DeliveryEmailShippingInfo = {
   carrier?: string;
+  /** Clave del método (paqueteexpress, estafeta, envioLeon, …). */
+  shippingMethod?: string | null;
   recipientName?: string;
   destinationLabel?: string;
   addressHtml?: string;
@@ -329,18 +332,33 @@ function buildShippingInfoHtml(info?: DeliveryEmailShippingInfo): string {
 
   const carrier = String(info.carrier || "").trim();
   const carrierMapsUrl = String(info.carrierMapsUrl || "").trim();
+  const methodVisual = buildShippingMethodVisualHtml(info.shippingMethod);
   if (carrier && carrierMapsUrl) {
     rows.push(`<tr>
   <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">Método de envío</td>
   <td style="padding:8px 0;font-size:13px;color:#333333;line-height:20px;vertical-align:top;font-weight:bold;">
+    ${
+      methodVisual
+        ? `<div style="margin-bottom:8px;">${methodVisual}</div>`
+        : ""
+    }
     <a href="${escapeHtml(carrierMapsUrl)}" style="color:${EMAIL_BRAND_COLOR};text-decoration:underline;" target="_blank" rel="noopener noreferrer">${escapeHtml(carrier)}</a>
     <div style="margin-top:4px;font-size:12px;font-weight:normal;color:${EMAIL_TEXT_FOOTER};">
       <a href="${escapeHtml(carrierMapsUrl)}" style="color:${EMAIL_BRAND_COLOR};text-decoration:underline;" target="_blank" rel="noopener noreferrer">Ver ubicación en Google Maps</a>
     </div>
   </td>
 </tr>`);
-  } else {
-    pushRow("Método de envío", carrier);
+  } else if (carrier) {
+    rows.push(`<tr>
+  <td style="padding:8px 0;font-size:13px;color:${EMAIL_TEXT_BODY};vertical-align:top;width:38%;">Método de envío</td>
+  <td style="padding:8px 0;font-size:13px;color:#333333;line-height:20px;vertical-align:top;font-weight:bold;">
+    ${
+      methodVisual
+        ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td style="padding:0 10px 0 0;vertical-align:middle;">${methodVisual}</td><td style="padding:0;vertical-align:middle;">${escapeHtml(carrier)}</td></tr></table>`
+        : escapeHtml(carrier)
+    }
+  </td>
+</tr>`);
   }
   pushRow("Destinatario", info.recipientName);
   if (info.addressHtml) {

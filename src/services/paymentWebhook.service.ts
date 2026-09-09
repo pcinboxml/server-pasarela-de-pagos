@@ -36,6 +36,8 @@ export type PaymentWebhookInput = {
   paidAmount?: number | undefined;
   /** Reconciliación manual: no bloquear por diferencia de centavos. */
   skipAmountCheck?: boolean;
+  /** Últimos 4 dígitos de tarjeta (OpenPay / MP) para el correo de pago. */
+  cardLast4?: string | null;
 };
 
 export type PaymentWebhookResult = {
@@ -52,6 +54,7 @@ export type PaymentWebhookResult = {
   notifyClient: boolean;
   /** true solo en la primera transición a paid (evita reenvíos en retries). */
   purchaseEmailEligible?: boolean;
+  cardLast4?: string | null;
 };
 
 export function mapOpenPayTransactionToOrderStatus(
@@ -486,6 +489,7 @@ export async function processPaymentWebhook(
       stockUpdates,
       notifyClient: true,
       purchaseEmailEligible: input.orderStatus === "paid",
+      cardLast4: input.cardLast4 ?? null,
     };
   } catch (error) {
     console.error("[webhook] Error procesando pago", {
@@ -528,7 +532,9 @@ export function emitPaymentWebhookSideEffects(
     );
 
     if (result.purchaseEmailEligible) {
-      void sendPurchaseConfirmationEmail(result.orderId).catch((err) =>
+      void sendPurchaseConfirmationEmail(result.orderId, {
+        cardLast4: result.cardLast4,
+      }).catch((err) =>
         console.error(
           `[webhook] Error enviando correo de compra (orden ${result.orderId}):`,
           err,

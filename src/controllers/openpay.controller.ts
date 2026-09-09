@@ -41,6 +41,7 @@ import { rollbackCreatedOrder } from "../utils/order-rollback.util";
 import { isRetryableWebhookError } from "../utils/webhookRetry.util";
 import CustomRequestI from "../interface/customrequest.interface";
 import { validateDicotechStockForCheckoutItems } from "../services/dicotech/stock-validation.service";
+import { extractCardLast4 } from "../templates/emailTheme";
 
 function resolveOpenPayMethod(event: any): order_pay_method {
   if (event.transaction.method === "card") {
@@ -61,6 +62,14 @@ function resolveOpenPayMethod(event: any): order_pay_method {
   }
 
   return "esperando";
+}
+
+function resolveOpenPayCardLast4(event: any): string | null {
+  return extractCardLast4(
+    event?.transaction?.card?.card_number ??
+      event?.transaction?.card?.number ??
+      null,
+  );
 }
 
 function isOfflineOpenPayTransaction(transaction: any) {
@@ -620,6 +629,7 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
       orderStatus,
       paymentPlan: event.transaction.payment_plan?.payments ?? null,
       updatedAt: event.transaction.operation_date,
+      cardLast4: resolveOpenPayCardLast4(event),
     };
 
     if (event.type === "charge.succeeded") {
@@ -933,6 +943,7 @@ export const reconcileOpenPayOrder = async (req: Request, res: Response) => {
       paidAmount: Number(charge.amount),
       externalPaymentId: String(charge.id),
       skipAmountCheck: req.body?.force === true,
+      cardLast4: resolveOpenPayCardLast4({ transaction: charge }),
     };
 
     const result = await processPaymentWebhook(webhookPayload);
