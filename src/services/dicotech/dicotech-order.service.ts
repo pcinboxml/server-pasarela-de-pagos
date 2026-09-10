@@ -351,18 +351,27 @@ async function syncDicotechCarrierTrackingBatch(jobs: TrackingSyncJob[]) {
   }>(
     "/services/set-tracking",
     {
-      orders: prepared.map(({ job, trackingNumber, pdfBase64 }) => ({
-        purchase_id: job.purchaseId,
-        order_id: String(job.orderId),
-        global_b64_pdf: "0",
-        tracking_data: [
-          {
-            shipping_id: trackingNumber,
-            tracking: trackingNumber,
-            base64_pdf: pdfBase64,
-          },
-        ],
-      })),
+      orders: prepared.map(({ job, trackingNumber, pdfBase64 }) => {
+        const purchaseId = Number(job.purchaseId);
+        if (!Number.isInteger(purchaseId) || purchaseId <= 0) {
+          throw new Error(
+            `Dicotech set-tracking: purchase_id inválido (${job.purchaseId})`,
+          );
+        }
+        return {
+          // Dicotech exige integer; en BD lo guardamos como string.
+          purchase_id: purchaseId,
+          order_id: String(job.orderId),
+          global_b64_pdf: pdfBase64,
+          tracking_data: [
+            {
+              shipping_id: trackingNumber,
+              tracking: trackingNumber,
+              base64_pdf: pdfBase64,
+            },
+          ],
+        };
+      }),
     },
     { operation: "set-tracking" },
   );
