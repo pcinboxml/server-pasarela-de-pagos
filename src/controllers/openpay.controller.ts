@@ -15,6 +15,7 @@ import {
   processPaymentWebhook,
   PaymentWebhookInput,
 } from "../services/paymentWebhook.service";
+import { handleOpenPayLinkPagoWebhook } from "../services/openpayLinkPagoWebhook.service";
 import path from "path";
 import fs from "fs";
 import ejs from "ejs";
@@ -579,9 +580,6 @@ export const WebhookOpenPay = async (req: Request, res: Response) => {
       typeof orderIdRaw === "string" &&
       String(orderIdRaw).startsWith("ORD")
     ) {
-      const { handleOpenPayLinkPagoWebhook } = await import(
-        "../services/openpayLinkPagoWebhook.service"
-      );
       await handleOpenPayLinkPagoWebhook(event, String(orderIdRaw));
       return res.sendStatus(200);
     }
