@@ -120,6 +120,7 @@ model favorites {
 
   @@index([productId], map: "productId")
   @@index([userId], map: "userId")
+  @@index([userId, productId], map: "favorites_user_product_idx")
 }
 
 model marca {
@@ -148,6 +149,8 @@ model order {
   updatedAt             DateTime?              @db.DateTime(0)
   requiredFactura       Int?                   @db.TinyInt
   active                Int?                   @default(1) @db.TinyInt
+  cancelReason          String?                @db.Text
+  cardLast4             String?                @db.VarChar(4)
   users                 users                  @relation(fields: [userId], references: [idUser], onDelete: NoAction, onUpdate: NoAction, map: "fk_userId_order")
   purchases             purchases[]
   refunds               refunds[]
@@ -254,6 +257,10 @@ model products {
   @@index([marcaId], map: "fk_marcaId_products_idx")
   @@index([categoryId], map: "fk_categoriaId_products_idx")
   @@index([licenseType], map: "products_software_license_idx")
+  @@index([categoryId, active, providerId], map: "products_catalog_list_idx")
+  @@index([active, providerId], map: "products_active_provider_idx")
+  @@index([sku], map: "products_sku_idx")
+  @@index([upc], map: "products_upc_idx")
 }
 
 model providers {
@@ -321,6 +328,7 @@ model sales {
   total              Decimal?           @db.Decimal(10, 2)
   status              sales_status?
   shipStatus          shipments_status?
+  statusChangedAt     DateTime?          @db.DateTime(0)
   licenseDeliveredAt  DateTime?          @db.DateTime(0)
   createdAt           DateTime?          @default(now()) @db.DateTime(0)
   techsmartReference String?            @db.VarChar(100)
@@ -346,6 +354,7 @@ model shipments {
   lastLocation     String?                    @db.VarChar(255)
   lastUpdated      DateTime?                  @db.DateTime(0)
   status           shipments_status?
+  statusChangedAt  DateTime?                  @db.DateTime(0)
   storeId          Int?
   shipping_method  shipments_shipping_method?
   createdAt        DateTime?                  @db.DateTime(0)

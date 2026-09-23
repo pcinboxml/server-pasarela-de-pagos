@@ -11,7 +11,7 @@ const downloadCodeBar = async (req, res) => {
         if (!valueBar) {
             return res.status(400).json({
                 ok: false,
-                message: "Faltan campos por enviar",
+                message: "No se pudo generar el código OXXO. Inténtalo de nuevo.",
             });
         }
         try {

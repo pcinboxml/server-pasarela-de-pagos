@@ -436,7 +436,35 @@ export async function resolveProductsFromDatabase(
 
   const resolved: ShippingProductInput[] = [];
 
+  const productIds = [
+    ...new Set(
+      clientProducts
+        .map((item) => Number(item.idProduct))
+        .filter((id) => Number.isFinite(id) && id > 0),
+    ),
+  ];
 
+  const dbProducts = await prisma.products.findMany({
+    where: {
+      idProduct: { in: productIds.map((id) => BigInt(id)) },
+      active: 1,
+    },
+    select: {
+      idProduct: true,
+      price: true,
+      stock: true,
+      width: true,
+      height: true,
+      largo: true,
+      providerId: true,
+      name: true,
+      licenseType: true,
+    },
+  });
+
+  const dbById = new Map(
+    dbProducts.map((row) => [Number(row.idProduct), row]),
+  );
 
   for (const item of clientProducts) {
 
@@ -460,33 +488,7 @@ export async function resolveProductsFromDatabase(
 
 
 
-    const dbProduct = await prisma.products.findFirst({
-
-      where: { idProduct: BigInt(idProduct), active: 1 },
-
-      select: {
-
-        price: true,
-
-        stock: true,
-
-        width: true,
-
-        height: true,
-
-        largo: true,
-
-        providerId: true,
-
-        name: true,
-
-        licenseType: true,
-
-      },
-
-    });
-
-
+    const dbProduct = dbById.get(idProduct);
 
     if (!dbProduct) {
 

@@ -8,15 +8,30 @@ import routesMercadoPago from "./routes/mercadopago.route";
 import routesViews from "./routes/view.route";
 import routesOpenPay from "./routes/openpay.route";
 import routesOrders from "./routes/orders.route";
+import routesInternal from "./routes/internal.route";
 import { Server } from "socket.io";
 import { setupSocket } from "./socket/socket.handler";
 import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
 import { startRetrySupplierOrdersCron } from "./cron/retry-supplier-orders.cron";
+import { closeRedisClient, redisPing } from "./infra/redis/redis.client";
+import { startPostPaymentWorker } from "./workers/post-payment.worker";
+import { startDeliveryEmailDebounceWorker } from "./workers/delivery-email-debounce.worker";
+import {
+  applySecurityBaseline,
+  blockMaliciousProbePaths,
+  globalRateLimiter,
+  webhookPathRateLimiter,
+} from "./middleware/security.middleware";
 
 const app = express();
 const server = http.createServer(app);
+
+applySecurityBaseline(app);
+app.use(blockMaliciousProbePaths);
+app.use(globalRateLimiter.middleware);
+app.use(webhookPathRateLimiter);
 
 const allowedOrigins = [
   "http://localhost:3000",
@@ -83,32 +98,36 @@ app.use("/api/v1/mercadopago", routesMercadoPago);
 app.use("/api/v1/views", routesViews);
 app.use("/api/v1/openpay", routesOpenPay);
 app.use("/api/v1/orders", routesOrders);
+app.use("/api/v1", routesInternal);
 
-// app.post("/api/v1/testNodeMailer", async (req, res) => {
-//   try {
-//     await sendEmailMailer("Intento de envio de correo", "prueba");
-
-//     return res.status(200).json({
-//       ok: true,
-//       message: "Correo gratis enviado.",
-//     });
-//   } catch (error: any) {
-//     console.log(error);
-//     return res.status(500).json({
-//       ok: false,
-//       message: "Error " + error.message,
-//     });
-//   }
-// });
+app.get("/api/v1/health/redis", async (_req, res) => {
+  const ok = await redisPing();
+  res.status(ok ? 200 : 503).json({ ok, redis: ok ? "up" : "down" });
+});
 
 // 🔊 Start server
-server.listen(process.env.PORT, () => {
+server.listen(process.env.PORT, async () => {
   console.log(
     `Server running in the port ${process.env.PORT} pasarela de pagos`,
   );
   console.log(`[pasarela] Base de datos: ${getDatabaseHostLabel()}`);
 
+  const redisOk = await redisPing();
+  console.log(
+    `[pasarela] Redis: ${redisOk ? "conectado" : "no disponible (colas/sync en memoria)"}`,
+  );
+
+  await startPostPaymentWorker();
+  await startDeliveryEmailDebounceWorker();
+
   // ⏰ Iniciar el CRON de reintento de proveedores
   // DESACTIVADO TEMPORALMENTE A PETICIÓN DEL USUARIO
   // startRetrySupplierOrdersCron();
+});
+
+process.on("SIGTERM", () => {
+  void closeRedisClient();
+});
+process.on("SIGINT", () => {
+  void closeRedisClient();
 });

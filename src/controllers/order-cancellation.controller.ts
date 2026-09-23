@@ -49,7 +49,7 @@ export const canCancelOrder = async (req: CustomRequestI, res: Response) => {
 
 export const cancelOrder = async (req: CustomRequestI, res: Response) => {
   try {
-    const { idOrder } = req.body;
+    const { idOrder, cancelReason } = req.body;
     const userId = Number(req.idUser);
 
     if (!idOrder || !userId) {
@@ -59,9 +59,17 @@ export const cancelOrder = async (req: CustomRequestI, res: Response) => {
       });
     }
 
+    if (!cancelReason || !String(cancelReason).trim()) {
+      return res.status(400).json({
+        ok: false,
+        message: "El motivo de cancelación es obligatorio",
+      });
+    }
+
     const result = await executeOrderCancellation({
       idOrder: Number(idOrder),
       userId,
+      cancelReason: String(cancelReason).trim(),
     });
 
     return res.status(200).json({
@@ -74,8 +82,11 @@ export const cancelOrder = async (req: CustomRequestI, res: Response) => {
   } catch (error: any) {
     const statusCode =
       error.message?.includes("no encontrada") ||
-      error.message?.includes("No es posible")
-        ? 409
+      error.message?.includes("No es posible") ||
+      error.message?.includes("obligatorio")
+        ? error.message?.includes("obligatorio")
+          ? 400
+          : 409
         : 500;
 
     return res.status(statusCode).json({

@@ -63,6 +63,7 @@ exports.strictApiPathRateLimiter = (0, http_rate_limiter_util_1.createPathPrefix
     "/api/v1/orders/cancancelorder",
     "/api/v1/orders/admin/cancelorder",
     "/api/v1/orders/admin/cancancelorder",
+    "/api/v1/orders/admin/retrydicotechpostpayment",
 ], exports.strictRateLimiter);
 exports.internalPathRateLimiter = (0, http_rate_limiter_util_1.createPathPrefixRateLimiter)(["/api/v1/internal/"], exports.internalRateLimiter);
 //# sourceMappingURL=security.middleware.js.map

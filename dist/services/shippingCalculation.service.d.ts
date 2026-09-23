@@ -20,6 +20,7 @@ export type ShippingProductInput = {
     largo?: number | string | null;
     storeId?: number | string | null;
     name?: string;
+    licenseType?: string | null;
 };
 export type DeliverySelectionInput = {
     shipping_method: string;

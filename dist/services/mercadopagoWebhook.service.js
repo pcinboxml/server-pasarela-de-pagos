@@ -8,6 +8,8 @@ exports.handleMercadoPagoWebhookRequest = handleMercadoPagoWebhookRequest;
 const mercadopago_1 = require("mercadopago");
 const mercadopago_2 = require("../config/mercadopago");
 const paymentWebhook_service_1 = require("./paymentWebhook.service");
+const webhookRetry_util_1 = require("../utils/webhookRetry.util");
+const webhook_dedup_service_1 = require("./webhook-dedup.service");
 function resolveMercadoPagoWebhookUrl() {
     const fromEnv = process.env.MP_WEBHOOK_URL?.trim();
     if (fromEnv)
@@ -87,6 +89,19 @@ async function syncMercadoPagoPaymentById(paymentId) {
     if (orderStatus === "paid") {
         webhookPayload.paidAmount = Number(respPayment.transaction_amount ?? 0);
     }
+    const eventId = (0, webhook_dedup_service_1.buildMercadoPagoWebhookEventId)(paymentId, {
+        action: String(respPayment.status ?? orderStatus),
+        type: "payment",
+    });
+    const shouldProcess = await (0, webhook_dedup_service_1.shouldProcessWebhookEvent)({
+        gateway: "mercadopago",
+        eventId,
+        orderId: orderIdMeta,
+    });
+    if (!shouldProcess) {
+        console.log("[webhook] MP: evento duplicado omitido", { paymentId, eventId });
+        return null;
+    }
     const result = await (0, paymentWebhook_service_1.processPaymentWebhook)(webhookPayload);
     (0, paymentWebhook_service_1.emitPaymentWebhookSideEffects)(result);
     return result;
@@ -109,6 +124,9 @@ async function handleMercadoPagoWebhookRequest(req) {
             paymentId,
             error,
         });
+        if ((0, webhookRetry_util_1.isRetryableWebhookError)(error)) {
+            throw error;
+        }
         return null;
     }
 }

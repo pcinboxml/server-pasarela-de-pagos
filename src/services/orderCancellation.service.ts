@@ -1,6 +1,9 @@
 import { order_status } from "@prisma/client";
 import { Payment, PaymentRefund } from "mercadopago";
-import { NON_CANCELLABLE_SHIPMENT_STATUSES } from "@pcinbox/core";
+import {
+  getOrderPaidReferenceDate,
+  NON_CANCELLABLE_SHIPMENT_STATUSES,
+} from "@pcinbox/core";
 import ApiOpenPay from "../config/openpay";
 import { sdkMp } from "../config/mercadopago";
 import { prisma } from "../db/prismaClient";
@@ -18,33 +21,85 @@ export class OrderCancellationError extends Error {
 
 export const ORDER_CANCELLATION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+export const ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE =
+  "Ya no es posible cancelar esta compra. El plazo es de 24 horas después del pago; si vence en fin de semana o día festivo nacional de descanso obligatorio, se extiende al siguiente día hábil.";
+
+function isWithinOrderCancellationWindow(
+  paidAt: Date,
+  now: Date = new Date(),
+): boolean {
+  const deadline = getBusinessAwareDeadline(
+    paidAt,
+    ORDER_CANCELLATION_WINDOW_MS,
+  );
+  return now.getTime() <= deadline.getTime();
+}
+
 export type OrderPaidAtSource = {
-  status?: order_status | null;
+  status?: order_status | string | null;
+  createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
 };
 
 export function resolveOrderPaidAt(order: OrderPaidAtSource): Date | null {
-  if (order.status === "paid" && order.updatedAt) {
-    return new Date(order.updatedAt);
-  }
+  const status = String(order.status || "").toLowerCase();
+  const createdAt = order.createdAt ? new Date(order.createdAt) : null;
+  const updatedAt = order.updatedAt ? new Date(order.updatedAt) : null;
+
+  const fromCore = getOrderPaidReferenceDate(
+    createdAt && !Number.isNaN(createdAt.getTime()) ? createdAt : null,
+    updatedAt && !Number.isNaN(updatedAt.getTime()) ? updatedAt : null,
+    status || null,
+  );
+  if (fromCore && !Number.isNaN(fromCore.getTime())) return fromCore;
+
+  if (createdAt && !Number.isNaN(createdAt.getTime())) return createdAt;
   return null;
 }
 
 export function assertOrderWithinCancellationWindow(
   order: OrderPaidAtSource,
 ): void {
-  if (!isPaidOrder(order.status)) return;
+  const status = String(order.status || "").toLowerCase();
+  if (status !== "paid" && status !== "approved") return;
 
   const paidAt = resolveOrderPaidAt(order);
   if (!paidAt || Number.isNaN(paidAt.getTime())) return;
 
-  const elapsedMs = Date.now() - paidAt.getTime();
-  if (elapsedMs > ORDER_CANCELLATION_WINDOW_MS) {
+  if (!isWithinOrderCancellationWindow(paidAt)) {
     throw new OrderCancellationError(
-      "Ya no es posible cancelar esta compra. El plazo de cancelación es de 24 horas después del pago.",
+      ORDER_CANCELLATION_WINDOW_EXPIRED_MESSAGE,
       400,
     );
   }
+}
+
+/** Bloquea setear shipStatus=cancelado fuera de las 24 h post compra confirmada. */
+export async function assertCanCancelShipStatusForOrder(
+  orderId: number,
+): Promise<void> {
+  const order = await prisma.order.findFirst({
+    where: { idOrder: Number(orderId) },
+    select: {
+      status: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+
+  if (!order) {
+    throw new OrderCancellationError(`Orden ${orderId} no encontrada`, 404);
+  }
+
+  const status = String(order.status || "").toLowerCase();
+  if (status === "cancelled" || status === "refunded") {
+    throw new OrderCancellationError(
+      "Esta compra ya fue cancelada o reembolsada.",
+      409,
+    );
+  }
+
+  assertOrderWithinCancellationWindow(order);
 }
 
 export type CancelOrderWithRefundResult = {
@@ -161,12 +216,20 @@ async function markOrderCancelledInDb(idOrder: number, userId: number) {
 
   await prisma.sales.updateMany({
     where: { userId, orderId: idOrder },
-    data: { status: "cancelled" },
+    data: {
+      status: "cancelled",
+      shipStatus: "cancelado",
+      statusChangedAt: new Date(),
+    },
   });
 
   await prisma.shipments.updateMany({
     where: { orderId: idOrder },
-    data: { status: "cancelado" },
+    data: {
+      status: "cancelado",
+      lastUpdated: new Date(),
+      statusChangedAt: new Date(),
+    },
   });
 }
 

@@ -3,13 +3,10 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.validateTechSmartStockForCheckoutItems = validateTechSmartStockForCheckoutItems;
 exports.validateTechSmartStockForOrderSales = validateTechSmartStockForOrderSales;
 const techsmart_constants_1 = require("../../constants/techsmart.constants");
-const techsmart_client_1 = require("../../config/techsmart.client");
-const prismaClient_1 = require("../../db/prismaClient");
 const techsmart_service_1 = require("./techsmart.service");
-const techsmart_existencia_service_1 = require("./techsmart-existencia.service");
 const techsmart_stock_util_1 = require("./techsmart-stock.util");
 const techsmart_logger_util_1 = require("../../utils/techsmart-logger.util");
-async function validateTechSmartStockForCheckoutItems(items, context) {
+async function validateTechSmartStockForCheckoutItems(items, _context) {
     (0, techsmart_logger_util_1.logTechSmartService)("validateTechSmartStockForCheckoutItems", "in", {
         itemCount: items.length,
         items,
@@ -20,59 +17,15 @@ async function validateTechSmartStockForCheckoutItems(items, context) {
     }
     const errors = [];
     for (const item of techSmartItems) {
-        let idProductExt = item.idProductExt ? String(item.idProductExt) : null;
-        if (!idProductExt) {
-            const product = await prismaClient_1.prisma.products.findFirst({
-                where: {
-                    idProduct: Number(item.idProduct),
-                    providerId: techsmart_constants_1.TECHSMART_PROVIDER_ID,
-                    active: 1,
-                },
-                select: {
-                    idProductExt: true,
-                    name: true,
-                },
-            });
-            if (!product?.idProductExt) {
-                errors.push(`Producto ${item.idProduct} sin idProductExt configurado`);
-                continue;
-            }
-            idProductExt = String(product.idProductExt);
+        const quantity = Number(item.quantity) || 1;
+        const label = item.idProductExt || item.idProduct;
+        const dbStock = await (0, techsmart_stock_util_1.resolveTechSmartDbStock)(Number(item.idProduct), item.storeId);
+        if (dbStock == null) {
+            errors.push(`Producto ${item.idProduct} no encontrado`);
+            continue;
         }
-        try {
-            const existencia = await (0, techsmart_existencia_service_1.fetchTechSmartExistencia)(idProductExt, {
-                idProduct: Number(item.idProduct),
-                storeId: item.storeId ?? null,
-                ...(context?.authHeader ? { authHeader: context.authHeader } : {}),
-            });
-            const stock = Number(existencia.Existencia);
-            const quantity = Number(item.quantity);
-            if (!Number.isFinite(stock) || stock < quantity) {
-                errors.push(`${existencia.Descripcion || idProductExt}: existencia ${stock}, solicitado ${quantity}`);
-            }
-        }
-        catch (error) {
-            const dbStock = await (0, techsmart_stock_util_1.resolveTechSmartDbStock)(Number(item.idProduct), item.storeId);
-            if (dbStock != null) {
-                const quantity = Number(item.quantity);
-                if (dbStock < quantity) {
-                    errors.push(`${idProductExt}: existencia local ${dbStock}, solicitado ${quantity}`);
-                }
-                else if ((0, techsmart_stock_util_1.shouldUseTechSmartDbStockFallback)(error)) {
-                    console.warn(`[techsmart] WS no disponible; stock validado con BD (${dbStock}) para ${idProductExt}.`);
-                }
-                continue;
-            }
-            if ((0, techsmart_stock_util_1.shouldUseTechSmartDbStockFallback)(error)) {
-                console.warn(`[techsmart] WS no disponible y sin stock en BD para ${idProductExt}; se permite continuar checkout.`);
-                continue;
-            }
-            const message = error instanceof techsmart_client_1.TechSmartWsError
-                ? error.message
-                : error instanceof Error
-                    ? error.message
-                    : "Error al consultar existencia";
-            errors.push(`${idProductExt}: ${message}`);
+        if (dbStock < quantity) {
+            errors.push(`${label}: existencia local ${dbStock}, solicitado ${quantity}`);
         }
     }
     if (errors.length > 0) {

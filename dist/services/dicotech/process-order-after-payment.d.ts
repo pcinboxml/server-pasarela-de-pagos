@@ -33,6 +33,27 @@ export declare function processDicotechOrderAfterPayment(orderId: number, sales:
     error?: never;
 } | {
     orderId: number;
+    skipped: true;
+    purchases: never[];
+    trackingSyncFailed: boolean;
+    ok: true;
+    error?: never;
+} | {
+    orderId: number;
+    error: string;
+    purchases: {
+        idProduct: number;
+        purchaseId?: string;
+        invoiceNumber?: string;
+        trackingNumber?: string;
+    }[];
+    trackingSyncFailed: boolean;
+    trackingOnlyRetry: true;
+    ok: false;
+    skipped?: never;
+} | {
+    orderId: number;
+    error: string;
     purchases: {
         idProduct: number;
         purchaseId?: string;
@@ -40,14 +61,41 @@ export declare function processDicotechOrderAfterPayment(orderId: number, sales:
         trackingNumber?: string;
         raw?: unknown;
     }[];
+    trackingSyncFailed: boolean;
+    ok: false;
+    skipped?: never;
+} | {
+    orderId: number;
+    error: string;
+    skipped: true;
+    purchases: never[];
+    trackingSyncFailed: boolean;
+    ok: false;
+} | {
+    orderId: number;
+    purchases: {
+        idProduct: number;
+        purchaseId?: string;
+        invoiceNumber?: string;
+        trackingNumber?: string;
+    }[];
+    trackingSyncFailed: boolean;
+    trackingOnlyRetry: true;
     ok: true;
     skipped?: never;
     error?: never;
 } | {
     orderId: number;
-    skipped: true;
-    purchases: never[];
+    purchases: {
+        idProduct: number;
+        purchaseId?: string;
+        invoiceNumber?: string;
+        trackingNumber?: string;
+        raw?: unknown;
+    }[];
+    trackingSyncFailed: boolean;
     ok: true;
+    skipped?: never;
     error?: never;
 } | {
     ok: false;

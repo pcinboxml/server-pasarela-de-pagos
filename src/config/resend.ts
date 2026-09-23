@@ -25,6 +25,13 @@ export type SendCustomerEmailResult = {
   from: string;
 };
 
+export type CustomerEmailAttachment = {
+  filename: string;
+  /** Contenido en base64 (sin prefijo data:). */
+  contentBase64: string;
+  contentType?: string;
+};
+
 /**
  * Correo transaccional al comprador vía Resend.
  * Requiere RESEND_API_KEY. From por defecto: admon@pcinbox.com.mx
@@ -35,6 +42,7 @@ export async function sendCustomerEmailWithResend(params: {
   subject: string;
   text: string;
   html: string;
+  attachments?: CustomerEmailAttachment[];
 }): Promise<SendCustomerEmailResult> {
   const to = String(params.to || "").trim();
   if (!to) {
@@ -49,6 +57,22 @@ export async function sendCustomerEmailWithResend(params: {
   }
 
   const from = resolveFromAddress();
+  const attachments = (params.attachments || [])
+    .map((item) => {
+      const filename = String(item.filename || "").trim();
+      const content = String(item.contentBase64 || "").trim();
+      if (!filename || !content) return null;
+      return {
+        filename,
+        content,
+        contentType: item.contentType || "application/pdf",
+      };
+    })
+    .filter(Boolean) as Array<{
+    filename: string;
+    content: string;
+    contentType: string;
+  }>;
 
   const { data, error } = await resend.emails.send({
     from,
@@ -56,6 +80,7 @@ export async function sendCustomerEmailWithResend(params: {
     subject: params.subject,
     text: params.text,
     html: params.html,
+    ...(attachments.length ? { attachments } : {}),
   });
 
   if (error) {
@@ -65,7 +90,9 @@ export async function sendCustomerEmailWithResend(params: {
   }
 
   const id = data?.id ?? null;
-  console.log(`[resend] Email enviado id=${id || "n/a"} to=${to} from=${from}`);
+  console.log(
+    `[resend] Email enviado id=${id || "n/a"} to=${to} from=${from} attachments=${attachments.length}`,
+  );
 
   return { sent: true, id, to, from };
 }

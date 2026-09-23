@@ -40,6 +40,45 @@ async function processDicotechOrderAfterPayment(orderId, sales, shipments) {
             sales: normalizedSales,
             shipments,
         });
+        if ("skipped" in result && result.skipped) {
+            (0, dicotech_logger_util_1.logDicotechService)("processDicotechOrderAfterPayment", "out", result);
+            return { ok: true, ...result };
+        }
+        const purchases = result.purchases ?? [];
+        const failedPurchases = purchases.filter((purchase) => !purchase.purchaseId);
+        if (purchases.length === 0 || failedPurchases.length > 0) {
+            const error = purchases.length === 0
+                ? "Dicotech: no se crearon compras para la orden"
+                : `Dicotech: ${failedPurchases.length}/${purchases.length} línea(s) sin purchaseId`;
+            (0, dicotech_logger_util_1.logDicotechService)("processDicotechOrderAfterPayment", "error", {
+                orderId,
+                error,
+                purchases,
+            });
+            return {
+                ok: false,
+                ...result,
+                orderId,
+                error,
+            };
+        }
+        if (result.trackingSyncFailed) {
+            const error = "trackingOnlyRetry" in result && result.trackingOnlyRetry
+                ? "Dicotech: set-tracking falló al reintentar con purchaseId existente"
+                : "Dicotech: create-purchase OK pero set-tracking falló";
+            (0, dicotech_logger_util_1.logDicotechService)("processDicotechOrderAfterPayment", "error", {
+                orderId,
+                error,
+                purchases,
+            });
+            return {
+                ok: false,
+                ...result,
+                orderId,
+                trackingSyncFailed: true,
+                error,
+            };
+        }
         (0, dicotech_logger_util_1.logDicotechService)("processDicotechOrderAfterPayment", "out", result);
         return { ok: true, ...result };
     }

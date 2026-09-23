@@ -10,6 +10,11 @@ import {
   PaymentWebhookResult,
 } from "./paymentWebhook.service";
 import { isRetryableWebhookError } from "../utils/webhookRetry.util";
+import {
+  buildMercadoPagoWebhookEventId,
+  shouldProcessWebhookEvent,
+} from "./webhook-dedup.service";
+import { extractCardLast4 } from "../templates/emailTheme";
 
 type MercadoPagoWebhookEvent = {
   type?: string;
@@ -113,6 +118,31 @@ export async function syncMercadoPagoPaymentById(
 
   if (orderStatus === "paid") {
     webhookPayload.paidAmount = Number(respPayment.transaction_amount ?? 0);
+  }
+
+  const cardLast4 =
+    extractCardLast4(
+      (respPayment as any)?.card?.last_four_digits ??
+        (respPayment as any)?.card?.last_four ??
+        (respPayment as any)?.card?.card_number ??
+        null,
+    ) ?? null;
+  if (cardLast4) {
+    webhookPayload.cardLast4 = cardLast4;
+  }
+
+  const eventId = buildMercadoPagoWebhookEventId(paymentId, {
+    action: String(respPayment.status ?? orderStatus),
+    type: "payment",
+  });
+  const shouldProcess = await shouldProcessWebhookEvent({
+    gateway: "mercadopago",
+    eventId,
+    orderId: orderIdMeta,
+  });
+  if (!shouldProcess) {
+    console.log("[webhook] MP: evento duplicado omitido", { paymentId, eventId });
+    return null;
   }
 
   const result = await processPaymentWebhook(webhookPayload);

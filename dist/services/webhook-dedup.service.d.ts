@@ -17,4 +17,6 @@ export declare function buildMercadoPagoWebhookEventId(paymentId: string, event:
     action?: string;
     type?: string;
 }): string;
+/** Redis SET NX + unique DB insert — evita procesar webhooks duplicados. */
+export declare function shouldProcessWebhookEvent(params: RegisterWebhookEventParams): Promise<boolean>;
 //# sourceMappingURL=webhook-dedup.service.d.ts.map

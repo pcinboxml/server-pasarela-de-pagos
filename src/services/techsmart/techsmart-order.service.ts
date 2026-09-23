@@ -306,7 +306,21 @@ async function linkGuidesAndInvoice(params: {
         in: params.trackingAssignments.map((item) => BigInt(item.idShipment)),
       },
     },
-    data: { status: "enviado" },
+    data: {
+      status: "enviado",
+      lastUpdated: new Date(),
+      statusChangedAt: new Date(),
+    },
+  });
+
+  await prisma.sales.updateMany({
+    where: {
+      orderId: BigInt(params.idOrder),
+      shipmentId: {
+        in: params.trackingAssignments.map((item) => BigInt(item.idShipment)),
+      },
+    },
+    data: { shipStatus: "enviado", statusChangedAt: new Date() },
   });
 
   const { factura } = await consultarFacturaPedido(
@@ -411,7 +425,11 @@ export async function generarPedidoFromOrder(
 
       await prisma.shipments.updateMany({
         where: { orderId: BigInt(idOrder) },
-        data: { status: "procesando" },
+        data: {
+          status: "procesando",
+          lastUpdated: new Date(),
+          statusChangedAt: new Date(),
+        },
       });
     }
 

@@ -9,6 +9,7 @@ const prismaClient_1 = require("../db/prismaClient");
 const socket_handler_1 = require("../socket/socket.handler");
 const paymentFulfillment_service_1 = require("./paymentFulfillment.service");
 const trackingNumber_service_1 = require("./trackingNumber.service");
+const webhookRetry_util_1 = require("../utils/webhookRetry.util");
 const AMOUNT_TOLERANCE = 0.05;
 function mapOpenPayTransactionToOrderStatus(eventType, transactionStatus) {
     if (eventType === "charge.succeeded" && transactionStatus === "completed") {
@@ -331,6 +332,11 @@ async function processPaymentWebhook(input) {
             provider: input.provider,
             error,
         });
+        if ((0, webhookRetry_util_1.isRetryableWebhookError)(error)) {
+            throw error instanceof webhookRetry_util_1.WebhookRetryableError
+                ? error
+                : new webhookRetry_util_1.WebhookRetryableError(error instanceof Error ? error.message : "Webhook processing failed", { cause: error });
+        }
         return emptyResult(input, { reason: "internal_error" });
     }
 }

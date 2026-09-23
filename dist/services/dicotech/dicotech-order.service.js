@@ -5,14 +5,15 @@ exports.createDicotechPurchasesForOrder = createDicotechPurchasesForOrder;
 exports.fulfillDicotechOrderFromSales = fulfillDicotechOrderFromSales;
 const prismaClient_1 = require("../../db/prismaClient");
 const dicotech_constants_1 = require("../../constants/dicotech.constants");
-const dicotech_1 = require("../../config/dicotech");
+const branches_service_1 = require("../branches.service");
 const utils_1 = require("../utils");
 const dicotech_logger_util_1 = require("../../utils/dicotech-logger.util");
 const dicotech_api_service_1 = require("./dicotech-api.service");
 const guide_pdf_service_1 = require("../techsmart/guide-pdf.service");
 const CARRIER_SHIPPING_METHODS = new Set(["paqueteexpress", "estafeta"]);
-function getZegucomStoreIdMap() {
-    return { santafe: 34, leon2: 30 };
+function zegucomStoreName(storeId) {
+    const entry = Object.entries(branches_service_1.DICOTECH_EXTERNAL_STORE_BY_NAME).find(([, id]) => Number(id) === Number(storeId));
+    return entry?.[0] ?? null;
 }
 function resolveSaleShipment(sale, allShipments) {
     if (sale.shipments?.idShipment != null) {
@@ -36,28 +37,18 @@ async function buildDicotechPurchaseItems(sales, allShipments) {
         (0, dicotech_logger_util_1.logDicotechService)("buildDicotechPurchaseItems", "out", { items: [] });
         return [];
     }
-    const slcBranches = await prismaClient_1.prisma.branches.findMany();
-    const providerBranches = slcBranches
-        .filter((branch) => Number(branch.providerId) === dicotech_constants_1.DICOTECH_PROVIDER_ID)
-        .reduce((acc, branch) => {
-        if (branch.name) {
-            acc[branch.name] = branch;
-        }
-        return acc;
-    }, {});
-    const storeIdMap = getZegucomStoreIdMap();
-    const preferredBranchNames = ["santafe", "leon2"];
     const items = [];
     for (const sale of dicotechSales) {
         const shipment = resolveSaleShipment(sale, allShipments);
-        const storeIdFromShipment = Number(shipment?.storeId ?? 0);
-        let branch = (0, dicotech_1.getDicotechBranches)()?.find((bd) => Number(bd.id) === storeIdFromShipment &&
-            preferredBranchNames.includes(bd.name));
-        if (!branch) {
-            branch = (0, dicotech_1.getDicotechBranches)()?.find((bd) => Number(bd.id) === storeIdFromShipment);
-        }
-        if (!branch) {
-            branch = (0, dicotech_1.getDicotechBranches)()?.find((bd) => providerBranches[bd.name]);
+        const zegucomStoreId = await (0, branches_service_1.resolveDicotechZegucomStoreId)(shipment?.storeId ?? null);
+        if (zegucomStoreId == null || zegucomStoreId <= 0) {
+            (0, dicotech_logger_util_1.logDicotechService)("buildDicotechPurchaseItems", "error", {
+                productId: Number(sale.productId),
+                idProductExt: sale.products.idProductExt,
+                shipmentStoreId: shipment?.storeId ?? null,
+                message: "No se pudo resolver el store Zegucom (30/34). No se enviará create-purchase con store 0.",
+            });
+            continue;
         }
         const findPriceOrigin = await prismaClient_1.prisma.products_providers.findFirst({
             where: {
@@ -71,8 +62,8 @@ async function buildDicotechPurchaseItems(sales, allShipments) {
             price: findPriceOrigin
                 ? Number(findPriceOrigin.price)
                 : Number(sale.products.price),
-            sucursal: branch?.name ?? null,
-            storeId: storeIdMap[branch?.name || ""] || branch?.id || 0,
+            sucursal: zegucomStoreName(zegucomStoreId),
+            storeId: zegucomStoreId,
             idProduct: Number(sale.productId),
             idShipment: shipment ? Number(shipment.idShipment) : null,
             shippingMethod: shipment?.shipping_method
@@ -108,6 +99,84 @@ function needsCarrierTracking(item) {
     return (item.idShipment != null &&
         item.shippingMethod != null &&
         CARRIER_SHIPPING_METHODS.has(item.shippingMethod));
+}
+/**
+ * Reintenta set-tracking para líneas Dicotech que ya tienen purchaseId
+ * (p. ej. create-purchase OK en un intento previo y set-tracking falló).
+ */
+async function syncTrackingForExistingDicotechPurchases(params) {
+    const trackingJobs = [];
+    const trackingKeys = new Set();
+    const purchases = [];
+    for (const sale of params.sales) {
+        if (Number(sale.products.providerId) !== dicotech_constants_1.DICOTECH_PROVIDER_ID)
+            continue;
+        const purchaseId = String(sale.purchaseId || "").trim();
+        if (!purchaseId)
+            continue;
+        const shipment = resolveSaleShipment(sale, params.shipments);
+        const idProduct = Number(sale.products.idProduct ?? sale.productId);
+        const shippingMethod = shipment?.shipping_method
+            ? String(shipment.shipping_method)
+            : null;
+        const idShipment = shipment ? Number(shipment.idShipment) : null;
+        purchases.push({
+            idProduct,
+            purchaseId,
+            ...(shipment?.trackingNumber
+                ? { trackingNumber: String(shipment.trackingNumber) }
+                : {}),
+        });
+        if (!needsCarrierTracking({
+            idShipment,
+            shippingMethod,
+        }) ||
+            !shipment) {
+            continue;
+        }
+        const trackingKey = `${purchaseId}:${shipment.idShipment}`;
+        if (trackingKeys.has(trackingKey))
+            continue;
+        trackingKeys.add(trackingKey);
+        trackingJobs.push({
+            orderId: params.orderId,
+            purchaseId,
+            shipment,
+        });
+    }
+    if (trackingJobs.length === 0) {
+        return { attempted: false, failed: false, purchases };
+    }
+    try {
+        const synced = await syncDicotechCarrierTrackingBatch(trackingJobs);
+        const trackingMap = new Map();
+        for (const entry of synced) {
+            trackingMap.set(`${entry.purchaseId}:${entry.idShipment}`, entry.trackingNumber);
+        }
+        for (const purchase of purchases) {
+            if (!purchase.purchaseId)
+                continue;
+            const sale = params.sales.find((entry) => Number(entry.products.idProduct ?? entry.productId) ===
+                purchase.idProduct);
+            const shipment = sale
+                ? resolveSaleShipment(sale, params.shipments)
+                : null;
+            if (!shipment)
+                continue;
+            const trackingNumber = trackingMap.get(`${purchase.purchaseId}:${Number(shipment.idShipment)}`);
+            if (trackingNumber) {
+                purchase.trackingNumber = trackingNumber;
+            }
+        }
+        return { attempted: true, failed: false, purchases };
+    }
+    catch (error) {
+        (0, dicotech_logger_util_1.logDicotechService)("syncTrackingForExistingDicotechPurchases", "error", {
+            orderId: params.orderId,
+            error: error instanceof Error ? error.message : error,
+        });
+        return { attempted: true, failed: true, purchases };
+    }
 }
 async function syncDicotechCarrierTrackingBatch(jobs) {
     if (jobs.length === 0) {
@@ -161,13 +230,19 @@ async function syncDicotechCarrierTrackingBatch(jobs) {
             ],
         })),
     }, { operation: "set-tracking" });
-    if (setTracking?.response?.result !== false) {
-        for (const { job, trackingNumber } of prepared) {
-            await prismaClient_1.prisma.shipments.update({
-                where: { idShipment: Number(job.shipment.idShipment) },
-                data: { trackingNumber },
-            });
-        }
+    if (setTracking?.response?.result === false) {
+        (0, dicotech_logger_util_1.logDicotechService)("syncDicotechCarrierTrackingBatch", "error", {
+            apiResult: setTracking?.response?.result,
+            prepared: prepared.length,
+            response: setTracking,
+        });
+        throw new Error("Dicotech set-tracking rechazó la sincronización de guías");
+    }
+    for (const { job, trackingNumber } of prepared) {
+        await prismaClient_1.prisma.shipments.update({
+            where: { idShipment: Number(job.shipment.idShipment) },
+            data: { trackingNumber },
+        });
     }
     (0, dicotech_logger_util_1.logDicotechService)("syncDicotechCarrierTrackingBatch", "out", {
         apiResult: setTracking?.response?.result,
@@ -204,6 +279,7 @@ async function createDicotechPurchasesForOrder(params) {
     const results = [];
     const trackingJobs = [];
     const trackingKeys = new Set();
+    let trackingSyncFailed = false;
     for (const group of groupPurchaseItemsByStore(params.items)) {
         const storeId = Number(group[0]?.storeId ?? 0);
         try {
@@ -214,10 +290,14 @@ async function createDicotechPurchasesForOrder(params) {
             });
             const purchaseId = data?.response?.data?.purchase_id;
             if (!purchaseId) {
+                const apiMessage = data?.response?.message ??
+                    "Dicotech no devolvió purchase_id";
                 (0, dicotech_logger_util_1.logDicotechService)("createDicotechPurchasesForOrder", "error", {
                     orderId: params.orderId,
                     storeId,
+                    codes: group.map((item) => item.code),
                     idProducts: group.map((item) => item.idProduct),
+                    error: apiMessage,
                     response: data,
                 });
                 for (const item of group) {
@@ -300,6 +380,7 @@ async function createDicotechPurchasesForOrder(params) {
             }
         }
         catch (error) {
+            trackingSyncFailed = true;
             (0, dicotech_logger_util_1.logDicotechService)("syncDicotechCarrierTrackingBatch", "error", {
                 orderId: params.orderId,
                 error: error instanceof Error ? error.message : error,
@@ -309,8 +390,9 @@ async function createDicotechPurchasesForOrder(params) {
     (0, dicotech_logger_util_1.logDicotechService)("createDicotechPurchasesForOrder", "out", {
         orderId: params.orderId,
         results,
+        trackingSyncFailed,
     });
-    return results;
+    return { purchases: results, trackingSyncFailed };
 }
 async function fulfillDicotechOrderFromSales(params) {
     (0, dicotech_logger_util_1.logDicotechService)("fulfillDicotechOrderFromSales", "in", {
@@ -319,13 +401,33 @@ async function fulfillDicotechOrderFromSales(params) {
     });
     const items = await buildDicotechPurchaseItems(params.sales, params.shipments);
     if (items.length === 0) {
-        (0, dicotech_logger_util_1.logDicotechService)("fulfillDicotechOrderFromSales", "out", {
+        const trackingOnly = await syncTrackingForExistingDicotechPurchases({
             orderId: params.orderId,
-            skipped: true,
+            sales: params.sales,
+            shipments: params.shipments,
         });
-        return { orderId: params.orderId, skipped: true, purchases: [] };
+        if (!trackingOnly.attempted) {
+            (0, dicotech_logger_util_1.logDicotechService)("fulfillDicotechOrderFromSales", "out", {
+                orderId: params.orderId,
+                skipped: true,
+            });
+            return {
+                orderId: params.orderId,
+                skipped: true,
+                purchases: [],
+                trackingSyncFailed: false,
+            };
+        }
+        const result = {
+            orderId: params.orderId,
+            purchases: trackingOnly.purchases,
+            trackingSyncFailed: trackingOnly.failed,
+            trackingOnlyRetry: true,
+        };
+        (0, dicotech_logger_util_1.logDicotechService)("fulfillDicotechOrderFromSales", "out", result);
+        return result;
     }
-    const purchases = await createDicotechPurchasesForOrder({
+    const { purchases, trackingSyncFailed } = await createDicotechPurchasesForOrder({
         orderId: params.orderId,
         items,
         allShipments: params.shipments,
@@ -333,6 +435,7 @@ async function fulfillDicotechOrderFromSales(params) {
     const result = {
         orderId: params.orderId,
         purchases,
+        trackingSyncFailed,
     };
     (0, dicotech_logger_util_1.logDicotechService)("fulfillDicotechOrderFromSales", "out", result);
     return result;

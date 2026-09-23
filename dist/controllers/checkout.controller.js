@@ -69,7 +69,7 @@ const getCheckoutQuote = async (req, res) => {
     if (!dataPurchase || typeof dataPurchase !== "object") {
         return res.status(400).json({
             ok: false,
-            message: "Faltan opciones de entrega (dataPurchase).",
+            message: "Faltan las opciones de entrega. Configura envío o sucursal para continuar.",
         });
     }
     try {
@@ -142,7 +142,7 @@ const validateCheckout = async (req, res) => {
     if (!dataPurchase || typeof dataPurchase !== "object") {
         return res.status(400).json({
             ok: false,
-            message: "Faltan opciones de entrega (dataPurchase).",
+            message: "Faltan las opciones de entrega. Configura envío o sucursal para continuar.",
         });
     }
     let quote;
@@ -183,7 +183,7 @@ const validateCheckout = async (req, res) => {
             console.warn("[checkout] Proveedor externo no disponible; validación parcial.", error instanceof Error ? error.message : error);
             return res.status(200).json({
                 ok: true,
-                message: "Checkout válido (proveedor externo no disponible)",
+                message: "El proveedor externo no respondió a tiempo. Puedes continuar, pero verifica el stock antes de pagar.",
                 data: (0, utils_1.parseBigInts)({
                     quote,
                     valid: true,

@@ -88,6 +88,15 @@ export declare function generarPedidoFromOrder(idOrder: number, options?: BuildP
         createdAt: Date;
         updatedAt: Date;
     };
+    reason?: never;
+    ok?: never;
+    error?: never;
+} | {
+    idOrder: number;
+    skipped: true;
+    reason: string;
+    folioPedido?: never;
+    techsmartOrder?: never;
     ok?: never;
     error?: never;
 } | {
@@ -97,6 +106,7 @@ export declare function generarPedidoFromOrder(idOrder: number, options?: BuildP
     error: string;
     skipped?: never;
     techsmartOrder?: never;
+    reason?: never;
 } | null>;
 export declare function getTechsmartOrderStatus(idOrder: number): Promise<{
     idOrder: number;

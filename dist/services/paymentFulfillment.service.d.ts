@@ -7,6 +7,7 @@ export type SaleWithShipment = {
     shipments?: {
         idShipment?: bigint | number;
         storeId?: number | null;
+        groupKey?: string | null;
     } | null;
 };
 export declare function loadOrderSalesWithShipments(tx: any, orderId: number): Promise<SaleWithShipment[]>;
