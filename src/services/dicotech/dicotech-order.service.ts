@@ -117,19 +117,54 @@ export async function buildDicotechPurchaseItems(
       continue;
     }
 
+    const code = String(sale.products.idProductExt ?? "").trim();
+    const quantity = Number(sale.quantity);
+
+    if (!code) {
+      logDicotechService("buildDicotechPurchaseItems", "error", {
+        productId: Number(sale.productId),
+        message:
+          "Falta idProductExt (code) para create-purchase; se omite la línea.",
+      });
+      continue;
+    }
+
+    if (!Number.isFinite(quantity) || quantity < 1) {
+      logDicotechService("buildDicotechPurchaseItems", "error", {
+        productId: Number(sale.productId),
+        code,
+        quantity,
+        message:
+          "quantity inválida para create-purchase (debe ser >= 1); se omite la línea.",
+      });
+      continue;
+    }
+
+    // Zegucom exige price sin IVA = products_providers.price (nunca products.price retail).
     const findPriceOrigin = await prisma.products_providers.findFirst({
       where: {
-        idProductExt: String(sale.products.idProductExt ?? ""),
+        idProductExt: code,
         providerId: DICOTECH_PROVIDER_ID,
       },
+      select: { price: true },
     });
 
+    const providerPrice = Number(findPriceOrigin?.price);
+    if (!Number.isFinite(providerPrice) || providerPrice <= 0) {
+      logDicotechService("buildDicotechPurchaseItems", "error", {
+        productId: Number(sale.productId),
+        code,
+        providerPrice: findPriceOrigin?.price ?? null,
+        message:
+          "No hay products_providers.price (sin IVA) para create-purchase; se omite la línea.",
+      });
+      continue;
+    }
+
     items.push({
-      code: String(sale.products.idProductExt),
-      quantity: Number(sale.quantity),
-      price: findPriceOrigin
-        ? Number(findPriceOrigin.price)
-        : Number(sale.products.price),
+      code,
+      quantity,
+      price: providerPrice,
       sucursal: zegucomStoreName(zegucomStoreId),
       storeId: zegucomStoreId,
       idProduct: Number(sale.productId),
@@ -417,13 +452,12 @@ async function createDicotechPurchaseGroup(params: {
       order: {
         id: String(params.orderId),
         store: Number(params.storeId),
+        // Solo code/quantity/price según docs Zegucom create-purchase.
+        // sucursal/storeId/idProduct son metadatos internos (no van en el payload).
         items: params.items.map((item) => ({
           code: item.code,
           quantity: item.quantity,
           price: item.price,
-          sucursal: item.sucursal,
-          storeId: item.storeId,
-          idProduct: item.idProduct,
         })),
       },
     },
