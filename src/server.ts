@@ -16,6 +16,10 @@ import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
 import { startRetrySupplierOrdersCron } from "./cron/retry-supplier-orders.cron";
 import { closeRedisClient, redisPing } from "./infra/redis/redis.client";
+import {
+  attachSocketRedisAdapter,
+  closeSocketRedisAdapter,
+} from "./infra/redis/socket-io.adapter";
 import { startPostPaymentWorker } from "./workers/post-payment.worker";
 import { startDeliveryEmailDebounceWorker } from "./workers/delivery-email-debounce.worker";
 import {
@@ -105,17 +109,20 @@ app.get("/api/v1/health/redis", async (_req, res) => {
   res.status(ok ? 200 : 503).json({ ok, redis: ok ? "up" : "down" });
 });
 
-// 🔊 Start server
-server.listen(process.env.PORT, async () => {
-  console.log(
-    `Server running in the port ${process.env.PORT} pasarela de pagos`,
-  );
-  console.log(`[pasarela] Base de datos: ${getDatabaseHostLabel()}`);
-
+const startServer = async () => {
   const redisOk = await redisPing();
   console.log(
     `[pasarela] Redis: ${redisOk ? "conectado" : "no disponible (colas/sync en memoria)"}`,
   );
+
+  await attachSocketRedisAdapter(io, "pasarela");
+
+  server.listen(process.env.PORT, () => {
+    console.log(
+      `Server running in the port ${process.env.PORT} pasarela de pagos`,
+    );
+    console.log(`[pasarela] Base de datos: ${getDatabaseHostLabel()}`);
+  });
 
   await startPostPaymentWorker();
   await startDeliveryEmailDebounceWorker();
@@ -123,11 +130,18 @@ server.listen(process.env.PORT, async () => {
   // ⏰ Iniciar el CRON de reintento de proveedores
   // DESACTIVADO TEMPORALMENTE A PETICIÓN DEL USUARIO
   // startRetrySupplierOrdersCron();
-});
+};
 
 process.on("SIGTERM", () => {
+  void closeSocketRedisAdapter();
   void closeRedisClient();
 });
 process.on("SIGINT", () => {
+  void closeSocketRedisAdapter();
   void closeRedisClient();
+});
+
+void startServer().catch((error) => {
+  console.error("No fue posible iniciar server-pasarela-de-pagos", error);
+  process.exit(1);
 });
