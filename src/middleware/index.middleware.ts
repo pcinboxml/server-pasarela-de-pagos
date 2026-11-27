@@ -3,103 +3,90 @@ import jwt from "jsonwebtoken";
 import "../config/loadEnv";
 import CustomRequestI from "./../interface/customrequest.interface";
 import { prisma } from "./../db/prismaClient";
+import { extractAuthToken } from "../utils/authCookie.util";
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const CLIENT_HEADER = "x-pcinbox-client";
+
+function hasBearerHeader(req: CustomRequestI): boolean {
+  const auth = req.headers.authorization;
+  return Boolean(auth && auth.startsWith("Bearer ") && auth.length > 8);
+}
+
+function rejectCookieOnlyCsrf(req: CustomRequestI, res: Response): boolean {
+  const method = String(req.method || "GET").toUpperCase();
+  if (SAFE_METHODS.has(method)) return false;
+  if (hasBearerHeader(req)) return false;
+  const marker = String(req.headers[CLIENT_HEADER] || "").trim();
+  if (marker === "1") return false;
+  res.status(403).json({
+    ok: false,
+    message: "Solicitud rechazada (falta cabecera anti-CSRF).",
+  });
+  return true;
+}
+
+async function resolveIdUserFromToken(
+  token: string,
+): Promise<number | string | null> {
+  const secret = process.env.KEY_JWT || "";
+  const decoded: any = jwt.verify(token, secret);
+  if (!decoded) return null;
+
+  if (!decoded.idUser) {
+    const slcUser = await prisma.users.findFirst({
+      where: { email: decoded.email },
+      select: { idUser: true },
+    });
+    return slcUser?.idUser ?? null;
+  }
+
+  return decoded.idUser;
+}
 
 export const MiddleAuthRoute = async (
   req: CustomRequestI,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
-  const authHeader = req.headers.authorization;
+  const token = extractAuthToken(req);
 
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+  if (!token) {
     return res.status(401).json({ message: "Token no proporcionado" });
   }
 
-  const token = authHeader.split(" ")[1];
+  if (rejectCookieOnlyCsrf(req, res)) {
+    return;
+  }
 
   try {
-    if (
-      !token ||
-      token === "null" ||
-      token === "undefined" ||
-      token === "false"
-    ) {
-      return res.status(401).json({ message: "Token no proporcionado" });
+    const idUser = await resolveIdUserFromToken(token);
+    if (!idUser) {
+      return res.status(401).json({ message: "Usuario no encontrado" });
     }
-
-    const secret = process.env.KEY_JWT || "";
-    const decoded: any = jwt.verify(token!, secret);
-
-    if (decoded) {
-      if (!decoded.idUser) {
-        const slcUser = await prisma.users.findFirst({
-          where: {
-            email: decoded.email,
-          },
-          select: {
-            idUser: true,
-          },
-        });
-
-        req.idUser = slcUser?.idUser;
-        if (!req.idUser) {
-          return res.status(401).json({ message: "Usuario no encontrado" });
-        }
-        next();
-        return;
-      }
-      req.idUser = decoded.idUser;
-      if (!req.idUser) {
-        return res.status(401).json({ message: "Usuario no autenticado" });
-      }
-      next();
-      return;
-    } else {
-      return res.status(401).json({ message: "Token expirado o invalido" });
-    }
-  } catch (err) {
+    req.idUser = idUser;
+    next();
+  } catch {
     return res.status(401).json({ message: "Token inválido o expirado" });
   }
 };
 
-/** Auth opcional: si hay token válido setea req.idUser; si no, continúa (p. ej. retorno de Mercado Pago). */
+/** Auth opcional: cookie/Bearer válidos setean req.idUser; si no, continúa. */
 export const MiddleAuthRouteOptional = async (
   req: CustomRequestI,
   res: Response,
   next: NextFunction,
 ) => {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return next();
-  }
-
-  const token = authHeader.split(" ")[1];
-
-  if (
-    !token ||
-    token === "null" ||
-    token === "undefined" ||
-    token === "false"
-  ) {
+  const token = extractAuthToken(req);
+  if (!token) {
     return next();
   }
 
   try {
-    const secret = process.env.KEY_JWT || "";
-    const decoded: any = jwt.verify(token, secret);
-
-    if (decoded?.idUser) {
-      req.idUser = decoded.idUser;
-    } else if (decoded?.email) {
-      const slcUser = await prisma.users.findFirst({
-        where: { email: decoded.email },
-        select: { idUser: true },
-      });
-      req.idUser = slcUser?.idUser;
-    }
+    const idUser = await resolveIdUserFromToken(token);
+    if (idUser) req.idUser = idUser;
   } catch {
-    // Token inválido o expirado: no bloquear (lookup por paymentId/preferenceId)
+    // no bloquear
   }
 
   next();

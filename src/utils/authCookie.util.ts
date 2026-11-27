@@ -1,0 +1,54 @@
+/** Cookie httpOnly compartida (mismo nombre/Domain que pcinbox-server). */
+export const AUTH_COOKIE_NAME = "pcinbox_auth";
+
+function parseCookieHeader(
+  cookieHeader?: string,
+): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const raw = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(raw);
+    } catch {
+      out[key] = raw;
+    }
+  }
+  return out;
+}
+
+/** Bearer primero; si no, cookie `pcinbox_auth`. */
+export function extractAuthToken(req: {
+  headers: { authorization?: string; cookie?: string };
+  cookies?: Record<string, string | undefined>;
+}): string | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith("Bearer ")) {
+    const bearer = authHeader.slice("Bearer ".length).trim();
+    if (
+      bearer &&
+      bearer !== "null" &&
+      bearer !== "undefined" &&
+      bearer !== "false"
+    ) {
+      return bearer;
+    }
+  }
+
+  const fromParsed = req.cookies?.[AUTH_COOKIE_NAME];
+  const fromHeader = parseCookieHeader(req.headers.cookie)?.[AUTH_COOKIE_NAME];
+  const fromCookie = fromParsed || fromHeader;
+  if (
+    fromCookie &&
+    fromCookie !== "null" &&
+    fromCookie !== "undefined" &&
+    fromCookie !== "false"
+  ) {
+    return fromCookie;
+  }
+
+  return null;
+}

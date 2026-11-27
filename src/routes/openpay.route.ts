@@ -23,7 +23,7 @@ const router = Router();
 router.post("/WebhookOpenPay", WebhookOpenPay);
 
 //Con Middleware
-router.post("/getDataOrderOpenPay", getDataOrderOpenPay);
+router.post("/getDataOrderOpenPay", MiddleAuthRoute, getDataOrderOpenPay);
 router.post("/generateLinkOpenPay", MiddleAuthRoute, generateLinkOpenPay);
 router.post("/retryPaymentOpenPay", MiddleAuthRoute, retryPaymentOpenPay);
 router.post(

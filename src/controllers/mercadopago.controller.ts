@@ -363,9 +363,11 @@ export const webHookMP = async (req: Request, res: Response) => {
   }
 };
 
-export const getPaymentById = async (req: Request, res: Response) => {
+export const getPaymentById = async (req: CustomRequestI, res: Response) => {
   try {
-    const { idUser, paymentId, preferenceId } = req.body;
+    const { paymentId, preferenceId } = req.body;
+    // Identidad solo desde JWT (ignorar idUser del body / localStorage).
+    const idUser = Number(req.idUser);
 
     if (!idUser || !paymentId || !preferenceId) {
       return res
@@ -380,7 +382,7 @@ export const getPaymentById = async (req: Request, res: Response) => {
 
     const slcPreference = await prisma.order.findFirst({
       where: {
-        userId: Number(idUser),
+        userId: idUser,
         idPreferenceMP: preferenceId.toString()!,
       },
     });

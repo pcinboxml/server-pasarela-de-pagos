@@ -378,9 +378,17 @@ export const generateLinkOpenPay = async (req: CustomRequestI, res: Response) =>
   }
 };
 
-export const getDataOrderOpenPay = async (req: Request, res: Response) => {
+export const getDataOrderOpenPay = async (req: CustomRequestI, res: Response) => {
   try {
     const { idTransaction, idOrder } = req.body;
+    const authUserId = Number(req.idUser);
+
+    if (!Number.isSafeInteger(authUserId) || authUserId <= 0) {
+      return res.status(401).json({
+        ok: false,
+        message: "Sesión inválida",
+      });
+    }
 
     if (!idTransaction) {
       return res.status(400).json({
@@ -394,6 +402,7 @@ export const getDataOrderOpenPay = async (req: Request, res: Response) => {
         const slcOrder = await prisma.order.findFirst({
           where: {
             idOrder: Number(idOrder),
+            userId: authUserId,
           },
         });
 
@@ -1001,9 +1010,18 @@ export const reconcileOpenPayOrder = async (req: Request, res: Response) => {
   }
 };
 
-export const retryPaymentOpenPay = async (req: Request, res: Response) => {
+export const retryPaymentOpenPay = async (req: CustomRequestI, res: Response) => {
   try {
-    const { orderId, idUser, idAddress } = req.body; // El ID de la orden fallida
+    const { orderId, idAddress } = req.body; // El ID de la orden fallida
+    // Identidad solo desde JWT (ignorar idUser del body / localStorage).
+    const idUser = Number(req.idUser);
+
+    if (!Number.isSafeInteger(idUser) || idUser <= 0) {
+      return res.status(401).json({
+        ok: false,
+        message: "Sesión inválida",
+      });
+    }
 
     // Obtienes la orden fallida
     const oldOrder = await prisma.order.findUnique({
@@ -1015,6 +1033,13 @@ export const retryPaymentOpenPay = async (req: Request, res: Response) => {
       return res.status(404).json({
         ok: false,
         message: "Orden no encontrada",
+      });
+    }
+
+    if (Number(oldOrder.userId) !== idUser) {
+      return res.status(403).json({
+        ok: false,
+        message: "No tienes permiso para reintentar este pago",
       });
     }
 
