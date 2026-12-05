@@ -150,7 +150,7 @@ function renderCodePage(req: Request, res: Response, referencia: string, status 
     {
       referencia,
       storeUrl: String(process.env.BASE_URL_APP_CLIENT || "").trim(),
-      supportWhatsapp: String(process.env.SUPPORT_WHATSAPP || "").replace(/\D/g, ""),
+      supportWhatsapp: String(process.env.SUPPORT_WHATSAPP || process.env.RECEIPT_WHATSAPP || "5214775334127").replace(/\D/g, ""),
     },
   );
 }
