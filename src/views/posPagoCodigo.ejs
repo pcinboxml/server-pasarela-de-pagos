@@ -64,7 +64,7 @@
 
       <form id="codeForm" autocomplete="off" novalidate>
         <label for="code">Código de verificación</label>
-        <input id="code" name="codigo" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="000000" autocomplete="one-time-code" autofocus />
+        <input id="code" name="codigo" type="text" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="6" placeholder="000000" autocomplete="one-time-code" autofocus />
         <button id="go" type="submit" disabled>Continuar</button>
         <p class="msg" id="msg" role="alert" aria-live="polite"></p>
       </form>
