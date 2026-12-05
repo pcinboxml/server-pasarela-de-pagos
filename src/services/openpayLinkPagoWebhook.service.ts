@@ -1,6 +1,10 @@
 import axios from "axios";
 import { prisma } from "../db/prismaClient";
 import { link_pagos_status } from "@prisma/client";
+import { openPayFailureMessage } from "./paymentFailureMessages";
+import { describeOpenPayCharge } from "./paymentMethodInfo";
+import { refundDuplicatePayment, refundLatePayment } from "./lateRefund.service";
+import { schedulePosNotifyRetry, type PosNotifyJob } from "./posNotify.service";
 
 function resolvePcinboxServerBase(): string {
   const configured = process.env.API_URL_PCINBOX_SERVER?.trim().replace(
@@ -29,6 +33,10 @@ function mapLinkStatus(
       return "failed";
     case "charge.cancelled":
       return "cancelled";
+    case "charge.refunded":
+      return "refunded";
+    case "charge.charged_back":
+      return "charged_back";
     case "charge.created":
       return "payment_pending";
     default:
@@ -76,23 +84,50 @@ export async function handleOpenPayLinkPagoWebhook(
   const statusPay = mapLinkStatus(event.type);
   if (!statusPay) return { handled: true };
 
-  const payMethod = event.transaction.card
-    ? event.transaction.card.type === "debit"
-      ? "tarjeta_de_debito"
-      : "tarjeta_de_credito"
-    : event.transaction.payment_method?.type === "bank_transfer" ||
-        event.transaction.payment_method?.type === "bank_account"
-      ? "transferencia_bancaria"
-      : event.transaction.payment_method?.type === "store"
-        ? "oxxo"
-        : "esperando";
+  // Segundo cargo aprobado distinto en un link ya pagado: se reembolsa el sobrante.
+  if (
+    statusPay === "paid" &&
+    link.status === "paid" &&
+    link.transactionOP &&
+    String(link.transactionOP) !== String(event.transaction.id || "")
+  ) {
+    await refundDuplicatePayment(
+      "openpay",
+      String(event.transaction.id || ""),
+      String(link.referencia),
+    );
+    return { handled: true, posCompleted: false };
+  }
+
+  // Un cargo ya reembolsado no vuelve a "pagado" por un evento repetido o tardío.
+  if (
+    (link.status === "refunded" || link.status === "charged_back") &&
+    statusPay === "paid"
+  ) {
+    return { handled: true, posCompleted: false };
+  }
+
+  const info = describeOpenPayCharge(event.transaction);
+  // Sin dato del método (p. ej. cargo recién creado) no se pisa lo ya guardado.
+  const knownMethod = info.payMethod !== "esperando";
 
   await prisma.link_pagos.updateMany({
     where: { idLinkPago: link.idLinkPago },
     data: {
       status: statusPay,
-      pay_method: payMethod as any,
+      ...(knownMethod
+        ? { pay_method: info.payMethod, payMethodDetail: info.detail }
+        : {}),
       transactionOP: String(event.transaction.id || ""),
+      failureReason:
+        statusPay === "failed" || statusPay === "cancelled"
+          ? openPayFailureMessage(
+              event.transaction.error_code,
+              event.transaction.error_message,
+            ).slice(0, 500)
+          : statusPay === "paid"
+            ? null
+            : link.failureReason ?? null,
       updatedAt: event.transaction.operation_date
         ? new Date(event.transaction.operation_date)
         : new Date(),
@@ -113,12 +148,21 @@ export async function handleOpenPayLinkPagoWebhook(
     return { handled: true, posCompleted: false };
   }
 
+  const notifyJob: PosNotifyJob = {
+    idLinkPago: Number(link.idLinkPago),
+    linkReferencia: String(link.referencia),
+    provider: "openpay",
+    paymentId: String(event.transaction.id || ""),
+    paymentDetail: info.detail ?? link.payMethodDetail ?? null,
+  };
   try {
     const res = await axios.post(
-      `${base}/pos/internal/completeByOpenPayLink`,
+      `${base}/pos/internal/completeByLink`,
       {
         idLinkPago: link.idLinkPago,
         linkReferencia: link.referencia,
+        provider: "openpay",
+        paymentDetail: info.detail ?? link.payMethodDetail ?? null,
       },
       {
         headers: { "X-POS-Internal-Secret": secret },
@@ -128,6 +172,24 @@ export async function handleOpenPayLinkPagoWebhook(
     );
     if (res.status === 404) {
       // Link de pago genérico (admin), no es venta POS
+      return { handled: true, posCompleted: false };
+    }
+    if (res.status === 409 && res.data?.code === "SALE_CANCELLED") {
+      // La venta ya estaba cancelada: se devuelve el dinero al cliente.
+      await refundLatePayment(
+        link.referencia as string,
+        "openpay",
+        String(event.transaction.id || ""),
+      );
+      return { handled: true, posCompleted: false };
+    }
+    if (res.status === 409 && res.data?.code === "SALE_ALREADY_PAID") {
+      // La venta ya se pagó con otro link (cambio de proveedor): este cobro se devuelve.
+      await refundDuplicatePayment(
+        "openpay",
+        String(event.transaction.id || ""),
+        link.referencia as string,
+      );
       return { handled: true, posCompleted: false };
     }
     if (res.status >= 200 && res.status < 300 && res.data?.ok) {
@@ -142,11 +204,14 @@ export async function handleOpenPayLinkPagoWebhook(
       res.status,
       res.data,
     );
+    // Error transitorio de pcinbox-server: el aviso se reintenta desde la cola.
+    if (res.status >= 500) await schedulePosNotifyRetry(notifyJob);
   } catch (err) {
     console.error(
       "[openpay-link] Error notificando POS:",
       err instanceof Error ? err.message : err,
     );
+    await schedulePosNotifyRetry(notifyJob);
   }
 
   return { handled: true, posCompleted: false };

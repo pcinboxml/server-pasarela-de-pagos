@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { posStatusUrl } from "../services/mercadopagoPosLink.service";
 import { prisma } from "../db/prismaClient";
 import ApiOpenPay from "../config/openpay";
 import { emitEvent, emitToEvent } from "./../socket/socket.handler";
@@ -17,6 +18,11 @@ import {
 } from "../services/paymentWebhook.service";
 import { handleOpenPayLinkPagoWebhook } from "../services/openpayLinkPagoWebhook.service";
 import path from "path";
+import crypto from "crypto";
+import {
+  computePosLinkExpiry,
+  formatOpenPayExpiration,
+} from "../constants/posLink.constants";
 import fs from "fs";
 import ejs from "ejs";
 import { link_pagos_status, order_pay_method } from "@prisma/client";
@@ -1228,15 +1234,12 @@ export const linkPayOnline = async (req: Request, res: Response) => {
       "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com"
     ).replace(/\/$/, "");
 
-    const redirectUrl =
-      process.env.BASE_URL_APP_CLIENT?.trim()
-        ? `${process.env.BASE_URL_APP_CLIENT.replace(/\/$/, "")}/estatusPay`
-        : `${pasarelaBase}/api/v1/views/estatusPay`;
-
     /* ============================
        1. CREAR CARGO A NIVEL COMERCIO (CHECKOUT)
     ============================ */
-    const referencia = `ORD-${Date.now()}`;
+    const referencia = `ORD-${Date.now()}-${crypto.randomBytes(12).toString("hex")}`;
+    // Estatus propio de la pasarela (no pcinbox-client).
+    const redirectUrl = `${pasarelaBase}/api/v1/views/pos-pago/${referencia}`;
 
     const respCharge = await ApiOpenPay.post(
       `/${process.env.MERCHANT_ID_OPENPAY}/checkouts`,
@@ -1446,7 +1449,7 @@ export const retryLinkPayOnline = async (req: Request, res: Response) => {
           email: slcOrder?.email,
         },
 
-        redirect_url: `https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com/api/v1/views/estatusPay`,
+        redirect_url: `${(process.env.BASE_URL_PASARELA || "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com").replace(/\/$/, "")}/api/v1/views/pos-pago/${encodeURIComponent(String(idOrder))}`,
       },
     );
 
@@ -1932,4 +1935,130 @@ const calcularExpiracion = (horas: number) => {
   const date = new Date();
   date.setHours(date.getHours() + horas);
   return date.toISOString().split(".")[0];
+};
+
+/**
+ * Link de pago OpenPay para el POS (tarjeta crédito/débito, transferencia y efectivo en tienda,
+ * según lo habilitado en el comercio). Solo servidor-a-servidor (X-POS-Internal-Secret).
+ * El webhook (order_id "ORD-…") confirma la venta POS vía handleOpenPayLinkPagoWebhook.
+ */
+export const linkPayPosOpenPay = async (req: Request, res: Response) => {
+  try {
+    const secret = process.env.POS_INTERNAL_SECRET?.trim();
+    const provided = String(req.headers["x-pos-internal-secret"] || "").trim();
+    if (
+      !secret ||
+      provided.length !== secret.length ||
+      !crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(secret))
+    ) {
+      return res.status(403).json({ ok: false, message: "No autorizado" });
+    }
+
+    const { name, lastname, email, phone, monto, products, referenciaPos } =
+      req.body || {};
+    const amount = Math.round(Number(monto) * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "El monto del link de pago no es válido." });
+    }
+    if (!Array.isArray(products) || products.length === 0) {
+      return res
+        .status(400)
+        .json({ ok: false, message: "Agrega al menos un producto al link de pago." });
+    }
+
+    const pasarelaBase = (
+      process.env.BASE_URL_PASARELA ||
+      process.env.BASE_URL_API_PAGOS ||
+      "https://server-pasarela-de-pagos-2e4098db43ab.herokuapp.com"
+    ).replace(/\/$/, "");
+    // Sufijo aleatorio: la referencia identifica la página pública de estatus.
+    const expiresAt = computePosLinkExpiry();
+    const referencia = `ORD-${Date.now()}-${crypto.randomBytes(12).toString("hex")}`;
+    const redirectUrl = `${pasarelaBase}/api/v1/views/pos-pago/${referencia}`;
+    const customerName = String(name || "").trim() || "Cliente";
+    const hasEmail = Boolean(String(email || "").trim());
+
+    // OpenPay exige `customer` con correo. El POS no lo pide, así que sin correo del cliente
+    // se usa un correo interno (env o el del cajero) y no se envían avisos por email.
+    const customerEmail = hasEmail
+      ? String(email).trim()
+      : String(
+          process.env.OPENPAY_FALLBACK_CUSTOMER_EMAIL ||
+            req.body?.fallbackEmail ||
+            "",
+        ).trim();
+    if (!customerEmail) {
+      return res.status(400).json({
+        ok: false,
+        message:
+          "OpenPay requiere un correo para generar el link. Define OPENPAY_FALLBACK_CUSTOMER_EMAIL en la pasarela.",
+      });
+    }
+
+    const respCharge = await ApiOpenPay.post(
+      `/${process.env.MERCHANT_ID_OPENPAY}/checkouts`,
+      {
+        amount,
+        currency: "MXN",
+        description: `Pago POS ${referenciaPos || referencia}`,
+        order_id: referencia,
+        send_email: hasEmail,
+        customer: {
+          name: customerName,
+          last_name: lastname || null,
+          phone_number: phone || null,
+          email: customerEmail,
+        },
+        redirect_url: redirectUrl,
+        // Vence a los 15 min: OpenPay mostrará su propio aviso de link vencido.
+        expiration_date: formatOpenPayExpiration(expiresAt),
+      },
+    );
+
+    const checkoutLink = String(respCharge?.data?.checkout_link || "").trim();
+    if (!checkoutLink) {
+      return res.status(502).json({
+        ok: false,
+        message: "OpenPay no devolvió un link de checkout. Revisa credenciales/merchant.",
+      });
+    }
+
+    const row = await prisma.link_pagos.create({
+      data: {
+        monto: amount,
+        description: `Pago POS ${referenciaPos || referencia}`,
+        email: hasEmail ? email : null,
+        name: customerName,
+        lastname: lastname || null,
+        referencia,
+        status: "payment_pending",
+        statusShip: "procesando",
+        linkOP: checkoutLink,
+        products,
+        pay_method: "esperando",
+        phone: phone || null,
+        expiredAt: expiresAt,
+      },
+    });
+
+    return res.status(200).json({
+      ok: true,
+      // Al cliente se le da la pagina de la pasarela (pide el codigo de verificacion y desde ahi
+      // lleva al checkout de OpenPay); el checkout directo no se expone.
+      link: posStatusUrl(referencia),
+      referencia,
+      idLinkPago: row.idLinkPago,
+      expiredAt: expiresAt,
+    });
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message:
+        error?.response?.data?.description ||
+        error?.message ||
+        "No se pudo generar el link de pago",
+    });
+  }
 };

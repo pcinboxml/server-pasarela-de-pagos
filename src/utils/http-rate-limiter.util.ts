@@ -5,14 +5,12 @@ type RateBucket = {
   timestamps: number[];
 };
 
+/**
+ * IP del cliente. Con `trust proxy` configurado, Express ya calcula req.ip a partir del
+ * X-Forwarded-For SOLO con los saltos de proxy confiables. No se lee la primera entrada del
+ * encabezado: la controla el cliente y permitiría evadir límites y bloqueos rotándola.
+ */
 export function resolveClientIp(req: Request): string {
-  if (process.env.TRUST_PROXY !== "false") {
-    const forwarded = req.headers["x-forwarded-for"];
-    if (typeof forwarded === "string" && forwarded.trim()) {
-      return forwarded.split(",")[0]!.trim();
-    }
-  }
-
   return req.ip || req.socket.remoteAddress || "unknown";
 }
 
