@@ -24,8 +24,49 @@ function secret(): string {
   return String(process.env.POS_INTERNAL_SECRET || "").trim();
 }
 
-/** Código esperado de un link (nunca se registra en logs). */
-export function posLinkCode(referencia: string): string {
+/**
+ * Código de verificación de 6 dígitos de un link de pago POS.
+ *
+ * Se obtiene del id del link (idLinkPago) con una permutación con llave (red de Feistel de
+ * 20 bits + "cycle walking") sobre 0..999999. Una permutación es biyectiva: dos links cuyos ids
+ * difieran en menos de 1,000,000 NUNCA comparten código. Sin la llave (POS_INTERNAL_SECRET)
+ * no se puede predecir el código de un link.
+ * Debe ser idéntico en pcinbox-server (services/pos/posLinkCode.ts) y en
+ * server-pasarela-de-pagos (utils/posPagoAccess.util.ts).
+ */
+const CODE_SPACE = 1_000_000;
+
+function feistelRound(key: string, round: number, half: number): number {
+  const mac = crypto.createHmac("sha256", key).update(`pos-code-v2:${round}:${half}`).digest();
+  return mac.readUInt16BE(0) & 1023;
+}
+
+function permute20(key: string, n: number): number {
+  let l = (n >> 10) & 1023;
+  let r = n & 1023;
+  for (let round = 0; round < 4; round++) {
+    const next = l ^ feistelRound(key, round, r);
+    l = r;
+    r = next;
+  }
+  return (l << 10) | r;
+}
+
+export function posCodeFromId(key: string, idLinkPago: number): string {
+  let x = Math.abs(Math.trunc(idLinkPago)) % CODE_SPACE;
+  do {
+    x = permute20(key, x);
+  } while (x >= CODE_SPACE);
+  return String(x).padStart(6, "0");
+}
+
+/** Código esperado de un link por su id (nunca se registra en logs). */
+export function posLinkCode(idLinkPago: number): string {
+  return posCodeFromId(secret(), idLinkPago);
+}
+
+/** Código del esquema anterior (por referencia): solo para links ya enviados antes del cambio. */
+function legacyPosLinkCode(referencia: string): string {
   const mac = crypto
     .createHmac("sha256", secret())
     .update(`pos-link-code:${referencia}`)
@@ -215,7 +256,16 @@ export async function verifyPosPagoCode(req: Request, res: Response): Promise<vo
   }
 
   const given = String(req.body?.codigo ?? "").replace(/\D/g, "");
-  if (given.length === CODE_DIGITS && safeEqual(given, posLinkCode(referencia))) {
+  const linkRow = await prisma.link_pagos.findFirst({
+    where: { referencia },
+    select: { idLinkPago: true },
+  });
+  const okCode =
+    !!linkRow &&
+    given.length === CODE_DIGITS &&
+    (safeEqual(given, posLinkCode(Number(linkRow.idLinkPago))) ||
+      safeEqual(given, legacyPosLinkCode(referencia)));
+  if (okCode) {
     await clearFails(referencia);
     grantPosPagoAccess(req, res, referencia);
     res.status(200).json({ ok: true });
