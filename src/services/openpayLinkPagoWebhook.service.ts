@@ -4,7 +4,11 @@ import { link_pagos_status } from "@prisma/client";
 import { openPayFailureMessage } from "./paymentFailureMessages";
 import { describeOpenPayCharge } from "./paymentMethodInfo";
 import { refundDuplicatePayment, refundLatePayment } from "./lateRefund.service";
-import { schedulePosNotifyRetry, type PosNotifyJob } from "./posNotify.service";
+import {
+  notifyPosDispute,
+  schedulePosNotifyRetry,
+  type PosNotifyJob,
+} from "./posNotify.service";
 
 function resolvePcinboxServerBase(): string {
   const configured = process.env.API_URL_PCINBOX_SERVER?.trim().replace(
@@ -119,6 +123,10 @@ export async function handleOpenPayLinkPagoWebhook(
         ? { pay_method: info.payMethod, payMethodDetail: info.detail }
         : {}),
       transactionOP: String(event.transaction.id || ""),
+      // Pagos (meses) del cargo: 1 = contado. Si OpenPay cobra a meses, queda a la vista en el POS.
+      ...(statusPay === "paid"
+        ? { payment_plan: Number(event.transaction.payment_plan?.payments) || 1 }
+        : {}),
       failureReason:
         statusPay === "failed" || statusPay === "cancelled"
           ? openPayFailureMessage(
@@ -133,6 +141,23 @@ export async function handleOpenPayLinkPagoWebhook(
         : new Date(),
     },
   });
+
+  if (statusPay === "paid" && Number(event.transaction.payment_plan?.payments) > 1) {
+    console.warn(
+      `[openpay-link] ATENCIÓN: cobro a ${event.transaction.payment_plan?.payments} meses en ${link.referencia}; desactiva los meses sin intereses en OpenPay.`,
+    );
+  }
+
+  // Contracargo confirmado: el POS marca la venta y deja el aviso visible para el admin.
+  if (statusPay === "charged_back" && link.status !== "charged_back") {
+    await notifyPosDispute({
+      idLinkPago: Number(link.idLinkPago),
+      linkReferencia: String(link.referencia),
+      provider: "openpay",
+      paymentId: String(event.transaction.id || ""),
+      kind: "chargeback",
+    });
+  }
 
   if (event.type !== "charge.succeeded") {
     return { handled: true, posCompleted: false };

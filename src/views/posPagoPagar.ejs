@@ -115,6 +115,17 @@
       .fa-btn { margin-top: 18px; width: 100%; height: 50px; border: 0; border-radius: 15px; font: inherit; font-size: 15px; font-weight: 800; color: #fff; cursor: pointer; background: linear-gradient(135deg, #5b5bf0, #7c6cf6); box-shadow: 0 16px 26px -14px rgba(91, 91, 240, .8); }
       @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
       @keyframes popIn { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
+      #tds { display: none; position: fixed; inset: 0; z-index: 70; background: rgba(30, 27, 75, .55); backdrop-filter: blur(5px); align-items: center; justify-content: center; padding: 14px; }
+      #tds.show { display: flex; animation: fadeIn .18s ease; }
+      .tds-card { width: 100%; max-width: 520px; max-height: calc(100vh - 28px); display: flex; flex-direction: column; background: #fff; border-radius: 22px; overflow: hidden; box-shadow: 0 40px 80px -30px rgba(30, 27, 75, .6); }
+      .tds-head { padding: 16px 20px 12px; border-bottom: 1px solid #e9ecf6; }
+      .tds-head h3 { margin: 0; font-size: 17px; font-weight: 800; color: var(--ink); }
+      .tds-head p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); font-weight: 500; }
+      .tds-frame { flex: 1 1 auto; min-height: 0; background: #f6f7fd; }
+      .tds-frame iframe { display: block; width: 100%; height: min(560px, 62vh); border: 0; background: #fff; }
+      .tds-wait { display: grid; justify-items: center; gap: 12px; padding: 30px 20px; text-align: center; font-size: 14px; font-weight: 700; color: var(--ink); }
+      .tds-foot { padding: 12px 20px 16px; display: grid; gap: 8px; }
+      .tds-msg { margin: 0; font-size: 13px; font-weight: 700; color: #be123c; text-align: center; }
       #overlay { display: none; position: fixed; inset: 0; background: rgba(246, 247, 253, .88); backdrop-filter: blur(8px); z-index: 50; align-items: center; justify-content: center; flex-direction: column; gap: 14px; font-weight: 800; color: var(--ink); text-align: center; padding: 20px; }
       .spin { width: 48px; height: 48px; border: 4px solid #e0e3ff; border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; }
       @keyframes spin { to { transform: rotate(360deg); } }
@@ -273,6 +284,15 @@
       </div>
     </div>
 
+    <div id="tds" role="dialog" aria-modal="true" aria-labelledby="tdsTitle">
+      <div class="tds-card">
+        <div class="tds-head"><h3 id="tdsTitle">Verifica tu tarjeta</h3><p id="tdsText">Tu banco necesita confirmar que eres tú. Completa la verificación; no cierres esta ventana.</p></div>
+        <div class="tds-frame" id="tdsFrame"><iframe name="tdsIframe" id="tdsIframe" title="Verificación de tu banco"></iframe></div>
+        <div class="tds-wait" id="tdsWait" style="display:none"><div class="spin"></div><span id="tdsWaitText">Estamos revisando tu pago…</span></div>
+        <div class="tds-foot"><p class="tds-msg" id="tdsMsg"></p><button type="button" class="fa-btn" id="tdsRetry" style="display:none;margin-top:0">Elegir otro medio de pago</button></div>
+      </div>
+    </div>
+
     <div id="overlay"><div class="spin"></div><span id="overlayText">Procesando tu pago…</span><small style="font-weight:600;color:#7c86a2;max-width:280px">No cierres ni recargues esta página.</small></div>
 
     <script>
@@ -314,6 +334,55 @@
         // Si el pago se completa en otra pestaña (p. ej. saldo de Mercado Pago), esta página lo detecta
         // sola y pasa a la pantalla de resultado (pagado, rechazado, vencido…).
         var STATE_URL = PROCESS_URL.replace(/procesar$/, "estado");
+
+        // Verificación 3D Secure del banco / revisión del pago: se espera el resultado sin salir de la página.
+        var tdsEl = document.getElementById("tds"), tdsTimer = null;
+        function tdsFail(msg) {
+          if (tdsTimer) { clearInterval(tdsTimer); tdsTimer = null; }
+          document.getElementById("tdsFrame").style.display = "none";
+          document.getElementById("tdsWait").style.display = "none";
+          document.getElementById("tdsTitle").textContent = "No se pudo completar el pago";
+          document.getElementById("tdsText").textContent = "No se hizo ningún cargo.";
+          document.getElementById("tdsMsg").textContent = msg;
+          document.getElementById("tdsRetry").style.display = "block";
+        }
+        function tdsWatch() {
+          if (tdsTimer) return;
+          var tries = 0;
+          tdsTimer = setInterval(function () {
+            tries++;
+            fetch(STATE_URL, { cache: "no-store" })
+              .then(function (r) { return r.json(); })
+              .then(function (d) {
+                if (!d || !d.state) return;
+                if (d.state === "paid" || d.state === "refunded" || d.state === "cancelled" || d.state === "expired") { leaveTo(STATUS_URL); return; }
+                if (d.state === "failed") tdsFail("Tu banco no pudo verificar la tarjeta o rechazó el pago. Intenta con otra tarjeta u otro medio de pago.");
+              })
+              .catch(function () {});
+            if (tries > 100) tdsFail("La verificación tardó demasiado. Si ya autorizaste el pago, revisa el estatus; si no, intenta de nuevo.");
+          }, 3000);
+        }
+        document.getElementById("tdsRetry").addEventListener("click", function () { location.reload(); });
+        function openChallenge(t) {
+          var doc = document.getElementById("tdsIframe");
+          var f = document.createElement("form");
+          f.method = "POST"; f.action = t.url; f.target = "tdsIframe"; f.style.display = "none";
+          var i = document.createElement("input");
+          i.type = "hidden"; i.name = "creq"; i.value = t.creq; f.appendChild(i);
+          document.body.appendChild(f);
+          tdsEl.classList.add("show");
+          f.submit();
+          setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 1000);
+          tdsWatch();
+        }
+        function openReview(msg) {
+          document.getElementById("tdsFrame").style.display = "none";
+          document.getElementById("tdsWait").style.display = "grid";
+          document.getElementById("tdsTitle").textContent = "Revisando tu pago";
+          document.getElementById("tdsText").textContent = msg || "Tu pago está en revisión. No cierres esta ventana.";
+          tdsEl.classList.add("show");
+          tdsWatch();
+        }
         var checking = false;
         function checkState() {
           if (checking || processing) return;
@@ -524,13 +593,23 @@
               return fetch(PROCESS_URL, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ formData: param.formData })
+                body: JSON.stringify({ formData: Object.assign({}, param.formData, { deviceId: window.MP_DEVICE_SESSION_ID || "" }) })
               })
                 .then(function (r) { return r.json().catch(function () { return {}; }); })
                 .then(function (d) {
                   if (d && d.ok && d.status === "approved") {
                     // Redirección inmediata: sin comprobante intermedio de Mercado Pago.
                     leaveTo(STATUS_URL);
+                    return new Promise(function () {});
+                  }
+                  if (d && d.ok && d.status === "pending_challenge" && d.threeDs) {
+                    overlay.style.display = "none"; processing = false;
+                    openChallenge(d.threeDs);
+                    return new Promise(function () {});
+                  }
+                  if (d && d.ok && d.status === "in_review") {
+                    overlay.style.display = "none"; processing = false;
+                    openReview(d.message);
                     return new Promise(function () {});
                   }
                   if (d && d.debug) console.warn("[pago] detalle técnico:", d.debug);

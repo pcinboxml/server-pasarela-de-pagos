@@ -222,6 +222,7 @@ export const posPagoProcesar = async (req: Request, res: Response) => {
       ok: result.ok,
       status: result.status,
       message: result.message,
+      ...(result.threeDs ? { threeDs: result.threeDs } : {}),
       ...(result.debug ? { debug: result.debug } : {}),
     });
   } catch (error: any) {

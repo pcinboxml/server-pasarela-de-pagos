@@ -1,6 +1,10 @@
 import axios from "axios";
 import crypto from "crypto";
-import { schedulePosNotifyRetry, type PosNotifyJob } from "./posNotify.service";
+import {
+  notifyPosDispute,
+  schedulePosNotifyRetry,
+  type PosNotifyJob,
+} from "./posNotify.service";
 import { computePosLinkExpiry } from "../constants/posLink.constants";
 import {
   getPasarelaPublicBaseUrl,
@@ -244,7 +248,41 @@ export type EmbeddedPayResult = {
   httpStatus: number;
   /** Solo fuera de producción: causa técnica para depurar. */
   debug?: string;
+  /** Reto 3D Secure: el banco pide verificar al titular (se muestra en un iframe). */
+  threeDs?: { url: string; creq: string };
 };
+
+/**
+ * 3D Secure: el banco verifica al titular y el contracargo por "desconocí la compra" pasa a ser
+ * responsabilidad del emisor. `optional` (por omisión) deja que Mercado Pago/el banco decidan;
+ * `mandatory` lo exige siempre; `off` lo desactiva. Con 3DS no puede usarse binary_mode.
+ */
+function threeDsMode(): "optional" | "mandatory" | "off" {
+  const v = String(process.env.MP_3DS_MODE || "optional").trim().toLowerCase();
+  return v === "mandatory" || v === "off" ? v : "optional";
+}
+
+/** Datos del pedido que Mercado Pago usa para su análisis de fraude y mejorar la aprobación. */
+function fraudContext(row: any): Record<string, unknown> {
+  const raw = Array.isArray(row?.products) ? (row.products as any[]) : [];
+  const items = raw
+    .slice(0, 20)
+    .map((p, i) => ({
+      id: String(p?.idProduct ?? p?.id ?? i + 1).slice(0, 50),
+      title: String(p?.name ?? "Producto").slice(0, 100),
+      quantity: Math.max(1, Math.floor(Number(p?.quantity) || 1)),
+      unit_price: round2(Number(p?.price) || 0),
+    }))
+    .filter((it) => it.unit_price > 0);
+  const first = String(row?.name || "").trim().slice(0, 60);
+  const last = String(row?.lastname || "").trim().slice(0, 60);
+  return {
+    ...(items.length ? { items } : {}),
+    ...(first || last
+      ? { payer: { ...(first ? { first_name: first } : {}), ...(last ? { last_name: last } : {}) } }
+      : {}),
+  };
+}
 
 /**
  * Cobra el link con los datos tokenizados del Payment Brick.
@@ -318,6 +356,8 @@ async function chargeWithBrickData(
   }
 
   try {
+    const mode3ds = threeDsMode();
+    const deviceId = String(formData?.deviceId || "").trim().slice(0, 200);
     const payment: any = await new Payment(sdkMp).create({
       body: {
         transaction_amount: round2(Number(row.monto)),
@@ -344,13 +384,19 @@ async function chargeWithBrickData(
           id_link_pago: Number(row.idLinkPago),
         },
         ...mpNotificationUrl(),
-        binary_mode: true,
+        additional_info: fraudContext(row),
+        // Con 3DS el pago puede quedar pendiente del reto del banco: no admite binary_mode.
+        ...(mode3ds === "off"
+          ? { binary_mode: true }
+          : { three_d_secure_mode: mode3ds, binary_mode: false }),
       },
       requestOptions: {
         idempotencyKey: crypto
           .createHash("sha256")
           .update(`${referencia}:${token}`)
           .digest("hex"),
+        // Identificador del dispositivo (SDK JS de MP): mejora la detección de fraude.
+        ...(deviceId ? { meliSessionId: deviceId } : {}),
       },
     });
 
@@ -363,6 +409,30 @@ async function chargeWithBrickData(
 
     if (payment.status === "approved") {
       return { ok: true, status: "approved", httpStatus: 200 };
+    }
+    // El banco pide verificar al titular (3D Secure): la página abre el reto en un iframe.
+    const tds = payment.three_ds_info;
+    if (
+      payment.status === "pending" &&
+      payment.status_detail === "pending_challenge" &&
+      tds?.external_resource_url &&
+      tds?.creq
+    ) {
+      return {
+        ok: true,
+        status: "pending_challenge",
+        httpStatus: 200,
+        threeDs: { url: String(tds.external_resource_url), creq: String(tds.creq) },
+      };
+    }
+    // En revisión del banco/antifraude: se confirmará solo (la página consulta el estado).
+    if (payment.status === "in_process" || payment.status === "pending") {
+      return {
+        ok: true,
+        status: "in_review",
+        httpStatus: 200,
+        message: "Tu pago está en revisión. Te avisaremos en cuanto se confirme.",
+      };
     }
     return {
       ok: false,
@@ -439,6 +509,18 @@ export async function handleMercadoPagoLinkPayment(
     return;
   }
 
+  // Disputa abierta por el titular (aún no es contracargo): se avisa al POS para que lo marque.
+  if (respPayment?.status === "in_mediation") {
+    await notifyPosDispute({
+      idLinkPago: Number(link.idLinkPago),
+      linkReferencia: String(link.referencia),
+      provider: "mercadopago",
+      paymentId,
+      kind: "dispute",
+    });
+    return;
+  }
+
   const status = mapMpStatusToLinkStatus(respPayment?.status);
   if (!status) return;
 
@@ -496,6 +578,17 @@ export async function handleMercadoPagoLinkPayment(
       updatedAt: new Date(),
     },
   });
+
+  // Contracargo confirmado: el POS marca la venta y deja el aviso visible para el admin.
+  if (status === "charged_back" && link.status !== "charged_back") {
+    await notifyPosDispute({
+      idLinkPago: Number(link.idLinkPago),
+      linkReferencia: String(link.referencia),
+      provider: "mercadopago",
+      paymentId,
+      kind: "chargeback",
+    });
+  }
 
   if (status !== "paid") return;
 

@@ -22,6 +22,8 @@ export type PosNotifyJob = {
   /** Id del cobro en el proveedor (para poder reembolsar si hace falta). */
   paymentId: string;
   paymentDetail: string | null;
+  /** Por omisión es el aviso de pago; "chargeback"/"dispute" avisan de un contracargo o disputa. */
+  kind?: "chargeback" | "dispute";
 };
 
 /** Error reintentable: pcinbox-server no respondió o falló (5xx). */
@@ -51,6 +53,37 @@ export async function deliverPosCompletion(job: PosNotifyJob): Promise<void> {
     console.warn(
       "[pos-notify] Falta API_URL_PCINBOX_SERVER o POS_INTERNAL_SECRET; no se avisa al POS",
     );
+    return;
+  }
+
+  // Contracargo / disputa: el POS lo registra y lo marca en la venta (idempotente por pago).
+  if (job.kind) {
+    let r;
+    try {
+      r = await axios.post(
+        `${base}/pos/internal/chargeback`,
+        {
+          idLinkPago: job.idLinkPago,
+          linkReferencia: job.linkReferencia,
+          provider: job.provider,
+          paymentId: job.paymentId,
+          kind: job.kind,
+        },
+        {
+          headers: { "X-POS-Internal-Secret": secret },
+          timeout: 20000,
+          validateStatus: () => true,
+        },
+      );
+    } catch {
+      throw new PosNotifyRetry("No se pudo conectar con pcinbox-server");
+    }
+    if (r.status >= 500) throw new PosNotifyRetry(`pcinbox-server respondió ${r.status}`);
+    if (r.status >= 400 && r.status !== 404) {
+      console.error("[pos-notify] contracargo no aceptado por el POS", r.status, job.linkReferencia);
+    } else {
+      console.warn(`[pos-notify] ${job.kind} registrado en el POS`, job.linkReferencia);
+    }
     return;
   }
 
@@ -129,7 +162,7 @@ export async function schedulePosNotifyRetry(job: PosNotifyJob): Promise<void> {
     try {
       await queue.add("notify", job, {
         // BullMQ: el jobId no puede contener ":"
-        jobId: `pos-notify-${job.linkReferencia}-${job.paymentId}`.replace(
+        jobId: `pos-notify-${job.kind || "pay"}-${job.linkReferencia}-${job.paymentId}`.replace(
           /[^A-Za-z0-9_-]/g,
           "_",
         ),
@@ -162,4 +195,16 @@ export async function schedulePosNotifyRetry(job: PosNotifyJob): Promise<void> {
     timer.unref?.();
   };
   attempt(0);
+}
+
+/** Avisa al POS de un contracargo/disputa; si falla, se reintenta (cola o memoria). */
+export async function notifyPosDispute(
+  job: Omit<PosNotifyJob, "paymentDetail"> & { kind: "chargeback" | "dispute" },
+): Promise<void> {
+  const full: PosNotifyJob = { ...job, paymentDetail: null };
+  try {
+    await deliverPosCompletion(full);
+  } catch {
+    await schedulePosNotifyRetry(full);
+  }
 }
