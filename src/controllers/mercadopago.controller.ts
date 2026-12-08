@@ -25,6 +25,7 @@ import { buildMercadoPagoClientReturnUrl } from "../utils/mercadopago.helpers";
 import { isRetryableWebhookError } from "../utils/webhookRetry.util";
 import CustomRequestI from "../interface/customrequest.interface";
 import axios from "axios";
+import { createMercadoPagoPosLink } from "../services/mercadopagoPosLink.service";
 
 function resolveAuthenticatedUserId(req: CustomRequestI, bodyUserId: unknown): number | null {
   const authUserId = Number(req.idUser);
@@ -474,6 +475,48 @@ export const getPaymentInstallments = async (req: Request, res: Response) => {
       ok: false,
       message: "Error al consultar meses sin intereses",
       error: error.message,
+    });
+  }
+};
+
+/** Link de pago Mercado Pago para el POS. Solo servidor-a-servidor (X-POS-Internal-Secret). */
+export const linkPayPosMercadoPago = async (req: Request, res: Response) => {
+  try {
+    const secret = process.env.POS_INTERNAL_SECRET?.trim();
+    const provided = String(req.headers["x-pos-internal-secret"] || "").trim();
+    if (
+      !secret ||
+      provided.length !== secret.length ||
+      !crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(secret))
+    ) {
+      return res.status(403).json({ ok: false, message: "No autorizado" });
+    }
+
+    const { name, lastname, email, phone, monto, products, referenciaPos } =
+      req.body || {};
+    const data = await createMercadoPagoPosLink({
+      name,
+      lastname,
+      email,
+      phone,
+      monto: Number(monto),
+      products,
+      referenciaPos,
+    });
+    return res.status(200).json({
+      ok: true,
+      link: data.link,
+      referencia: data.referencia,
+      idLinkPago: data.idLinkPago,
+      expiredAt: data.expiredAt,
+    });
+  } catch (error: any) {
+    return res.status(500).json({
+      ok: false,
+      message:
+        error?.cause?.message ||
+        error?.message ||
+        "No se pudo generar el link de pago",
     });
   }
 };

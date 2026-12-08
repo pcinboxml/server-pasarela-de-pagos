@@ -1,0 +1,679 @@
+<%
+  const js = (x) => JSON.stringify(x).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+  const money = (n) => "$" + Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const PAGE = 3;
+  const units = view.items.reduce(function (n, it) { return n + it.quantity; }, 0);
+%>
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#f6f7fd" />
+    <title>Pagar · PCinBOX</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <script src="https://sdk.mercadopago.com/js/v2"></script>
+    <style>
+      *, *::before, *::after { box-sizing: border-box; }
+      body, h1, h2, p, figure { margin: 0; }
+      :root {
+        --ink: #1e1b4b; --text: #2f3b57; --muted: #5d6788; --line: #c3cbe8;
+        --brand: #5b5bf0; --brand-2: #7c6cf6; --sky: #38bdf8; --mint: #10b981; --rose: #f43f5e; --amber: #f59e0b;
+        --card: #e3e7f8;
+      }
+      html { -webkit-text-size-adjust: 100%; }
+      body {
+        font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+        color: var(--text); min-height: 100vh; padding-bottom: 48px; -webkit-font-smoothing: antialiased;
+        background:
+          radial-gradient(640px 380px at 6% 2%, rgba(124, 108, 246, .20), transparent 65%),
+          radial-gradient(560px 360px at 96% 6%, rgba(56, 189, 248, .20), transparent 62%),
+          radial-gradient(520px 420px at 60% 108%, rgba(244, 114, 182, .14), transparent 60%),
+          #cfd6ee;
+      }
+      .top { max-width: 1080px; margin: 0 auto; padding: 24px 22px 4px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .brand { display: inline-flex; align-items: center; text-decoration: none; cursor: default; }
+      .brand img { display: block; height: 40px; width: auto; max-width: 200px; object-fit: contain; }
+      .secure { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; color: #047857; background: rgba(236, 253, 245, .9); border: 1px solid #bbf7d0; padding: 7px 13px; border-radius: 999px; }
+      .secure svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+      .wrap { max-width: 1080px; margin: 18px auto 0; padding: 0 22px; display: grid; grid-template-columns: 390px minmax(0, 1fr); gap: 24px; align-items: start; }
+
+      /* Resumen */
+      .summary { position: sticky; top: 20px; background: var(--card); border: 1px solid #b9c3e6; border-radius: 28px; box-shadow: 0 30px 60px -34px rgba(67, 56, 202, .38), 0 2px 0 rgba(255, 255, 255, .9) inset; overflow: hidden; }
+      .s-head { padding: 28px 28px 22px; background: linear-gradient(150deg, #d5dbfb 0%, #cdeafb 60%, #e3d8fb 100%); position: relative; }
+      .s-head::after { content: ""; position: absolute; width: 190px; height: 190px; right: -60px; top: -70px; border-radius: 50%; background: radial-gradient(circle, rgba(124, 108, 246, .22), transparent 70%); }
+      .chip { position: relative; display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--brand); background: #fff; border: 1px solid #e0e3ff; padding: 5px 11px; border-radius: 999px; box-shadow: 0 6px 14px -8px rgba(91, 91, 240, .5); }
+      .s-label { position: relative; margin-top: 20px; font-size: 13px; font-weight: 600; color: var(--muted); }
+      .s-amount { position: relative; margin-top: 4px; font-size: 42px; line-height: 1.08; font-weight: 800; letter-spacing: -.03em; color: var(--ink); }
+      .s-amount b { background: linear-gradient(120deg, #4338ca, #6d5ef0 55%, #0ea5e9); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 800; }
+      .s-amount small { font-size: 14px; font-weight: 700; margin-left: 6px; color: var(--muted); letter-spacing: 0; }
+
+      .timer { margin: 0 20px; transform: translateY(-14px); padding: 13px 16px; border-radius: 18px; background: #fff; border: 1px solid var(--line); box-shadow: 0 14px 28px -20px rgba(67, 56, 202, .45); }
+      .timer-row { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+      .timer-row b { display: inline-flex; align-items: center; gap: 6px; font-size: 17px; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+      .timer-row b::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 4px rgba(16, 185, 129, .18); }
+      .bar { height: 6px; border-radius: 999px; background: #eef0fb; overflow: hidden; margin-top: 10px; }
+      .bar i { display: block; height: 100%; width: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--sky), var(--brand-2)); transition: width .5s linear; }
+      .timer.low .bar i { background: linear-gradient(90deg, #fbbf24, var(--rose)); }
+      .timer.low b::before { background: var(--rose); box-shadow: 0 0 0 4px rgba(244, 63, 94, .18); }
+
+      .s-items { padding: 4px 22px 4px; }
+      .s-items-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 0 10px; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+      .s-items-head span { font-size: 12px; letter-spacing: 0; text-transform: none; font-weight: 700; color: var(--brand); background: #f0f0ff; border-radius: 999px; padding: 3px 11px; }
+      .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0 8px; border-top: 1px solid #c9d0ea; font-size: 12px; color: var(--muted); font-weight: 600; }
+      .pager button { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; color: var(--brand); transition: background .15s; }
+      .pager button:hover:not(:disabled) { background: #f0f0ff; }
+      .pager button:disabled { opacity: .4; cursor: default; }
+      .s-total { margin: 6px 20px 22px; padding: 15px 18px; display: flex; justify-content: space-between; align-items: center; border-radius: 18px; background: linear-gradient(135deg, #d3d9f5, #c9e7fa); font-weight: 700; color: var(--ink); }
+      .s-total span:last-child { font-size: 18px; font-weight: 800; }
+
+      /* Pago */
+      .pay { background: var(--card); border: 1px solid #b9c3e6; border-radius: 28px; box-shadow: 0 30px 60px -36px rgba(30, 27, 75, .35); overflow: hidden; }
+      .pay-head { padding: 28px 32px 20px; }
+      .steps { display: flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 700; color: #5d6788; margin-bottom: 18px; flex-wrap: wrap; }
+      .steps span { display: inline-flex; align-items: center; gap: 8px; }
+      .steps b { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11.5px; background: #d3d9f2; color: #6b7599; }
+      .steps .on { color: var(--ink); }
+      .steps .on b { background: linear-gradient(135deg, var(--sky), var(--brand-2)); color: #fff; box-shadow: 0 8px 16px -8px rgba(91, 91, 240, .7); }
+      .steps em { flex: 0 0 26px; height: 2px; background: #e9ecf6; border-radius: 2px; }
+      .pay-head h1 { font-size: 26px; font-weight: 800; letter-spacing: -.025em; color: var(--ink); }
+      .pay-head p { margin-top: 6px; font-size: 14.5px; line-height: 1.5; color: var(--muted); }
+      .methods { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+      .methods span { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; }
+      .methods i { width: 8px; height: 8px; border-radius: 50%; }
+      .pay-body { padding: 4px 32px 6px; }
+      .brick-box { background: #fff; border: 1px solid var(--line); border-radius: 22px; padding: 22px; box-shadow: 0 18px 36px -30px rgba(30, 27, 75, .5); }
+      #error { display: none; background: #fff1f2; border: 1px solid #fecdd3; color: #9f1239; border-radius: 14px; padding: 13px 15px; font-size: 14px; margin-bottom: 16px; line-height: 1.45; font-weight: 600; }
+      #loading { display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--muted); font-size: 13.5px; font-weight: 600; padding: 6px 0 2px; }
+      .skel { width: 100%; display: grid; gap: 12px; }
+      .skel i { display: block; height: 56px; border-radius: 16px; background: linear-gradient(90deg, #f3f4fc 25%, #e9ecf9 37%, #f3f4fc 63%); background-size: 400% 100%; animation: shimmer 1.3s ease infinite; }
+      @keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+      .one-pay { position: relative; display: flex; align-items: center; gap: 14px; margin: 0 0 16px; padding: 16px 16px 16px 18px; border-radius: 18px; overflow: hidden;
+        background: linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #818cf8 100%); box-shadow: 0 18px 32px -18px rgba(79, 70, 229, .85); color: #fff; }
+      .one-pay::after { content: ""; position: absolute; right: -28px; top: -34px; width: 120px; height: 120px; border-radius: 50%; background: rgba(255, 255, 255, .12); pointer-events: none; }
+      .one-pay i { flex: none; width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center; background: rgba(255, 255, 255, .95); box-shadow: 0 10px 18px -10px rgba(30, 27, 75, .6); }
+      .one-pay svg { width: 24px; height: 24px; stroke: #4f46e5; fill: none; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+      .one-pay .op-txt { position: relative; min-width: 0; }
+      .one-pay b { display: block; font-size: 16px; font-weight: 800; line-height: 1.25; letter-spacing: -.01em; color: #fff; }
+      .one-pay span { display: block; margin-top: 3px; font-size: 13px; font-weight: 600; line-height: 1.4; color: rgba(255, 255, 255, .92); }
+      .one-pay em { position: relative; flex: none; margin-left: auto; align-self: flex-start; font-style: normal; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; padding: 5px 10px; border-radius: 999px; background: #fff; color: #4338ca; }
+      @media (max-width: 520px) { .one-pay { padding: 14px; gap: 12px; } .one-pay b { font-size: 15px; } .one-pay em { display: none; } }
+      .trust { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 20px 32px 8px; }
+      .trust div { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; font-size: 12px; line-height: 1.4; color: var(--muted); font-weight: 600; padding: 14px 10px; border-radius: 18px; background: #fff; border: 1px solid var(--line); }
+      .trust svg { width: 34px; height: 34px; padding: 8px; border-radius: 12px; stroke-width: 2.1; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .t1 svg { stroke: #059669; background: #ecfdf5; } .t2 svg { stroke: #6d5ef0; background: #f0f0ff; } .t3 svg { stroke: #0284c7; background: #e0f2fe; }
+      .powered { text-align: center; font-size: 12px; color: #5d6788; font-weight: 600; padding: 12px 20px 24px; }
+
+      /* Respuesta inmediata al presionar Pagar (el Brick tarda en tokenizar la tarjeta) */
+      .pay-loading { position: relative; color: transparent !important; pointer-events: none; }
+      .pay-loading * { color: transparent !important; }
+      .pay-loading svg { opacity: 0; }
+      .pay-loading::after { content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 3px solid rgba(255, 255, 255, .45); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
+      #formAlert { display: none; position: fixed; inset: 0; z-index: 60; background: rgba(30, 27, 75, .5); backdrop-filter: blur(5px); align-items: center; justify-content: center; padding: 18px; }
+      #formAlert.show { display: flex; animation: fadeIn .18s ease; }
+      .fa-card { width: 100%; max-width: 400px; max-height: calc(100vh - 36px); overflow-y: auto; background: #fff; border-radius: 26px; padding: 28px 24px 22px; text-align: center; box-shadow: 0 40px 80px -30px rgba(30, 27, 75, .6); animation: popIn .22s ease; }
+      .fa-ico { width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 22px; display: grid; place-items: center; background: linear-gradient(135deg, #fff1f2, #ffe4e6); box-shadow: 0 0 0 7px #fff1f2; }
+      .fa-ico svg { width: 30px; height: 30px; stroke: #e11d48; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+      .fa-card h3 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -.02em; color: var(--ink); }
+      .fa-card p { margin: 8px 0 0; font-size: 14px; line-height: 1.55; color: var(--muted); font-weight: 500; }
+      .fa-card ul { list-style: none; margin: 14px 0 0; padding: 12px 14px; display: grid; gap: 6px; text-align: left; font-size: 13px; font-weight: 600; color: var(--text); background: #f8f9ff; border-radius: 14px; }
+      .fa-card ul li::before { content: "•"; color: var(--brand); font-weight: 900; margin-right: 8px; }
+      .fa-btn { margin-top: 18px; width: 100%; height: 50px; border: 0; border-radius: 15px; font: inherit; font-size: 15px; font-weight: 800; color: #fff; cursor: pointer; background: linear-gradient(135deg, #5b5bf0, #7c6cf6); box-shadow: 0 16px 26px -14px rgba(91, 91, 240, .8); }
+      @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes popIn { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
+      #tds { display: none; position: fixed; inset: 0; z-index: 70; background: rgba(30, 27, 75, .55); backdrop-filter: blur(5px); align-items: center; justify-content: center; padding: 14px; }
+      #tds.show { display: flex; animation: fadeIn .18s ease; }
+      .tds-card { width: 100%; max-width: 520px; max-height: calc(100vh - 28px); display: flex; flex-direction: column; background: #fff; border-radius: 22px; overflow: hidden; box-shadow: 0 40px 80px -30px rgba(30, 27, 75, .6); }
+      .tds-head { padding: 16px 20px 12px; border-bottom: 1px solid #e9ecf6; }
+      .tds-head h3 { margin: 0; font-size: 17px; font-weight: 800; color: var(--ink); }
+      .tds-head p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); font-weight: 500; }
+      .tds-frame { position: relative; flex: 1 1 auto; min-height: 0; background: #f6f7fd; }
+      .tds-load { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; font-size: 13px; font-weight: 700; color: #5d6788; pointer-events: none; }
+      .tds-load .spin { width: 38px; height: 38px; }
+      .tds-load.done { display: none; }
+      .tds-frame iframe { display: block; width: 100%; height: min(560px, 62vh); border: 0; background: #fff; }
+      .tds-wait { display: grid; justify-items: center; gap: 12px; padding: 30px 20px; text-align: center; font-size: 14px; font-weight: 700; color: var(--ink); }
+      .tds-foot { padding: 12px 20px 16px; display: grid; gap: 8px; }
+      .tds-msg { margin: 0; font-size: 13px; font-weight: 700; color: #be123c; text-align: center; }
+      #overlay { display: none; position: fixed; inset: 0; background: rgba(246, 247, 253, .88); backdrop-filter: blur(8px); z-index: 50; align-items: center; justify-content: center; flex-direction: column; gap: 14px; font-weight: 800; color: var(--ink); text-align: center; padding: 20px; }
+      .spin { width: 48px; height: 48px; border: 4px solid #e0e3ff; border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+
+      .chev { display: none; width: 18px; height: 18px; stroke: var(--muted); fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
+      @media (max-width: 920px) {
+        .wrap { grid-template-columns: 1fr; gap: 14px; }
+        .summary { position: relative; top: 0; }
+        .s-items-head { cursor: pointer; }
+        .s-items-head span { margin-left: auto; }
+        .chev { display: block; margin-left: 8px; }
+        .s-items.open .chev { transform: rotate(180deg); }
+        .s-items:not(.open) .it, .s-items:not(.open) .pager { display: none; }
+      }
+      @media (max-width: 540px) {
+        .top { padding: 12px 12px 0; }
+        .brand img { height: 30px; }
+        .secure { font-size: 11px; padding: 5px 10px; }
+        .wrap { padding: 0 10px; margin-top: 10px; }
+        .summary, .pay { border-radius: 22px; }
+        .s-head { padding: 18px 18px 26px; }
+        .s-label { margin-top: 12px; font-size: 12px; }
+        .s-amount { font-size: 32px; }
+        .timer { margin: 0 14px; padding: 10px 14px; border-radius: 16px; }
+        .timer-row b { font-size: 15px; }
+        .s-items { padding: 0 16px 2px; }
+        .s-items-head { padding: 10px 0; font-size: 11.5px; }
+        .s-total { margin: 4px 14px 14px; padding: 12px 16px; border-radius: 16px; }
+        .s-total span:last-child { font-size: 16px; }
+        .pay-head { padding: 18px 16px 12px; }
+        .steps { margin-bottom: 12px; font-size: 11.5px; gap: 6px; }
+        .steps em { flex-basis: 12px; }
+        .pay-head h1 { font-size: 21px; }
+        .pay-head p { font-size: 13px; margin-top: 4px; }
+        .methods { margin-top: 10px; gap: 6px; }
+        .methods span { font-size: 11.5px; padding: 5px 10px; }
+        .pay-body { padding: 2px 10px 4px; }
+        .brick-box { padding: 12px; border-radius: 18px; }
+        .trust { padding: 12px 10px 4px; grid-template-columns: 1fr; gap: 8px; }
+        .trust div { flex-direction: row; text-align: left; padding: 10px 12px; border-radius: 14px; }
+        .trust svg { width: 30px; height: 30px; padding: 7px; }
+        .powered { padding: 8px 16px 16px; }
+      }
+
+      /* ---- Productos: tarjetas modernas ---- */
+      .s-items { background: #d9def3; padding: 4px 12px 6px; }
+      .s-items-head { padding: 10px 10px 8px; }
+      .it { display: flex; align-items: center; gap: 13px; margin-top: 8px; padding: 11px 12px; background: #fff; border: 1px solid #eceffa; border-radius: 18px; box-shadow: 0 10px 20px -16px rgba(67, 56, 202, .5); }
+      .it[hidden] { display: none; }
+      .ico { position: relative; flex: none; width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center; background: linear-gradient(135deg, #eef0ff, #e3f3ff); }
+      .ico svg { width: 22px; height: 22px; stroke: #5b5bf0; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+      .qb { position: absolute; top: -7px; right: -7px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 800; color: #fff; background: linear-gradient(135deg, #5b5bf0, #7c6cf6); border: 2px solid #fff; box-shadow: 0 6px 12px -6px rgba(91, 91, 240, .8); }
+      .n { flex: 1; min-width: 0; display: block; font-size: 13.5px; font-weight: 700; color: var(--ink); line-height: 1.35; }
+      .n .nm { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+      .n small { display: block; margin-top: 3px; font-size: 12px; font-weight: 600; color: var(--muted); }
+      .p { flex: none; font-size: 15px; font-weight: 800; letter-spacing: -.01em; color: var(--ink); white-space: nowrap; }
+      .s-items .pager { margin-top: 8px; }
+      @media (max-width: 540px) {
+        .s-items { padding: 2px 8px 4px; }
+        .it { display: flex; margin-top: 6px; padding: 10px; gap: 11px; border-radius: 16px; }
+        .ico { width: 40px; height: 40px; border-radius: 13px; }
+        .ico svg { width: 19px; height: 19px; }
+        .n { font-size: 13px; }
+        .p { font-size: 14px; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="#" aria-label="PCinBOX" onclick="return false"><img src="https://ik.imagekit.io/pcinboxkit/logos/logo.png?updatedAt=1759534318587" alt="PCinBOX" /></a>
+      <span class="secure">
+        <svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
+        Pago seguro
+      </span>
+    </header>
+
+    <div class="wrap">
+      <aside class="summary" aria-label="Resumen de tu compra">
+        <div class="s-head">
+          <span class="chip"><%= view.folio ? "Venta #" + view.folio : "Tu compra" %></span>
+          <p class="s-label">Total a pagar</p>
+          <p class="s-amount"><b><%= money(view.monto) %></b><small>MXN</small></p>
+        </div>
+
+        <div class="timer" id="timerBox" data-ms="<%= view.remainingMs %>">
+          <div class="timer-row"><span>Este link vence en</span><b id="timer">--:--</b></div>
+          <div class="bar"><i id="timerBar"></i></div>
+        </div>
+
+        <% if (view.items.length) { %>
+          <div class="s-items" id="items" data-page="<%= PAGE %>">
+            <div class="s-items-head" id="itemsToggle" role="button" tabindex="0" aria-expanded="false">Detalle de la compra <span><%= units %> <%= units === 1 ? "artículo" : "artículos" %></span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></div>
+            <% view.items.forEach(function (it, idx) { %>
+              <div class="it" data-i="<%= idx %>"<% if (idx >= PAGE) { %> hidden<% } %>>
+                <span class="ico"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg><em class="qb"><%= it.quantity %></em></span>
+                <span class="n"><span class="nm"><%= it.name %></span><small><%= it.quantity %> × <%= money(it.price) %></small></span>
+                <span class="p"><%= money(it.price * it.quantity) %></span>
+              </div>
+            <% }) %>
+            <% if (view.items.length > PAGE) { %>
+              <div class="pager" id="pager">
+                <button type="button" id="pgPrev">‹ Anterior</button>
+                <span id="pgInfo"></span>
+                <button type="button" id="pgNext">Siguiente ›</button>
+              </div>
+            <% } %>
+          </div>
+        <% } %>
+        <div class="s-total"><span>Total</span><span><%= money(view.monto) %> MXN</span></div>
+      </aside>
+
+      <main class="pay">
+        <div class="pay-head">
+          <div class="steps" aria-hidden="true">
+            <span class="on"><b>1</b> Elige cómo pagar</span><em></em>
+            <span><b>2</b> Confirma</span><em></em>
+            <span><b>3</b> Listo</span>
+          </div>
+          <h1>Paga de forma segura</h1>
+          <p>Con tarjeta de crédito, débito o el saldo de tu cuenta de Mercado Pago.</p>
+          <div class="methods">
+            <span><i style="background:#6d5ef0"></i>Crédito</span>
+            <span><i style="background:#0ea5e9"></i>Débito</span>
+            <span><i style="background:#10b981"></i>Saldo Mercado Pago</span>
+          </div>
+        </div>
+
+        <div class="pay-body">
+          <div id="error" role="alert"></div>
+          <div class="one-pay" role="note">
+            <i aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg></i>
+            <div class="op-txt"><b>Pago en una sola exhibición</b><span>Se cobra completo en un solo pago, sin meses ni intereses.</span></div>
+            <em>1 pago</em>
+          </div>
+          <div class="brick-box">
+            <div id="loading"><div class="skel"><i></i><i></i><i></i></div><span>Preparando tu pago seguro…</span></div>
+            <div id="paymentBrick"></div>
+          </div>
+        </div>
+
+        <div class="trust">
+          <div class="t1"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>Datos cifrados de extremo a extremo</div>
+          <div class="t2"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M3 10h18"/></svg>No guardamos los datos de tu tarjeta</div>
+          <div class="t3"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Confirmación inmediata de tu pago</div>
+        </div>
+        <p class="powered">Procesado por Mercado Pago · PCinBOX</p>
+      </main>
+    </div>
+
+    <div id="formAlert" role="alertdialog" aria-modal="true" aria-labelledby="faTitle">
+      <div class="fa-card">
+        <div class="fa-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.6v.1"/></svg></div>
+        <h3 id="faTitle">Faltan datos por completar</h3>
+        <p>Para poder cobrar necesitamos que revises la información de tu pago.</p>
+        <ul>
+          <li>Número de tarjeta</li>
+          <li>Fecha de vencimiento y código de seguridad</li>
+          <li>Nombre del titular y correo electrónico</li>
+        </ul>
+        <button type="button" class="fa-btn" id="faClose">Revisar mis datos</button>
+      </div>
+    </div>
+
+    <div id="tds" role="dialog" aria-modal="true" aria-labelledby="tdsTitle">
+      <div class="tds-card">
+        <div class="tds-head"><h3 id="tdsTitle">Verifica tu tarjeta</h3><p id="tdsText">Tu banco necesita confirmar que eres tú. Completa la verificación; no cierres esta ventana.</p></div>
+        <div class="tds-frame" id="tdsFrame"><div class="tds-load" id="tdsLoad"><div class="spin"></div><span>Conectando con tu banco…</span></div><iframe name="tdsIframe" id="tdsIframe" title="Verificación de tu banco"></iframe></div>
+        <div class="tds-wait" id="tdsWait" style="display:none"><div class="spin"></div><span id="tdsWaitText">Estamos revisando tu pago…</span></div>
+        <div class="tds-foot"><p class="tds-msg" id="tdsMsg"></p><button type="button" class="fa-btn" id="tdsRetry" style="display:none;margin-top:0">Elegir otro medio de pago</button></div>
+      </div>
+    </div>
+
+    <div id="overlay"><div class="spin"></div><span id="overlayText">Procesando tu pago…</span><small style="font-weight:600;color:#7c86a2;max-width:280px">No cierres ni recargues esta página.</small></div>
+
+    <script>
+      (function () {
+        var STATUS_URL = <%- js(statusUrl) %>;
+        var PROCESS_URL = location.pathname.replace(/\/pagar\/?$/, "/procesar");
+        var errorBox = document.getElementById("error");
+        var overlay = document.getElementById("overlay");
+        var overlayText = document.getElementById("overlayText");
+
+        // Mientras se procesa el cobro, avisa antes de recargar o salir (evita pagos a medias).
+        var processing = false;
+        function guard(e) { if (processing) { e.preventDefault(); e.returnValue = ""; return ""; } }
+        window.addEventListener("beforeunload", guard);
+        function leaveTo(url) {
+          processing = false;
+          if (overlay.style.display !== "flex") {
+            overlayText.textContent = "Actualizando tu pago…";
+            overlay.style.display = "flex";
+          }
+          location.replace(url);
+        }
+        function showError(msg) {
+          errorBox.textContent = msg;
+          errorBox.style.display = "block";
+          errorBox.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+
+        // Paginación local de productos.
+        var itemsEl = document.getElementById("items");
+        if (itemsEl && document.getElementById("pager")) {
+          var per = Number(itemsEl.getAttribute("data-page")) || 3;
+          var rows = itemsEl.querySelectorAll(".it");
+          var pages = Math.ceil(rows.length / per), cur = 0;
+          var prev = document.getElementById("pgPrev"), next = document.getElementById("pgNext"), info = document.getElementById("pgInfo");
+          var draw = function () {
+            rows.forEach(function (r, i) { r.hidden = Math.floor(i / per) !== cur; });
+            info.textContent = "Página " + (cur + 1) + " de " + pages;
+            prev.disabled = cur === 0; next.disabled = cur === pages - 1;
+          };
+          prev.addEventListener("click", function () { if (cur > 0) { cur--; draw(); } });
+          next.addEventListener("click", function () { if (cur < pages - 1) { cur++; draw(); } });
+          draw();
+        }
+
+        // Si el pago se completa en otra pestaña (p. ej. saldo de Mercado Pago), esta página lo detecta
+        // sola y pasa a la pantalla de resultado (pagado, rechazado, vencido…).
+        var STATE_URL = PROCESS_URL.replace(/procesar$/, "estado");
+
+        // Verificación 3D Secure del banco / revisión del pago: se espera el resultado sin salir de la página.
+        var tdsEl = document.getElementById("tds"), tdsTimer = null;
+        function tdsFail(msg) {
+          if (tdsTimer) { clearInterval(tdsTimer); tdsTimer = null; }
+          document.getElementById("tdsFrame").style.display = "none";
+          document.getElementById("tdsWait").style.display = "none";
+          document.getElementById("tdsTitle").textContent = "No se pudo completar el pago";
+          document.getElementById("tdsText").textContent = "No se hizo ningún cargo.";
+          document.getElementById("tdsMsg").textContent = msg;
+          document.getElementById("tdsRetry").style.display = "block";
+        }
+        function tdsWatch() {
+          if (tdsTimer) return;
+          var tries = 0;
+          tdsTimer = setInterval(function () {
+            tries++;
+            fetch(STATE_URL, { cache: "no-store" })
+              .then(function (r) { return r.json(); })
+              .then(function (d) {
+                if (!d || !d.state) return;
+                if (d.state === "paid" || d.state === "refunded" || d.state === "cancelled" || d.state === "expired") { leaveTo(STATUS_URL); return; }
+                if (d.state === "failed") tdsFail("Tu banco no pudo verificar la tarjeta o rechazó el pago. Intenta con otra tarjeta u otro medio de pago.");
+              })
+              .catch(function () {});
+            if (tries > 100) tdsFail("La verificación tardó demasiado. Si ya autorizaste el pago, revisa el estatus; si no, intenta de nuevo.");
+          }, 3000);
+        }
+        document.getElementById("tdsRetry").addEventListener("click", function () { this.disabled = true; overlayText.textContent = "Cargando…"; overlay.style.display = "flex"; location.reload(); });
+        function openChallenge(t) {
+          var doc = document.getElementById("tdsIframe");
+          var f = document.createElement("form");
+          f.method = "POST"; f.action = t.url; f.target = "tdsIframe"; f.style.display = "none";
+          var i = document.createElement("input");
+          i.type = "hidden"; i.name = "creq"; i.value = t.creq; f.appendChild(i);
+          document.body.appendChild(f);
+          tdsEl.classList.add("show");
+          var tdsLoad = document.getElementById("tdsLoad");
+          tdsLoad.classList.remove("done");
+          doc.onload = function () { tdsLoad.classList.add("done"); };
+          f.submit();
+          setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 1000);
+          tdsWatch();
+        }
+        function openReview(msg) {
+          document.getElementById("tdsFrame").style.display = "none";
+          document.getElementById("tdsWait").style.display = "grid";
+          document.getElementById("tdsTitle").textContent = "Revisando tu pago";
+          document.getElementById("tdsText").textContent = msg || "Tu pago está en revisión. No cierres esta ventana.";
+          tdsEl.classList.add("show");
+          tdsWatch();
+        }
+        var checking = false;
+        function checkState() {
+          if (checking || processing) return;
+          checking = true;
+          fetch(STATE_URL, { cache: "no-store" })
+            .then(function (r) { return r.json(); })
+            .then(function (d) { // "failed" no expulsa: tras un rechazo el cliente puede intentar con otro medio.
+              if (d && d.state && d.state !== "pending" && d.state !== "failed") leaveTo(STATUS_URL); })
+            .catch(function () {})
+            .then(function () { checking = false; });
+        }
+        // Espaciado progresivo (4 s → 8 s → 15 s) y en pausa con la pestaña oculta: menos carga con mucha demanda.
+        var pollStart = Date.now();
+        function pollDelay() {
+          var age = Date.now() - pollStart;
+          return age < 60000 ? 4000 : age < 180000 ? 8000 : 15000;
+        }
+        (function pollLoop() {
+          setTimeout(function () {
+            if (!document.hidden) checkState();
+            pollLoop();
+          }, pollDelay());
+        })();
+        document.addEventListener("visibilitychange", function () { if (!document.hidden) checkState(); });
+        window.addEventListener("focus", checkState);
+
+        var tg = document.getElementById("itemsToggle");
+        if (tg && itemsEl) {
+          var flip = function () { var o = itemsEl.classList.toggle("open"); tg.setAttribute("aria-expanded", o ? "true" : "false"); };
+          tg.addEventListener("click", flip);
+          tg.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+        }
+
+        // Cuenta regresiva (reloj del servidor → tiempo restante); al vencer, la página de estatus lo explica.
+        var box = document.getElementById("timerBox");
+        var timer = document.getElementById("timer");
+        var bar = document.getElementById("timerBar");
+        var startMs = Number(box.getAttribute("data-ms") || 0);
+        var total = Math.max(startMs, 15 * 60 * 1000);
+        var end = performance.now() + startMs;
+        (function tick() {
+          var left = Math.max(0, end - performance.now());
+          var s = Math.ceil(left / 1000);
+          timer.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+          bar.style.width = Math.min(100, (left / total) * 100) + "%";
+          if (left < 60000) box.classList.add("low");
+          if (left <= 0) { leaveTo(STATUS_URL); return; }
+          setTimeout(tick, 500);
+        })();
+
+        // Ajuste de espaciado del formulario de Mercado Pago con estilos en línea. Detecta las
+        // filas por estructura (radios), sin depender de nombres de clases internos del Brick.
+        var brickEl = document.getElementById("paymentBrick");
+        var styling = false;
+        function polishBrick() {
+          if (styling) return;
+          styling = true;
+          try {
+            var radios = brickEl.querySelectorAll('input[type="radio"]');
+            if (radios.length < 2) radios = brickEl.querySelectorAll('[role="radio"]');
+            if (radios.length >= 2) {
+              // Fila = ancestro más alto de la primera opción que aún no contiene a la segunda.
+              var row = radios[0];
+              while (row.parentElement && row.parentElement !== brickEl && !row.parentElement.contains(radios[1])) {
+                row = row.parentElement;
+              }
+              var list = row.parentElement;
+              if (list && list !== brickEl) {
+                list.style.cssText += ";display:flex;flex-direction:column;gap:12px;border:0;box-shadow:none;background:transparent;padding:0;";
+                if (list.previousElementSibling) list.previousElementSibling.style.cssText += ";margin:0 0 14px;font-size:17px;font-weight:700;";
+                Array.prototype.forEach.call(list.children, function (r) {
+                  r.style.cssText += ";display:flex;align-items:center;gap:16px;padding:16px 18px;border:1.5px solid #e9ecf6;border-radius:16px;background:#fff;box-sizing:border-box;margin:0;cursor:pointer;transition:border-color .15s, box-shadow .15s;";
+                });
+              }
+            }
+            var btn = brickEl.querySelector("button");
+            if (btn) {
+              btn.style.cssText += ";width:100%;height:54px;margin-top:20px;border-radius:16px;font-size:16px;font-weight:700;box-shadow:0 14px 26px -14px rgba(91,91,240,.75);";
+              if (btn.parentElement) btn.parentElement.style.cssText += ";margin-top:6px;width:100%;";
+            }
+          } catch (e) {}
+          styling = false;
+        }
+        // Al presionar Pagar: el botón muestra carga al instante. Si el Brick no llama a onSubmit
+        // (p. ej. hay campos con error) se restaura en 3.5 s para que el cliente corrija.
+        var loadingTimer = null;
+        // El aviso de datos incompletos solo se abre si el cliente acaba de presionar Pagar (una vez por clic).
+        var payAttempt = false, attemptTimer = null;
+        function stopBtnLoading() {
+          clearTimeout(loadingTimer);
+          var l = brickEl.querySelector(".pay-loading");
+          if (l) l.classList.remove("pay-loading");
+        }
+        brickEl.addEventListener("click", function (e) {
+          var b = e.target && e.target.closest ? e.target.closest("button") : null;
+          if (!b || b.disabled || processing) return;
+          var all = brickEl.querySelectorAll("button");
+          var main = brickEl.querySelector('button[type="submit"]') || all[all.length - 1];
+          if (b !== main) return;
+          payAttempt = true;
+          clearTimeout(attemptTimer);
+          attemptTimer = setTimeout(function () { payAttempt = false; }, 3000);
+          b.classList.add("pay-loading");
+          clearTimeout(loadingTimer);
+          loadingTimer = setTimeout(function () { if (!processing) stopBtnLoading(); }, 3500);
+        }, true);
+
+        // La alerta de Mercado Pago ("Completa todos los datos…") es casi invisible: se reemplaza por
+        // un aviso propio, bien visible. También se oculta cualquier leyenda de meses sin intereses.
+        var formAlert = document.getElementById("formAlert");
+        var alertOpen = false;
+        function closeFormAlert() {
+          formAlert.classList.remove("show");
+          alertOpen = false;
+          var bad = brickEl.querySelector('[aria-invalid="true"], .error input, input[class*="error"]');
+          var target = bad || brickEl;
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          if (bad && bad.focus) bad.focus({ preventScroll: true });
+        }
+        document.getElementById("faClose").addEventListener("click", closeFormAlert);
+        formAlert.addEventListener("click", function (e) { if (e.target === formAlert) closeFormAlert(); });
+        document.addEventListener("keydown", function (e) { if (e.key === "Escape" && alertOpen) closeFormAlert(); });
+        function hideWrapper(el, text) {
+          var node = el;
+          while (node.parentElement && node.parentElement !== brickEl && node.parentElement.textContent.trim() === text) {
+            node = node.parentElement;
+          }
+          node.style.display = "none";
+        }
+        // Selector de cuotas/meses de Mercado Pago: el cobro siempre es en 1 pago, no hay nada que elegir.
+        function hideInstallments() {
+          var sels = brickEl.querySelectorAll("select, [role='combobox'], [role='listbox']");
+          Array.prototype.forEach.call(sels, function (s) {
+            var txt = (s.textContent || "") + " " + (s.getAttribute("name") || "") + " " + (s.id || "") + " " + (s.getAttribute("aria-label") || "");
+            if (!/cuota|mes(es)?\b|installment|\d+\s*x\s*\$|sin inter/i.test(txt)) return;
+            var node = s;
+            while (node.parentElement && node.parentElement !== brickEl && node.parentElement.querySelectorAll("input, iframe").length === 0 && node.parentElement.querySelectorAll("select, [role='combobox'], [role='listbox']").length === 1) {
+              node = node.parentElement;
+            }
+            node.style.display = "none";
+          });
+        }
+        function catchBrickMessages() {
+          hideInstallments();
+          var all = brickEl.querySelectorAll("*");
+          for (var i = 0; i < all.length; i++) {
+            var el = all[i];
+            if (el.children.length > 0 || el.style.display === "none") continue;
+            var t = (el.textContent || "").trim();
+            if (!t) continue;
+            if (/completa todos los datos/i.test(t)) {
+              hideWrapper(el, t);
+              if (payAttempt && !alertOpen) {
+                payAttempt = false;
+                clearTimeout(attemptTimer);
+                alertOpen = true;
+                stopBtnLoading();
+                formAlert.classList.add("show");
+              }
+            } else if (/cuotas? sin inter|meses sin inter/i.test(t)) {
+              hideWrapper(el, t);
+            }
+          }
+        }
+
+        new MutationObserver(function () { window.requestAnimationFrame(function () { polishBrick(); catchBrickMessages(); }); })
+          .observe(brickEl, { childList: true, subtree: true });
+
+        var mp = new MercadoPago(<%- js(publicKey) %>, { locale: "es-MX" });
+        var initialization = {
+          amount: <%- js(Number(view.monto)) %>,
+          <% if (preferenceId) { %>preferenceId: <%- js(preferenceId) %>,<% } %>
+          payer: { email: <%- js(payerEmail || "") %> }
+        };
+
+        mp.bricks().create("payment", "paymentBrick", {
+          initialization: initialization,
+          customization: {
+            paymentMethods: {
+              creditCard: "all",
+              debitCard: "all",
+              maxInstallments: 1<% if (preferenceId) { %>,
+              mercadoPago: ["wallet_purchase"]<% } %>
+            },
+            visual: {
+              hidePaymentButton: false,
+              style: {
+                theme: "bootstrap",
+                customVariables: {
+                  baseColor: "#5b5bf0",
+                  baseColorFirstVariant: "#4f46e5",
+                  baseColorSecondVariant: "#4338ca",
+                  outlinePrimaryColor: "#5b5bf0",
+                  textPrimaryColor: "#1e1b4b",
+                  textSecondaryColor: "#7c86a2",
+                  formBackgroundColor: "#ffffff",
+                  inputBackgroundColor: "#ffffff",
+                  borderRadiusSmall: "10px",
+                  borderRadiusMedium: "14px",
+                  borderRadiusLarge: "18px",
+                  inputVerticalPadding: "16px",
+                  inputHorizontalPadding: "18px",
+                  formPadding: "4px"
+                }
+              }
+            }
+          },
+          callbacks: {
+            onReady: function () { document.getElementById("loading").style.display = "none"; },
+            onSubmit: function (param) {
+              errorBox.style.display = "none";
+              stopBtnLoading();
+              // Saldo de Mercado Pago: el Brick redirige por su cuenta; se muestra carga mientras tanto.
+              if (param.selectedPaymentMethod === "wallet_purchase") {
+                overlayText.textContent = "Abriendo Mercado Pago…";
+                overlay.style.display = "flex";
+                return Promise.resolve();
+              }
+              overlayText.textContent = "Procesando tu pago…";
+              overlay.style.display = "flex";
+              processing = true;
+              return fetch(PROCESS_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ formData: Object.assign({}, param.formData, { deviceId: window.MP_DEVICE_SESSION_ID || "" }) })
+              })
+                .then(function (r) { return r.json().catch(function () { return {}; }); })
+                .then(function (d) {
+                  if (d && d.ok && d.status === "approved") {
+                    // Redirección inmediata: sin comprobante intermedio de Mercado Pago.
+                    leaveTo(STATUS_URL);
+                    return new Promise(function () {});
+                  }
+                  if (d && d.ok && d.status === "pending_challenge" && d.threeDs) {
+                    overlay.style.display = "none"; processing = false;
+                    openChallenge(d.threeDs);
+                    return new Promise(function () {});
+                  }
+                  if (d && d.ok && d.status === "in_review") {
+                    overlay.style.display = "none"; processing = false;
+                    openReview(d.message);
+                    return new Promise(function () {});
+                  }
+                  if (d && d.debug) console.warn("[pago] detalle técnico:", d.debug);
+                  overlay.style.display = "none";
+                  processing = false;
+                  showError((d && d.message) || "El pago no se pudo procesar. Intenta de nuevo.");
+                  return Promise.reject();
+                })
+                .catch(function (e) {
+                  overlay.style.display = "none";
+                  processing = false;
+                  if (e !== undefined) showError("No pudimos conectar. Revisa tu internet e intenta de nuevo.");
+                  return Promise.reject();
+                });
+            },
+            onError: function () {
+              document.getElementById("loading").style.display = "none";
+              showError("No se pudo cargar el formulario de pago. Recarga la página.");
+            }
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

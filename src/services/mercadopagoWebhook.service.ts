@@ -15,6 +15,10 @@ import {
   shouldProcessWebhookEvent,
 } from "./webhook-dedup.service";
 import { extractCardLast4 } from "../templates/emailTheme";
+import {
+  handleMercadoPagoLinkPayment,
+  MP_LINK_METADATA_KEY,
+} from "./mercadopagoPosLink.service";
 
 type MercadoPagoWebhookEvent = {
   type?: string;
@@ -82,6 +86,12 @@ export async function syncMercadoPagoPaymentById(
 ): Promise<PaymentWebhookResult | null> {
   const payment = new Payment(sdkMp);
   const respPayment = await payment.get({ id: paymentId });
+
+  // Links de pago (POS / admin): no hay `order`, se resuelven contra link_pagos.
+  if ((respPayment?.metadata as any)?.[MP_LINK_METADATA_KEY]) {
+    await handleMercadoPagoLinkPayment(respPayment, paymentId);
+    return null;
+  }
 
   const status = respPayment?.status;
   if (!isMercadoPagoWebhookActionable(status)) {

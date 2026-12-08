@@ -15,12 +15,14 @@ import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
 import { startRetrySupplierOrdersCron } from "./cron/retry-supplier-orders.cron";
+import { startPosLinkStatusCron, stopPosLinkStatusCron } from "./cron/pos-link-status.cron";
 import { closeRedisClient, redisPing } from "./infra/redis/redis.client";
 import {
   attachSocketRedisAdapter,
   closeSocketRedisAdapter,
 } from "./infra/redis/socket-io.adapter";
 import { startPostPaymentWorker } from "./workers/post-payment.worker";
+import { startPosNotifyWorker } from "./workers/pos-notify.worker";
 import { startDeliveryEmailDebounceWorker } from "./workers/delivery-email-debounce.worker";
 import {
   applySecurityBaseline,
@@ -115,6 +117,18 @@ const startServer = async () => {
     `[pasarela] Redis: ${redisOk ? "conectado" : "no disponible (colas/sync en memoria)"}`,
   );
 
+  if (!redisOk && process.env.NODE_ENV === "production") {
+    console.error(
+      "[pasarela] ATENCIÓN: sin Redis en producción. Los candados de cobro y los límites de consulta solo valen por proceso " +
+        "(no con varias instancias) y los avisos al POS se reintentan solo en memoria (se pierden si el proceso se reinicia). " +
+        "Configura REDIS_URL.",
+    );
+    if (process.env.REQUIRE_REDIS === "true") {
+      console.error("[pasarela] REQUIRE_REDIS=true: se detiene el arranque.");
+      process.exit(1);
+    }
+  }
+
   await attachSocketRedisAdapter(io, "pasarela");
 
   server.listen(process.env.PORT, () => {
@@ -126,6 +140,8 @@ const startServer = async () => {
 
   await startPostPaymentWorker();
   await startDeliveryEmailDebounceWorker();
+  await startPosNotifyWorker();
+  startPosLinkStatusCron();
 
   // ⏰ Iniciar el CRON de reintento de proveedores
   // DESACTIVADO TEMPORALMENTE A PETICIÓN DEL USUARIO
@@ -133,10 +149,12 @@ const startServer = async () => {
 };
 
 process.on("SIGTERM", () => {
+  stopPosLinkStatusCron();
   void closeSocketRedisAdapter();
   void closeRedisClient();
 });
 process.on("SIGINT", () => {
+  stopPosLinkStatusCron();
   void closeSocketRedisAdapter();
   void closeRedisClient();
 });
