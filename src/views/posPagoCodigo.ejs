@@ -46,6 +46,15 @@
       }
       button:hover { transform: translateY(-1px); }
       button:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+      button.loading { position: relative; opacity: 1; cursor: progress; color: transparent; transform: none; }
+      button.loading::after { content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 3px solid rgba(255, 255, 255, .45); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .wa.loading { position: relative; color: transparent; pointer-events: none; }
+      #wait { display: none; position: fixed; inset: 0; z-index: 50; align-items: center; justify-content: center; flex-direction: column; gap: 14px; background: rgba(207, 214, 238, .82); backdrop-filter: blur(6px); text-align: center; padding: 20px; font-weight: 800; color: var(--ink); }
+      #wait.show { display: flex; }
+      #wait .sp { width: 44px; height: 44px; border-radius: 50%; border: 4px solid rgba(79, 70, 229, .2); border-top-color: #4f46e5; animation: spin .8s linear infinite; }
+      #wait small { font-weight: 600; color: var(--muted); max-width: 260px; }
+      input:disabled { opacity: .7; cursor: progress; }
       .msg { min-height: 20px; margin-top: 12px; font-size: 13px; font-weight: 700; color: #be123c; }
       .help { margin-top: 22px; padding: 16px; border-radius: 20px; background: rgba(255, 255, 255, .6); border: 1px solid #c3cbe8; text-align: left; }
       .help-row { display: flex; align-items: center; gap: 12px; }
@@ -99,6 +108,8 @@
       </section>
     </main>
 
+    <div id="wait" role="status" aria-live="polite"><div class="sp"></div><span id="waitText">Verificando tu código…</span><small>Un momento, no cierres ni recargues esta página.</small></div>
+
     <script>
       (function () {
         var REF = <%- JSON.stringify(referencia) %>;
@@ -114,11 +125,19 @@
           btn.disabled = busy || input.value.length !== 6;
         }
         input.addEventListener("input", function () { msg.textContent = ""; sync(); });
+        // Al volver con "atrás" el navegador puede restaurar la página con el botón bloqueado.
+        window.addEventListener("pageshow", function (e) {
+          if (e.persisted) { busy = false; btn.classList.remove("loading"); input.disabled = false; document.getElementById("wait").classList.remove("show"); sync(); }
+        });
 
         form.addEventListener("submit", function (e) {
           e.preventDefault();
           if (busy || input.value.length !== 6) return;
-          busy = true; btn.disabled = true; btn.textContent = "Verificando…"; msg.textContent = "";
+          busy = true; btn.disabled = true; btn.classList.add("loading"); input.disabled = true; msg.textContent = "";
+          var wait = document.getElementById("wait");
+          // El aviso a pantalla completa solo aparece si tarda: una respuesta rápida no parpadea.
+          var waitTimer = setTimeout(function () { wait.classList.add("show"); }, 600);
+          var ok = false;
           fetch("/api/v1/views/pos-pago/" + encodeURIComponent(REF) + "/verificar", {
             method: "POST",
             credentials: "same-origin",
@@ -127,13 +146,25 @@
           })
             .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { r: r, j: j }; }); })
             .then(function (x) {
-              if (x.r.ok && x.j.ok) { window.location.reload(); return; }
+              if (x.r.ok && x.j.ok) {
+                ok = true;
+                document.getElementById("waitText").textContent = "Código correcto. Abriendo tu pago…";
+                wait.classList.add("show");
+                window.location.reload();
+                return;
+              }
               msg.textContent = x.j.message || (x.r.status === 429 ? "Demasiados intentos. Intenta más tarde." : "No se pudo verificar. Intenta de nuevo.");
               input.classList.add("bad");
               if (!x.j.locked && x.r.status !== 429) { input.value = ""; input.focus(); }
             })
             .catch(function () { msg.textContent = "Sin conexión. Revisa tu internet e intenta de nuevo."; })
-            .then(function () { busy = false; btn.textContent = "Continuar"; sync(); });
+            .then(function () {
+              clearTimeout(waitTimer);
+              if (ok) return; // la página se está recargando: el botón sigue bloqueado
+              wait.classList.remove("show");
+              busy = false; btn.classList.remove("loading"); input.disabled = false; sync();
+              if (!input.value) input.focus();
+            });
         });
       })();
     </script>

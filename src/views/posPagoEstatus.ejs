@@ -177,6 +177,11 @@
       .btn.copy:hover { background: linear-gradient(135deg, #ebe9ff, #e0f0ff); }
       .btn.copy.done { color: #047857; background: #ecfdf5; border-color: #a7f3d0; }
       .btn { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; text-align: center; padding: 13px 12px; border-radius: 15px; font: inherit; font-size: 14px; font-weight: 700; text-decoration: none; cursor: pointer; border: 1.5px solid var(--bd); background: #fff; color: var(--text); transition: transform .12s ease, box-shadow .15s ease, background .15s; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .btn.is-loading { position: relative; color: transparent !important; pointer-events: none; cursor: progress; }
+      .btn.is-loading svg { opacity: 0; }
+      .btn.is-loading::after { content: ""; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border: 3px solid rgba(79, 70, 229, .25); border-top-color: #4f46e5; border-radius: 50%; animation: spin .7s linear infinite; }
+      .btn.primary.is-loading::after, .btn.wa.is-loading::after { border-color: rgba(255, 255, 255, .45); border-top-color: #fff; }
       .btn:hover { transform: translateY(-1px); box-shadow: 0 12px 22px -16px rgba(30, 27, 75, .55); }
       .btn svg { width: 18px; height: 18px; flex: none; fill: currentColor; }
       .btn.primary { padding: 15px; font-size: 15px; border-color: transparent; color: #fff; background: linear-gradient(135deg, #5b5bf0, #7c6cf6); box-shadow: 0 16px 28px -16px rgba(91, 91, 240, .8); }
@@ -191,6 +196,11 @@
       .spinner { width: 44px; height: 44px; border: 4px solid var(--line); border-top-color: var(--c); border-radius: 50%; animation: spin .9s linear infinite; }
       @keyframes spin { to { transform: rotate(360deg); } }
       .errnote { margin-top: 12px; font-size: 13.5px; font-weight: 600; color: #be123c; background: #fff1f2; border: 1px solid #fecdd3; border-radius: 14px; padding: 11px 14px; }
+      #wait { display: none; position: fixed; inset: 0; z-index: 50; align-items: center; justify-content: center; flex-direction: column; gap: 14px; background: rgba(246, 247, 253, .86); backdrop-filter: blur(6px); text-align: center; padding: 20px; font-weight: 800; color: var(--ink); }
+      #wait.show { display: flex; }
+      #wait .sp { width: 44px; height: 44px; border-radius: 50%; border: 4px solid rgba(79, 70, 229, .2); border-top-color: #4f46e5; animation: spin .8s linear infinite; }
+      .live { display: flex; align-items: center; justify-content: center; gap: 8px; }
+      .live .dot-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(79, 70, 229, .25); border-top-color: #4f46e5; animation: spin .8s linear infinite; flex: none; }
       .live { text-align: center; font-size: 12px; color: #5d6788; font-weight: 600; margin-top: 14px; }
       .foot { text-align: center; font-size: 12px; color: #5d6788; font-weight: 600; padding: 14px 20px 24px; }
 
@@ -393,7 +403,7 @@
 
         <div class="secs">
           <% if (state === "pending") { %>
-            <button class="btn" type="button" onclick="location.reload()">Actualizar estado</button>
+            <button class="btn" type="button" id="refreshBtn">Actualizar estado</button>
           <% } %>
           <% if (state === "paid") { %>
             <button class="btn" type="button" onclick="window.print()">Imprimir / guardar comprobante</button>
@@ -413,9 +423,11 @@
         </div>
       </div>
 
-      <% if (state === "pending") { %><p class="live" id="live">Esta página se actualiza automáticamente.</p><% } %>
+      <% if (state === "pending") { %><p class="live" id="live"><span class="dot-spin" aria-hidden="true"></span>Esta página se actualiza automáticamente.</p><% } %>
       <p class="foot">PCinBOX · Pago seguro</p>
     </main>
+
+    <div id="wait" role="status" aria-live="polite"><div class="sp"></div><span>Actualizando el estado de tu pago…</span></div>
 
     <script>
       (function () {
@@ -450,6 +462,16 @@
             setTimeout(function () { lbl.textContent = "Copiar referencia"; copy.classList.remove("done"); }, 2000);
           });
         }
+        // Botones que cambian de página o recargan: muestran carga y no se pueden pulsar dos veces.
+        function busyBtn(el) { el.classList.add("is-loading"); el.setAttribute("aria-busy", "true"); }
+        Array.prototype.forEach.call(document.querySelectorAll("a.btn.primary[href]"), function (a) {
+          a.addEventListener("click", function () { busyBtn(a); });
+        });
+        var refreshBtn = document.getElementById("refreshBtn");
+        if (refreshBtn) refreshBtn.addEventListener("click", function () { busyBtn(refreshBtn); var w = document.getElementById("wait"); if (w) w.classList.add("show"); location.reload(); });
+        window.addEventListener("pageshow", function (e) {
+          if (e.persisted) Array.prototype.forEach.call(document.querySelectorAll(".btn.is-loading"), function (b) { b.classList.remove("is-loading"); b.removeAttribute("aria-busy"); });
+        });
         <% if (state === "pending") { %>
         var cd = document.getElementById("countdown");
         if (cd) {
@@ -465,7 +487,11 @@
         }
         var guard = function (e) { e.preventDefault(); e.returnValue = ""; return ""; };
         <% if (confirming) { %>window.addEventListener("beforeunload", guard);<% } %>
-        var go = function () { window.removeEventListener("beforeunload", guard); location.replace(location.pathname); };
+        var go = function () {
+          window.removeEventListener("beforeunload", guard);
+          var w = document.getElementById("wait"); if (w) w.classList.add("show");
+          location.replace(location.pathname);
+        };
         var tries = 0;
         var timer = setInterval(function () {
           tries++;

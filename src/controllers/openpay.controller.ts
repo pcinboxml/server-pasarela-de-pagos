@@ -1938,6 +1938,26 @@ const calcularExpiracion = (horas: number) => {
 };
 
 /**
+ * OpenPay solo acepta en la descripción letras, números, espacio y . , - _ @ # (y á é í ó ú ñ).
+ * Cualquier otro carácter (: ; / ( ) ¿ ? ! $ % " etc.) hace que rechace el link, así que se adapta.
+ */
+function sanitizeOpenPayDescription(raw: unknown): string {
+  const input = String(raw ?? "");
+  let out = "";
+  for (const ch of input) {
+    if (/[A-Za-z0-9ÁÉÍÓÚáéíóúÑñ .,_@#-]/.test(ch)) {
+      out += ch;
+    } else if (/[—–]/.test(ch)) {
+      out += "-";
+    } else {
+      const base = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      out += /^[A-Za-z]$/.test(base) ? base : " ";
+    }
+  }
+  return out.replace(/\s+/g, " ").replace(/\s+,/g, ",").trim().slice(0, 250);
+}
+
+/**
  * Link de pago OpenPay para el POS (tarjeta crédito/débito, transferencia y efectivo en tienda,
  * según lo habilitado en el comercio). Solo servidor-a-servidor (X-POS-Internal-Secret).
  * El webhook (order_id "ORD-…") confirma la venta POS vía handleOpenPayLinkPagoWebhook.
@@ -1954,7 +1974,7 @@ export const linkPayPosOpenPay = async (req: Request, res: Response) => {
       return res.status(403).json({ ok: false, message: "No autorizado" });
     }
 
-    const { name, lastname, email, phone, monto, products, referenciaPos } =
+    const { name, lastname, email, phone, monto, products, referenciaPos, notes } =
       req.body || {};
     const amount = Math.round(Number(monto) * 100) / 100;
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -1967,6 +1987,18 @@ export const linkPayPosOpenPay = async (req: Request, res: Response) => {
         .status(400)
         .json({ ok: false, message: "Agrega al menos un producto al link de pago." });
     }
+    // Concepto que ve el cliente en OpenPay: las "Notas de la venta" del POS (máx. 250 caracteres).
+    // Sin notas: concepto descriptivo con la venta y sus productos (p. ej. "Compra PCinBOX venta 22 - 2 x Mouse, 1 x Teclado").
+    const itemsConcept = (products as Array<{ name?: unknown; quantity?: unknown }>)
+      .map((p) => `${Math.max(1, Number(p?.quantity) || 1)} x ${String(p?.name || "").trim()}`)
+      .filter((s) => !/ x $/.test(s))
+      .join(", ");
+    const checkoutConcept =
+      sanitizeOpenPayDescription(notes) ||
+      sanitizeOpenPayDescription(
+        `Compra PCinBOX${referenciaPos ? ` venta ${referenciaPos}` : ""}${itemsConcept ? ` - ${itemsConcept}` : ""}`,
+      ) ||
+      "Compra PCinBOX";
 
     const pasarelaBase = (
       process.env.BASE_URL_PASARELA ||
@@ -2002,7 +2034,7 @@ export const linkPayPosOpenPay = async (req: Request, res: Response) => {
       {
         amount,
         currency: "MXN",
-        description: `Pago POS ${referenciaPos || referencia}`,
+        description: checkoutConcept,
         order_id: referencia,
         send_email: hasEmail,
         customer: {

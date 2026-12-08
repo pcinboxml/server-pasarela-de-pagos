@@ -15,6 +15,7 @@ import path from "path";
 import { webHookMP } from "./controllers/mercadopago.controller";
 import { sendEmailMailer } from "./config/nodemailer";
 import { startRetrySupplierOrdersCron } from "./cron/retry-supplier-orders.cron";
+import { startPosLinkStatusCron, stopPosLinkStatusCron } from "./cron/pos-link-status.cron";
 import { closeRedisClient, redisPing } from "./infra/redis/redis.client";
 import {
   attachSocketRedisAdapter,
@@ -140,6 +141,7 @@ const startServer = async () => {
   await startPostPaymentWorker();
   await startDeliveryEmailDebounceWorker();
   await startPosNotifyWorker();
+  startPosLinkStatusCron();
 
   // ⏰ Iniciar el CRON de reintento de proveedores
   // DESACTIVADO TEMPORALMENTE A PETICIÓN DEL USUARIO
@@ -147,10 +149,12 @@ const startServer = async () => {
 };
 
 process.on("SIGTERM", () => {
+  stopPosLinkStatusCron();
   void closeSocketRedisAdapter();
   void closeRedisClient();
 });
 process.on("SIGINT", () => {
+  stopPosLinkStatusCron();
   void closeSocketRedisAdapter();
   void closeRedisClient();
 });
