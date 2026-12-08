@@ -43,7 +43,8 @@ function resolvePcinboxServerBase(): string {
     /\/$/,
     "",
   );
-  if (configured) return configured;
+  // Las rutas del POS cuelgan de /api/v1: si la variable viene solo con el dominio, se completa.
+  if (configured) return /\/api\/v\d+$/i.test(configured) ? configured : `${configured}/api/v1`;
   if (
     process.env.NODE_ENV === "local" ||
     !process.env.NODE_ENV ||
