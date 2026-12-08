@@ -333,6 +333,18 @@
           }
           location.replace(url);
         }
+        // Saldo de Mercado Pago abre otra pestana: el aviso de carga no debe quedarse fijo.
+        var walletTimer = null;
+        function hideWalletOverlay() {
+          if (walletTimer) { clearTimeout(walletTimer); walletTimer = null; }
+          if (!processing) overlay.style.display = "none";
+        }
+        function walletOverlayGuard() {
+          if (walletTimer) clearTimeout(walletTimer);
+          walletTimer = setTimeout(hideWalletOverlay, 6000);
+        }
+        document.addEventListener("visibilitychange", function () { if (!document.hidden && walletTimer) hideWalletOverlay(); });
+        window.addEventListener("focus", function () { if (walletTimer) hideWalletOverlay(); });
         function showError(msg) {
           errorBox.textContent = msg;
           errorBox.style.display = "block";
@@ -627,6 +639,7 @@
               if (param.selectedPaymentMethod === "wallet_purchase") {
                 overlayText.textContent = "Abriendo Mercado Pago…";
                 overlay.style.display = "flex";
+                walletOverlayGuard();
                 return Promise.resolve();
               }
               overlayText.textContent = "Procesando tu pago…";
