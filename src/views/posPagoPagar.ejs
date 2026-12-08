@@ -530,11 +530,26 @@
           loadingTimer = setTimeout(function () { if (!processing) stopBtnLoading(); }, 3500);
         }, true);
 
+        // Enter en un campo del formulario equivale a presionar Pagar (los campos de tarjeta de MP viven en
+        // iframes seguros: ahi el navegador no deja interceptar teclas, solo aplica a nombre, documento, etc.).
+        brickEl.addEventListener("keydown", function (e) {
+          if (e.key !== "Enter" || e.isComposing || processing) return;
+          var t = e.target;
+          if (!t || t.tagName !== "INPUT" || t.type === "checkbox" || t.type === "radio") return;
+          var all = brickEl.querySelectorAll("button");
+          var main = brickEl.querySelector('button[type="submit"]') || all[all.length - 1];
+          if (!main || main.disabled || main.classList.contains("pay-loading")) return;
+          e.preventDefault();
+          main.click();
+        }, true);
+
         // La alerta de Mercado Pago ("Completa todos los datos…") es casi invisible: se reemplaza por
         // un aviso propio, bien visible. También se oculta cualquier leyenda de meses sin intereses.
         var formAlert = document.getElementById("formAlert");
         var alertOpen = false;
+        var fatalShown = false;
         function closeFormAlert() {
+          if (fatalShown) return;
           formAlert.classList.remove("show");
           alertOpen = false;
           var bad = brickEl.querySelector('[aria-invalid="true"], .error input, input[class*="error"]');
@@ -591,6 +606,21 @@
         new MutationObserver(function () { window.requestAnimationFrame(function () { polishBrick(); catchBrickMessages(); }); })
           .observe(brickEl, { childList: true, subtree: true });
 
+        var brickReady = false;
+        // Error grave al cargar el formulario: aviso grande y claro, con botón para reintentar.
+        function showFatal() {
+          document.getElementById("faTitle").textContent = "No pudimos cargar el formulario de pago";
+          var box = formAlert.querySelector(".fa-card");
+          var p = box.querySelector("p"); if (p) p.textContent = "Puede ser un problema temporal de conexión. Tu pago no se ha cobrado.";
+          var ul = box.querySelector("ul"); if (ul) ul.style.display = "none";
+          var btn = document.getElementById("faClose");
+          btn.textContent = "Recargar página";
+          btn.onclick = function () { btn.disabled = true; btn.textContent = "Recargando…"; location.reload(); };
+          fatalShown = true;
+          formAlert.classList.add("show");
+          alertOpen = false;
+        }
+
         var mp = new MercadoPago(<%- js(publicKey) %>, { locale: "es-MX" });
         var initialization = {
           amount: <%- js(Number(view.monto)) %>,
@@ -631,7 +661,7 @@
             }
           },
           callbacks: {
-            onReady: function () { document.getElementById("loading").style.display = "none"; },
+            onReady: function () { brickReady = true; document.getElementById("loading").style.display = "none"; },
             onSubmit: function (param) {
               errorBox.style.display = "none";
               stopBtnLoading();
@@ -680,9 +710,14 @@
                   return Promise.reject();
                 });
             },
-            onError: function () {
+            onError: function (err) {
+              if (window.console) console.warn("[brick] error", err);
+              var kind = err && (err.type || err.cause);
+              // Errores de un campo (datos incompletos, etc.) ya los muestra el propio formulario.
+              if (brickReady && err && err.type === "non_critical") return;
+              if (brickReady && !/critical|fatal|initialization|create|load/i.test(String(kind || ""))) return;
               document.getElementById("loading").style.display = "none";
-              showError("No se pudo cargar el formulario de pago. Recarga la página.");
+              showFatal();
             }
           }
         });
