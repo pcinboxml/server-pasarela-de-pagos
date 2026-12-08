@@ -251,6 +251,17 @@
         .foot { padding: 10px 16px 16px; }
       }
       @media (max-width: 380px) { .secs { grid-template-columns: 1fr; } }
+      /* Cuenta regresiva destacada */
+      .row.cd-row { align-items: center; padding: 16px 18px; background: linear-gradient(135deg, #fff7e0, #ffe9b8); border-top: 1px solid #f3d38a; border-bottom: 0; border-radius: 0 0 18px 18px; }
+      .cd-row dt { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 800; color: #8a5200; }
+      .cd-row dt svg { width: 22px; height: 22px; flex: none; fill: none; stroke: #c27400; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+      .cd-row dd { margin: 0; font-size: 30px; font-weight: 900; letter-spacing: .02em; font-variant-numeric: tabular-nums; color: #b45309; line-height: 1; }
+      .cd-row.urgent { background: linear-gradient(135deg, #ffe4e4, #ffc9c9); border-top-color: #f3a3a3; animation: cdpulse 1s ease-in-out infinite; }
+      .cd-row.urgent dt { color: #991b1b; }
+      .cd-row.urgent dt svg { stroke: #dc2626; }
+      .cd-row.urgent dd { color: #dc2626; }
+      @keyframes cdpulse { 50% { filter: brightness(1.05); box-shadow: inset 0 0 0 2px rgba(220, 38, 38, .35); } }
+      @media (max-width: 380px) { .cd-row dd { font-size: 26px; } .cd-row dt { font-size: 12.5px; } }
       @media print {
         body { background: #fff; padding: 0; }
         .card { box-shadow: none; max-width: none; border: 0; }
@@ -353,7 +364,7 @@
             <% if (v.payMethodDetail && state !== "failed") { %><div class="row wide"><dt>Detalle del pago</dt><dd><%= v.payMethodDetail %></dd></div><% } %>
             <% if (v.paidAt) { %><div class="row"><dt>Fecha de pago</dt><dd><%= date(v.paidAt) %></dd></div><% } %>
             <% if (v.createdAt && state !== "expired") { %><div class="row"><dt>Generado</dt><dd><%= date(v.createdAt) %></dd></div><% } %>
-            <% if (state === "pending" && v.expiredAt) { %><div class="row"><dt>Vigente hasta</dt><dd><%= date(v.expiredAt) %></dd></div><div class="row"><dt>Tiempo restante</dt><dd id="countdown" data-ms="<%= v.remainingMs %>">--:--</dd></div><% } %>
+            <% if (state === "pending" && v.expiredAt) { %><div class="row"><dt>Vigente hasta</dt><dd><%= date(v.expiredAt) %></dd></div><div class="row cd-row" id="cdRow"><dt><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9.5 3h5"/></svg>Tiempo restante para pagar</dt><dd id="countdown" data-ms="<%= v.remainingMs %>">--:--</dd></div><% } %>
           </dl>
 
           <% if (v.items.length) { %>
@@ -477,6 +488,7 @@
             var left = Math.max(0, end - performance.now());
             var s = Math.ceil(left / 1000);
             cd.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+            var cdRow = document.getElementById("cdRow"); if (cdRow) cdRow.classList.toggle("urgent", s <= 120);
             if (left <= 0) { setTimeout(function () { go(); }, 1500); return; }
             setTimeout(tick, 500);
           };
