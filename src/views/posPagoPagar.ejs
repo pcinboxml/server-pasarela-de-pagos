@@ -573,6 +573,22 @@
           Array.prototype.forEach.call(sels, function (s) {
             var txt = (s.textContent || "") + " " + (s.getAttribute("name") || "") + " " + (s.id || "") + " " + (s.getAttribute("aria-label") || "");
             if (!/cuota|mes(es)?\b|installment|\d+\s*x\s*\$|sin inter/i.test(txt)) return;
+            // Nunca ocultar un selector que el formulario necesita: si queda sin valor, el boton Pagar
+            // se queda deshabilitado y el cliente no ve por que. Solo se oculta un select nativo ya resuelto.
+            if (s.tagName !== "SELECT") return;
+            if (!s.value) {
+              var opt = null;
+              for (var k = 0; k < s.options.length; k++) {
+                if (s.options[k].value && !opt) opt = s.options[k];
+                if (s.options[k].value === "1") { opt = s.options[k]; break; }
+              }
+              if (!opt) return;
+              var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+              setter.call(s, opt.value);
+              s.dispatchEvent(new Event("input", { bubbles: true }));
+              s.dispatchEvent(new Event("change", { bubbles: true }));
+              if (!s.value) return;
+            }
             var node = s;
             while (node.parentElement && node.parentElement !== brickEl && node.parentElement.querySelectorAll("input, iframe").length === 0 && node.parentElement.querySelectorAll("select, [role='combobox'], [role='listbox']").length === 1) {
               node = node.parentElement;
