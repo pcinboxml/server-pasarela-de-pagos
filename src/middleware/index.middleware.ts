@@ -38,7 +38,7 @@ async function resolveIdUserFromToken(
       where: { email: decoded.email },
       select: { idUser: true },
     });
-    return slcUser?.idUser ?? null;
+    return slcUser?.idUser != null ? Number(slcUser.idUser) : null;
   }
 
   return decoded.idUser;

@@ -22,7 +22,7 @@ function parseCookieHeader(
 
 /** Bearer primero; si no, cookie `pcinbox_auth`. */
 export function extractAuthToken(req: {
-  headers: { authorization?: string; cookie?: string };
+  headers: { authorization?: string | undefined; cookie?: string | undefined };
   cookies?: Record<string, string | undefined>;
 }): string | null {
   const authHeader = req.headers.authorization;
