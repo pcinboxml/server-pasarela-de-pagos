@@ -20,13 +20,23 @@ function parseCookieHeader(
   return out;
 }
 
+/**
+ * Los navegadores ya no deben autenticarse con Bearer (el JWT no debe vivir en JavaScript):
+ * con REJECT_BROWSER_BEARER=true se ignora Authorization cuando la petición trae Origin
+ * (solo los navegadores lo envían). Las llamadas servidor-a-servidor y el BFF no lo traen.
+ */
+function bearerAllowed(headers: { origin?: string | undefined }): boolean {
+  if (String(process.env.REJECT_BROWSER_BEARER || "").toLowerCase() !== "true") return true;
+  return !String(headers.origin || "").trim();
+}
+
 /** Bearer primero; si no, cookie `pcinbox_auth`. */
 export function extractAuthToken(req: {
-  headers: { authorization?: string | undefined; cookie?: string | undefined };
+  headers: { authorization?: string | undefined; origin?: string | undefined; cookie?: string | undefined };
   cookies?: Record<string, string | undefined>;
 }): string | null {
   const authHeader = req.headers.authorization;
-  if (authHeader?.startsWith("Bearer ")) {
+  if (authHeader?.startsWith("Bearer ") && bearerAllowed(req.headers)) {
     const bearer = authHeader.slice("Bearer ".length).trim();
     if (
       bearer &&
