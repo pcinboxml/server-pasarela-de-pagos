@@ -7,6 +7,7 @@ import {
   WebhookOpenPay,
   reconcileOpenPayOrder,
   linkPayOnline,
+  linkPayPosOpenPay,
   retryLinkPayOnline,
   changeStatusShipOrdenInvitado,
   linkHtmlOnline,
@@ -53,6 +54,8 @@ router.post("/updateStatusPayByOrden", MiddleAuthRoute, updateStatusPayByOrden);
 
 //Sin Middleware
 router.post("/linkPayOnline", linkPayOnline);
+// Solo servidor-a-servidor (valida X-POS-Internal-Secret)
+router.post("/linkPayPos", linkPayPosOpenPay);
 router.get("/linkHtmlOnline", linkHtmlOnline);
 router.post("/retryLinkPayOnline", retryLinkPayOnline);
 export default router;

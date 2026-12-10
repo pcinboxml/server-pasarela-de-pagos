@@ -1,0 +1,520 @@
+<%
+  const v = view;
+  const state = v ? v.state : "notfound";
+  const confirming = state === "pending" && !(v && v.offlinePending) && (!!returning || ["approved", "success"].includes(hint));
+  const CFG = {
+    paid: {
+      color: "#059669", soft: "#ecfdf5", line: "#a7f3d0", icon: "check",
+      title: "¡Pago recibido!",
+      text: "Confirmamos tu pago. Tu compra quedó registrada en PCinBOX; conserva este comprobante.",
+    },
+    pending: {
+      color: "#d97706", soft: "#fffbeb", line: "#fde68a", icon: "clock",
+      title: confirming ? "Confirmando tu pago…" : "Pago pendiente",
+      text: confirming
+        ? "Recibimos tu pago y lo estamos confirmando. Esta página se actualizará sola."
+        : (v && v.offlinePending
+          ? "Tu pago está por acreditarse. Si pagaste en tienda o por transferencia, puede tardar unas horas; te avisaremos y esta página se actualizará sola."
+          : "Aún no registramos tu pago. Puedes completarlo con el botón de abajo."),
+    },
+    failed: {
+      color: "#e11d48", soft: "#fff1f2", line: "#fecdd3", icon: "cross",
+      title: "No se pudo procesar el pago",
+      text: (v && v.failureReason ? v.failureReason + " " : "Tu pago fue rechazado o no se completó. ") + "No se hizo ningún cargo; puedes intentarlo de nuevo.",
+    },
+    cancelled: v && v.replaced ? {
+      color: "#4f46e5", soft: "#eef2ff", line: "#c7d2fe", icon: "back",
+      title: "Este link ya no es válido",
+      text: "PCinBOX generó un link de pago nuevo para esta compra, por eso este dejó de estar disponible. No se hizo ningún cargo. Usa el link más reciente que te enviaron o escríbenos con tu referencia.",
+    } : v && v.lateCancel === "manual" ? {
+      color: "#b45309", soft: "#fffbeb", line: "#fde68a", icon: "clock",
+      title: "Venta cancelada · tu pago será devuelto",
+      text: "PCinBOX canceló esta venta, pero tu pago ya había llegado. Tu dinero no se pierde: nuestro equipo te lo devolverá. Escríbenos con tu referencia para darle seguimiento.",
+    } : {
+      color: "#64748b", soft: "#f1f5f9", line: "#cbd5e1", icon: "cross",
+      title: "Venta cancelada",
+      text: v && v.cancelledByStore
+        ? "PCinBOX canceló esta venta, por eso el link de pago ya no está disponible. No se hizo ningún cargo. Si aún deseas tu compra, solicita un nuevo link en sucursal."
+        : "Este link de pago fue cancelado y no se hizo ningún cargo. Si aún deseas tu compra, solicita un nuevo link en sucursal.",
+    },
+    expired: {
+      color: "#c2410c", soft: "#fff7ed", line: "#fed7aa", icon: "clock",
+      title: "Tu link de pago venció",
+      text: "Por tu seguridad, los links de pago duran 15 minutos y este ya no está disponible. No se hizo ningún cargo a tu tarjeta ni a tu cuenta.",
+    },
+    refunded: v && v.lateCancel === "refunded" ? {
+      color: "#4f46e5", soft: "#eef2ff", line: "#c7d2fe", icon: "back",
+      title: "Venta cancelada · pago reembolsado",
+      text: "PCinBOX canceló esta venta antes de recibir tu pago, así que te reembolsamos el cargo completo de forma automática. Según tu banco, puede reflejarse en tu cuenta en unos días hábiles. Si tienes dudas, contáctanos con tu referencia.",
+    } : {
+      color: "#4f46e5", soft: "#eef2ff", line: "#c7d2fe", icon: "back",
+      title: "Pago reembolsado",
+      text: "Este pago fue reembolsado o contracargado. El reflejo en tu cuenta depende de tu banco.",
+    },
+    notfound: {
+      color: "#64748b", soft: "#f1f5f9", line: "#cbd5e1", icon: "cross",
+      title: "No encontramos este pago",
+      text: "El link no es válido o ya no existe. Verifica la dirección o solicita uno nuevo en sucursal.",
+    },
+  };
+  const c = CFG[state];
+  const money = (n) => "$" + Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " MXN";
+  const date = (iso) => iso ? new Date(iso).toLocaleString("es-MX", { timeZone: "America/Mexico_City", dateStyle: "long", timeStyle: "short" }) : "";
+  const short = (n) => "$" + Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const time = (iso) => iso ? new Date(iso).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" }) : "";
+  const newLinkTo = String(supportWhatsapp || receiptWhatsapp || "");
+  const canAskNew = (state === "expired" || (state === "cancelled" && v && !v.lateCancel && !v.replaced)) && !!newLinkTo;
+  const newLinkText = v ? [
+    state === "expired" ? "Hola, mi link de pago venció y quiero solicitar uno nuevo." : "Hola, quiero solicitar un nuevo link de pago.",
+    v.folio ? "Venta: #" + v.folio : null,
+    "Referencia: " + v.referencia,
+    v.monto != null ? "Monto: " + money(v.monto) : null,
+  ].filter(function (l) { return l !== null; }).join("\n") : "Hola, quiero solicitar un nuevo link de pago.";
+  const receiptText = v ? [
+    "*Comprobante de pago PCinBOX*",
+    "",
+    v.folio ? "Venta: #" + v.folio : null,
+    "Referencia: " + v.referencia,
+    v.monto != null ? "Monto pagado: " + money(v.monto) : null,
+    v.provider ? "Procesado por: " + v.provider : null,
+    v.payMethodLabel ? "Método de pago: " + v.payMethodLabel : null,
+    v.payMethodDetail ? "Detalle del pago: " + v.payMethodDetail : null,
+    v.paidAt ? "Fecha de pago: " + date(v.paidAt) : null,
+    "Estatus: Pagado",
+    v.items.length ? "" : null,
+    v.items.length ? "Detalle de la compra:" : null,
+  ].concat(v.items.map(function (it) { return "- " + it.quantity + " x " + it.name + " (" + money(it.price * it.quantity) + ")"; })).filter(function (l) { return l !== null; }).join("\n") : "";
+  const waText = v ? `Hola, tengo una duda sobre mi pago${v.folio ? " (venta " + v.folio + ")" : ""}. Referencia: ${v.referencia}` : "Hola, tengo una duda sobre mi pago.";
+%>
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#f6f7fd" />
+    <title><%= c.title %> · PCinBOX</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <style>
+      *, *::before, *::after { box-sizing: border-box; }
+      body, h1, h2, p, dl, dd { margin: 0; }
+      :root { --c: <%= c.color %>; --soft: <%= c.soft %>; --line: <%= c.line %>; --ink: #1e1b4b; --text: #2f3b57; --muted: #5d6788; --bd: #c3cbe8; }
+      body {
+        font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+        color: var(--text); min-height: 100vh; padding: 22px 16px 40px; -webkit-font-smoothing: antialiased;
+        background:
+          radial-gradient(620px 360px at 8% 0%, rgba(124, 108, 246, .16), transparent 65%),
+          radial-gradient(560px 340px at 98% 4%, rgba(56, 189, 248, .16), transparent 62%),
+          radial-gradient(520px 400px at 55% 110%, rgba(244, 114, 182, .12), transparent 60%),
+          #cfd6ee;
+      }
+      .top { max-width: 600px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .brand { display: inline-flex; align-items: center; text-decoration: none; }
+      .brand img { display: block; height: 36px; width: auto; max-width: 180px; object-fit: contain; }
+      .secure { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #047857; background: rgba(236, 253, 245, .9); border: 1px solid #bbf7d0; padding: 6px 12px; border-radius: 999px; }
+      .secure svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+      .card { max-width: 600px; margin: 0 auto; background: #e3e7f8; border: 1px solid #b9c3e6; border-radius: 30px; box-shadow: 0 32px 64px -36px rgba(30, 27, 75, .4); overflow: hidden; }
+
+      /* Hero */
+      .hero { position: relative; text-align: center; padding: 38px 30px 30px; background: linear-gradient(165deg, var(--line) 0%, #e3e7f8 85%); }
+      .hero::before { content: ""; position: absolute; width: 260px; height: 260px; left: 50%; top: -120px; transform: translateX(-50%); border-radius: 50%; background: radial-gradient(circle, var(--line), transparent 68%); opacity: .7; }
+      .icon { position: relative; width: 92px; height: 92px; margin: 0 auto 20px; border-radius: 30px; display: grid; place-items: center; background: #fff; box-shadow: 0 18px 34px -16px var(--c), 0 0 0 8px rgba(255, 255, 255, .6), 0 0 0 9px var(--line); }
+      .icon svg { width: 42px; height: 42px; stroke: var(--c); fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+      .hero h1 { position: relative; font-size: 26px; line-height: 1.2; font-weight: 800; letter-spacing: -.025em; color: var(--ink); }
+      .lead { position: relative; margin: 10px auto 0; max-width: 440px; font-size: 14.5px; line-height: 1.6; color: var(--muted); font-weight: 500; }
+      .pill { position: relative; display: inline-flex; align-items: center; gap: 7px; margin-top: 16px; font-size: 12.5px; font-weight: 700; color: var(--c); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; }
+      .pill svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+      .main { padding: 6px 26px 8px; }
+      .sec { margin-top: 18px; }
+
+      /* Línea de tiempo (vencido) */
+      .timeline { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--bd); border-radius: 20px; padding: 16px 18px; }
+      .tl { text-align: center; }
+      .tl small { display: block; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+      .tl b { display: block; margin-top: 3px; font-size: 20px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+      .tl.end b { color: var(--c); }
+      .tl-mid { display: flex; align-items: center; gap: 6px; color: #b6bdd3; }
+      .tl-mid i { display: block; width: 34px; height: 2px; border-radius: 2px; background: repeating-linear-gradient(90deg, #cfd5e8 0 5px, transparent 5px 9px); }
+      .tl-mid span { font-size: 11px; font-weight: 800; color: var(--c); background: var(--soft); border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
+
+      /* Pasos para uno nuevo */
+      .how { background: linear-gradient(135deg, #d9defa, #cdeafb); border: 1px solid #b4bfe8; border-radius: 20px; padding: 18px; }
+      .how h2 { font-size: 13px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+      .how ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+      .how li { display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 600; color: var(--text); }
+      .how li b { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; color: #fff; background: linear-gradient(135deg, #38bdf8, #7c6cf6); }
+
+      .amount { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #fff; border: 1px solid var(--bd); border-radius: 20px; padding: 16px 20px; }
+      .amount small { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+      .amount strong { font-size: 26px; font-weight: 800; letter-spacing: -.02em; color: var(--ink); }
+      .amount strong em { font-style: normal; font-size: 13px; color: var(--muted); font-weight: 700; margin-left: 4px; }
+
+      dl { background: #fff; border: 1px solid var(--bd); border-radius: 20px; overflow: hidden; }
+      .row { display: flex; justify-content: space-between; gap: 16px; padding: 12px 18px; font-size: 13.5px; border-bottom: 1px solid #dde2f3; }
+      .row:last-child { border-bottom: 0; }
+      dt { color: var(--muted); font-weight: 600; }
+      dd { font-weight: 700; color: var(--ink); text-align: right; word-break: break-all; }
+
+      .items { background: #fff; border: 1px solid var(--bd); border-radius: 20px; overflow: hidden; }
+      .items-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px 8px; }
+      .items-head h2 { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+      .badge { font-size: 12px; font-weight: 700; color: #5b5bf0; background: #f0f0ff; border-radius: 999px; padding: 3px 11px; }
+      .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 18px; border-top: 1px solid #dde2f3; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+      .pager button { border: 1px solid var(--bd); background: #fff; border-radius: 10px; padding: 6px 12px; font: inherit; font-size: 12.5px; font-weight: 700; color: #5b5bf0; cursor: pointer; }
+      .pager button:disabled { opacity: .4; cursor: default; }
+      .total { display: flex; justify-content: space-between; padding: 14px 18px; background: linear-gradient(135deg, #d3d9f5, #c9e7fa); font-weight: 700; color: var(--ink); }
+      .total span:last-child { font-weight: 800; font-size: 16px; }
+
+      /* Acciones */
+      .actions { display: grid; gap: 10px; padding: 18px 26px 6px; }
+      .secs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      .secs > .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+      .btn.copy { color: #4f46e5; background: linear-gradient(135deg, #f3f2ff, #eaf5ff); border-color: #c9ceff; }
+      .btn.copy:hover { background: linear-gradient(135deg, #ebe9ff, #e0f0ff); }
+      .btn.copy.done { color: #047857; background: #ecfdf5; border-color: #a7f3d0; }
+      .btn { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; text-align: center; padding: 13px 12px; border-radius: 15px; font: inherit; font-size: 14px; font-weight: 700; text-decoration: none; cursor: pointer; border: 1.5px solid var(--bd); background: #fff; color: var(--text); transition: transform .12s ease, box-shadow .15s ease, background .15s; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .btn.is-loading { position: relative; color: transparent !important; pointer-events: none; cursor: progress; }
+      .btn.is-loading svg { opacity: 0; }
+      .btn.is-loading::after { content: ""; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border: 3px solid rgba(79, 70, 229, .25); border-top-color: #4f46e5; border-radius: 50%; animation: spin .7s linear infinite; }
+      .btn.primary.is-loading::after, .btn.wa.is-loading::after { border-color: rgba(255, 255, 255, .45); border-top-color: #fff; }
+      .btn:hover { transform: translateY(-1px); box-shadow: 0 12px 22px -16px rgba(30, 27, 75, .55); }
+      .btn svg { width: 18px; height: 18px; flex: none; fill: currentColor; }
+      .btn.primary { padding: 15px; font-size: 15px; border-color: transparent; color: #fff; background: linear-gradient(135deg, #5b5bf0, #7c6cf6); box-shadow: 0 16px 28px -16px rgba(91, 91, 240, .8); }
+      .btn.wa { padding: 15px; font-size: 15px; border-color: transparent; color: #fff; background: linear-gradient(135deg, #16a34a, #22c55e); box-shadow: 0 16px 28px -16px rgba(22, 163, 74, .85); }
+
+      .verify { display: flex; align-items: center; gap: 12px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 18px; padding: 14px 16px; font-size: 13px; line-height: 1.45; }
+      .verify strong { display: block; font-size: 14px; }
+      .verify .mini { flex: none; width: 22px; height: 22px; border: 3px solid #fde68a; border-top-color: #d97706; border-radius: 50%; animation: spin .8s linear infinite; }
+      .vbar { height: 5px; border-radius: 999px; background: #fef3c7; overflow: hidden; margin-top: 10px; }
+      .vbar i { display: block; height: 100%; width: 40%; background: #d97706; border-radius: 999px; animation: slide 1.2s ease-in-out infinite; }
+      @keyframes slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+      .spinner { width: 44px; height: 44px; border: 4px solid var(--line); border-top-color: var(--c); border-radius: 50%; animation: spin .9s linear infinite; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .errnote { margin-top: 12px; font-size: 13.5px; font-weight: 600; color: #be123c; background: #fff1f2; border: 1px solid #fecdd3; border-radius: 14px; padding: 11px 14px; }
+      #wait { display: none; position: fixed; inset: 0; z-index: 50; align-items: center; justify-content: center; flex-direction: column; gap: 14px; background: rgba(246, 247, 253, .86); backdrop-filter: blur(6px); text-align: center; padding: 20px; font-weight: 800; color: var(--ink); }
+      #wait.show { display: flex; }
+      #wait .sp { width: 44px; height: 44px; border-radius: 50%; border: 4px solid rgba(79, 70, 229, .2); border-top-color: #4f46e5; animation: spin .8s linear infinite; }
+      .live { display: flex; align-items: center; justify-content: center; gap: 8px; }
+      .live .dot-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(79, 70, 229, .25); border-top-color: #4f46e5; animation: spin .8s linear infinite; flex: none; }
+      .live { text-align: center; font-size: 12px; color: #5d6788; font-weight: 600; margin-top: 14px; }
+      .foot { text-align: center; font-size: 12px; color: #5d6788; font-weight: 600; padding: 14px 20px 24px; }
+
+      .chev { display: none; width: 18px; height: 18px; stroke: var(--muted); fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
+      @media (max-width: 520px) {
+        body { padding: 10px 8px 22px; }
+        .top { margin-bottom: 10px; }
+        .brand img { height: 30px; }
+        .secure { font-size: 11px; padding: 5px 10px; }
+        .card { border-radius: 22px; }
+        .hero { padding: 22px 16px 18px; }
+        .hero::before { width: 200px; height: 200px; top: -100px; }
+        .icon { width: 64px; height: 64px; border-radius: 22px; margin-bottom: 12px; box-shadow: 0 12px 24px -14px var(--c), 0 0 0 5px rgba(255,255,255,.6), 0 0 0 6px var(--line); }
+        .icon svg { width: 30px; height: 30px; }
+        .spinner { width: 30px; height: 30px; border-width: 3px; }
+        .hero h1 { font-size: 20px; }
+        .lead { font-size: 13.5px; line-height: 1.5; margin-top: 8px; }
+        .pill { margin-top: 12px; font-size: 12px; padding: 6px 12px; }
+        .main { padding: 2px 12px 4px; }
+        .sec { margin-top: 12px; }
+        .actions { padding: 12px 12px 2px; gap: 8px; }
+        .secs { gap: 8px; }
+        .btn { padding: 11px 10px; font-size: 13px; border-radius: 13px; }
+        .btn.primary, .btn.wa { padding: 13px; font-size: 14px; }
+        .amount { padding: 12px 16px; border-radius: 16px; }
+        .amount strong { font-size: 21px; }
+        dl, .items, .timeline, .how { border-radius: 16px; }
+        .row { padding: 9px 14px; font-size: 12.5px; gap: 12px; }
+        dd { font-size: 12.5px; }
+        .timeline { padding: 12px; grid-template-columns: 1fr auto 1fr; }
+        .tl b { font-size: 17px; }
+        .tl-mid i { width: 14px; }
+        .how { padding: 14px; }
+        .how li { font-size: 13px; gap: 10px; }
+        .how li b { width: 22px; height: 22px; font-size: 11px; }
+        .errnote, .verify { font-size: 12.5px; }
+
+        /* Productos: tarjeta compacta (nombre arriba; cantidad y precio abajo) y colapsable */
+        .items-head { padding: 12px 14px; cursor: pointer; flex-wrap: nowrap; }
+        .items-head h2 { font-size: 11.5px; }
+        .badge { margin-left: auto; }
+        .chev { display: block; }
+        .items.open .chev { transform: rotate(180deg); }
+        .items:not(.open) .item, .items:not(.open) .pager { display: none; }
+        .pager { padding: 8px 14px; }
+        .total { padding: 11px 14px; }
+        .live { margin-top: 10px; }
+        .foot { padding: 10px 16px 16px; }
+      }
+      @media (max-width: 380px) { .secs { grid-template-columns: 1fr; } }
+      /* Cuenta regresiva destacada */
+      .row.cd-row { align-items: center; padding: 16px 18px; background: linear-gradient(135deg, #fff7e0, #ffe9b8); border-top: 1px solid #f3d38a; border-bottom: 0; border-radius: 0 0 18px 18px; }
+      .cd-row dt { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 800; color: #8a5200; }
+      .cd-row dt svg { width: 22px; height: 22px; flex: none; fill: none; stroke: #c27400; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+      .cd-row dd { margin: 0; font-size: 30px; font-weight: 900; letter-spacing: .02em; font-variant-numeric: tabular-nums; color: #b45309; line-height: 1; }
+      .cd-row.urgent { background: linear-gradient(135deg, #ffe4e4, #ffc9c9); border-top-color: #f3a3a3; animation: cdpulse 1s ease-in-out infinite; }
+      .cd-row.urgent dt { color: #991b1b; }
+      .cd-row.urgent dt svg { stroke: #dc2626; }
+      .cd-row.urgent dd { color: #dc2626; }
+      @keyframes cdpulse { 50% { filter: brightness(1.05); box-shadow: inset 0 0 0 2px rgba(220, 38, 38, .35); } }
+      @media (max-width: 380px) { .cd-row dd { font-size: 26px; } .cd-row dt { font-size: 12.5px; } }
+      @media print {
+        body { background: #fff; padding: 0; }
+        .card { box-shadow: none; max-width: none; border: 0; }
+        .top, .actions, .live, .pager, .how { display: none; }
+        .item, .item[hidden] { display: flex !important; }
+        .items .chev { display: none; }
+      }
+
+      /* ---- Productos: tarjetas modernas ---- */
+      .items { background: #d9def3; border-color: #b9c3e6; }
+      .item { display: flex; align-items: center; gap: 13px; margin: 8px 12px 0; padding: 11px 12px; background: #fff; border: 1px solid #c9d0ea; border-radius: 18px; box-shadow: 0 10px 20px -16px rgba(67, 56, 202, .5); }
+      .item[hidden] { display: none; }
+      .item:last-of-type { margin-bottom: 4px; }
+      .ico { position: relative; flex: none; width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center; background: linear-gradient(135deg, #eef0ff, #e3f3ff); }
+      .ico svg { width: 22px; height: 22px; stroke: #5b5bf0; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+      .qb { position: absolute; top: -7px; right: -7px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 800; color: #fff; background: linear-gradient(135deg, #5b5bf0, #7c6cf6); border: 2px solid #fff; box-shadow: 0 6px 12px -6px rgba(91, 91, 240, .8); }
+      .iname { flex: 1; min-width: 0; display: block; font-size: 13.5px; font-weight: 700; color: var(--ink); line-height: 1.35; }
+      .iname .nm { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+      .iname small { display: block; margin-top: 3px; font-size: 12px; font-weight: 600; color: var(--muted); }
+      .iprice { flex: none; align-self: center; font-size: 15px; font-weight: 800; letter-spacing: -.01em; color: var(--ink); white-space: nowrap; }
+      .items .pager { margin-top: 8px; }
+      .items .total { margin: 8px 12px 12px; border-radius: 16px; padding: 13px 16px; }
+      @media (max-width: 520px) {
+        .item { margin: 6px 8px 0; padding: 10px 10px; gap: 11px; border-radius: 16px; }
+        .ico { width: 40px; height: 40px; border-radius: 13px; }
+        .ico svg { width: 19px; height: 19px; }
+        .iname { font-size: 13px; }
+        .iname small { display: block; }
+        .iprice { font-size: 14px; }
+        .items .total { margin: 6px 8px 8px; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="<%= storeUrl || '#' %>" aria-label="PCinBOX"><img src="https://ik.imagekit.io/pcinboxkit/logos/logo.png?updatedAt=1759534318587" alt="PCinBOX" /></a>
+      <span class="secure"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>Pago seguro</span>
+    </header>
+
+    <main class="card">
+      <section class="hero">
+        <div class="icon" aria-hidden="true">
+          <% if (confirming) { %><div class="spinner"></div>
+          <% } else if (state === "expired") { %><svg viewBox="0 0 24 24"><path d="M6 3h12M6 21h12"/><path d="M7 3v3.5a5 5 0 002 4L12 12l-3 1.5a5 5 0 00-2 4V21M17 3v3.5a5 5 0 01-2 4L12 12l3 1.5a5 5 0 012 4V21"/></svg>
+          <% } else if (c.icon === "check") { %><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+          <% } else if (c.icon === "clock") { %><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <% } else if (c.icon === "back") { %><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>
+          <% } else { %><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg><% } %>
+        </div>
+        <h1><%= c.title %></h1>
+        <p class="lead"><%= c.text %></p>
+        <% if (state === "expired" || (state === "cancelled" && v && !v.lateCancel)) { %>
+          <span class="pill"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>Sin ningún cargo a tu cuenta</span>
+        <% } %>
+      </section>
+
+      <div class="main">
+        <% if (confirming) { %>
+          <div class="sec"><div class="verify" role="status" aria-live="polite">
+            <span class="mini"></span>
+            <span><strong>Verificando tu pago con el banco…</strong>No cierres ni recargues esta página; en unos segundos verás el resultado.</span>
+          </div><div class="vbar" aria-hidden="true"><i></i></div></div>
+        <% } %>
+        <% if (state === "pending" && v && v.failureReason && !confirming) { %>
+          <div class="errnote">Tu último intento no se completó: <%= v.failureReason %></div>
+        <% } %>
+
+        <% if (state === "expired" && v) { %>
+          <div class="sec timeline" aria-label="Vigencia del link">
+            <div class="tl"><small>Generado</small><b><%= time(v.createdAt) || "—" %></b></div>
+            <div class="tl-mid"><i></i><span>15 min</span><i></i></div>
+            <div class="tl end"><small>Venció</small><b><%= time(v.expiredAt) || "—" %></b></div>
+          </div>
+        <% } %>
+
+        <% if (canAskNew) { %>
+          <div class="sec how">
+            <h2>¿Cómo obtengo uno nuevo?</h2>
+            <ol>
+              <li><b>1</b>Escríbenos por WhatsApp con el botón de abajo</li>
+              <li><b>2</b>Te enviamos un link nuevo de inmediato</li>
+              <li><b>3</b>Págalo en los siguientes 15 minutos</li>
+            </ol>
+          </div>
+        <% } %>
+
+        <% if (v) { %>
+          <% if (v.monto != null) { %>
+            <div class="sec amount">
+              <small><%= state === "paid" ? "Monto pagado" : (v.lateCancel ? "Monto de tu pago" : "Monto de tu compra") %></small>
+              <strong><%= money(v.monto).replace(" MXN", "") %><em>MXN</em></strong>
+            </div>
+          <% } %>
+
+          <dl class="sec">
+            <% if (v.folio) { %><div class="row"><dt>Venta</dt><dd>#<%= v.folio %></dd></div><% } %>
+            <div class="row wide"><dt>Referencia</dt><dd id="ref"><%= v.referencia %></dd></div>
+            <% if (v.provider) { %><div class="row"><dt>Procesado por</dt><dd><%= v.provider %></dd></div><% } %>
+            <% if (v.payMethodLabel && state !== "failed") { %><div class="row"><dt>Método</dt><dd><%= v.payMethodLabel %></dd></div><% } %>
+            <% if (v.payMethodDetail && state !== "failed") { %><div class="row wide"><dt>Detalle del pago</dt><dd><%= v.payMethodDetail %></dd></div><% } %>
+            <% if (v.paidAt) { %><div class="row"><dt>Fecha de pago</dt><dd><%= date(v.paidAt) %></dd></div><% } %>
+            <% if (v.createdAt && state !== "expired") { %><div class="row"><dt>Generado</dt><dd><%= date(v.createdAt) %></dd></div><% } %>
+            <% if (state === "pending" && v.expiredAt) { %><div class="row"><dt>Vigente hasta</dt><dd><%= date(v.expiredAt) %></dd></div><div class="row cd-row" id="cdRow"><dt><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9.5 3h5"/></svg>Tiempo restante para pagar</dt><dd id="countdown" data-ms="<%= v.remainingMs %>">--:--</dd></div><% } %>
+          </dl>
+
+          <% if (v.items.length) { %>
+            <% const PAGE = 3; const totalItems = v.items.reduce(function (n, it) { return n + it.quantity; }, 0); %>
+            <section class="sec items" id="items" data-page="<%= PAGE %>">
+              <div class="items-head" id="itemsToggle" role="button" tabindex="0" aria-expanded="false">
+                <h2>Detalle de la compra</h2>
+                <span class="badge"><%= totalItems %> <%= totalItems === 1 ? "artículo" : "artículos" %></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+              </div>
+              <% v.items.forEach(function (it, idx) { %>
+                <div class="item" data-i="<%= idx %>"<% if (idx >= PAGE) { %> hidden<% } %>>
+                  <span class="ico"><svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg><em class="qb"><%= it.quantity %></em></span>
+                  <span class="iname"><span class="nm"><%= it.name %></span><small><%= it.quantity %> × <%= short(it.price) %></small></span>
+                  <span class="iprice"><%= short(it.price * it.quantity) %></span>
+                </div>
+              <% }) %>
+              <% if (v.items.length > PAGE) { %>
+                <div class="pager" id="pager">
+                  <button type="button" id="pgPrev">‹ Anterior</button>
+                  <span id="pgInfo"></span>
+                  <button type="button" id="pgNext">Siguiente ›</button>
+                </div>
+              <% } %>
+              <% if (v.monto != null) { %><div class="total"><span>Total</span><span><%= money(v.monto) %></span></div><% } %>
+            </section>
+          <% } %>
+        <% } %>
+      </div>
+
+      <div class="actions">
+        <% if (canAskNew) { %>
+          <a class="btn wa" target="_blank" rel="noopener noreferrer" href="https://wa.me/<%= newLinkTo %>?text=<%= encodeURIComponent(newLinkText) %>">
+            <svg viewBox="0 0 24 24"><path d="M12.04 2a9.9 9.9 0 00-8.5 14.9L2 22l5.25-1.38A9.9 9.9 0 1012.04 2zm0 1.8a8.1 8.1 0 11-4.13 15.06l-.3-.18-3.1.82.83-3.02-.2-.31A8.1 8.1 0 0112.04 3.8zm-3.1 3.9c-.17 0-.45.06-.69.32-.24.26-.9.88-.9 2.15s.92 2.5 1.05 2.67c.13.17 1.8 2.88 4.45 3.92 2.2.87 2.65.7 3.13.65.48-.04 1.54-.63 1.76-1.24.22-.6.22-1.13.15-1.24-.06-.1-.24-.17-.5-.3-.27-.13-1.55-.77-1.8-.85-.24-.09-.42-.13-.6.13-.17.26-.68.85-.83 1.03-.15.17-.3.2-.57.07-.26-.13-1.1-.4-2.1-1.3-.78-.7-1.3-1.55-1.46-1.8-.15-.27-.02-.4.12-.54.12-.12.27-.3.4-.46.13-.15.17-.26.26-.44.09-.17.04-.33-.02-.46-.07-.13-.6-1.45-.83-1.98-.2-.48-.4-.41-.6-.42h-.5z"/></svg>
+            Solicitar un nuevo link por WhatsApp
+          </a>
+        <% } %>
+        <% if (v && v.payUrl && state === "pending") { %>
+          <a class="btn primary" href="<%= v.payUrl %>">Pagar ahora</a>
+        <% } %>
+        <% if (v && v.payUrl && state === "failed") { %>
+          <a class="btn primary" href="<%= v.payUrl %>">Elegir otro medio de pago</a>
+        <% } %>
+        <% if (state === "paid" && receiptWhatsapp) { %>
+          <a class="btn wa" target="_blank" rel="noopener noreferrer" href="https://wa.me/<%= receiptWhatsapp %>?text=<%= encodeURIComponent(receiptText) %>">Enviar comprobante por WhatsApp</a>
+        <% } %>
+
+        <div class="secs">
+          <% if (state === "pending") { %>
+            <button class="btn" type="button" id="refreshBtn">Actualizar estado</button>
+          <% } %>
+          <% if (v) { %>
+            <button class="btn copy" type="button" id="copyRef">
+              <svg viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 012-2h9"/></svg>
+              <span>Copiar referencia</span>
+            </button>
+          <% } %>
+          <% if (supportWhatsapp && state !== "paid" && !canAskNew) { %>
+            <a class="btn" target="_blank" rel="noopener noreferrer" href="https://wa.me/<%= supportWhatsapp %>?text=<%= encodeURIComponent(waText) %>">Contactar por WhatsApp</a>
+          <% } %>
+          <% if (supportEmail && (state === "failed" || state === "expired" || state === "cancelled" || state === "refunded" || state === "notfound")) { %>
+            <a class="btn" href="mailto:<%= supportEmail %>?subject=<%= encodeURIComponent('Pago ' + (v ? v.referencia : '')) %>">Escribir a soporte</a>
+          <% } %>
+        </div>
+      </div>
+
+      <% if (state === "pending") { %><p class="live" id="live"><span class="dot-spin" aria-hidden="true"></span>Esta página se actualiza automáticamente.</p><% } %>
+      <p class="foot">PCinBOX · Pago seguro</p>
+    </main>
+
+    <div id="wait" role="status" aria-live="polite"><div class="sp"></div><span>Actualizando el estado de tu pago…</span></div>
+
+    <script>
+      (function () {
+        var ref = <%- JSON.stringify(v ? v.referencia : "").replace(/</g, "\\u003c") %>;
+        var itemsEl = document.getElementById("items");
+        if (itemsEl && document.getElementById("pager")) {
+          var per = Number(itemsEl.getAttribute("data-page")) || 3;
+          var rows = itemsEl.querySelectorAll(".item");
+          var pages = Math.ceil(rows.length / per), cur = 0;
+          var prev = document.getElementById("pgPrev"), next = document.getElementById("pgNext"), info = document.getElementById("pgInfo");
+          var draw = function () {
+            rows.forEach(function (r, i) { r.hidden = Math.floor(i / per) !== cur; });
+            info.textContent = "Página " + (cur + 1) + " de " + pages;
+            prev.disabled = cur === 0; next.disabled = cur === pages - 1;
+          };
+          prev.addEventListener("click", function () { if (cur > 0) { cur--; draw(); } });
+          next.addEventListener("click", function () { if (cur < pages - 1) { cur++; draw(); } });
+          draw();
+        }
+        var tg = document.getElementById("itemsToggle");
+        if (tg && itemsEl) {
+          var flip = function () { var o = itemsEl.classList.toggle("open"); tg.setAttribute("aria-expanded", o ? "true" : "false"); };
+          tg.addEventListener("click", flip);
+          tg.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+        }
+        var copy = document.getElementById("copyRef");
+        if (copy) {
+          copy.addEventListener("click", function () {
+            if (navigator.clipboard) navigator.clipboard.writeText(ref);
+            var lbl = copy.querySelector("span");
+            lbl.textContent = "Referencia copiada"; copy.classList.add("done");
+            setTimeout(function () { lbl.textContent = "Copiar referencia"; copy.classList.remove("done"); }, 2000);
+          });
+        }
+        // Botones que cambian de página o recargan: muestran carga y no se pueden pulsar dos veces.
+        function busyBtn(el) { el.classList.add("is-loading"); el.setAttribute("aria-busy", "true"); }
+        Array.prototype.forEach.call(document.querySelectorAll("a.btn.primary[href]"), function (a) {
+          a.addEventListener("click", function () { busyBtn(a); });
+        });
+        var refreshBtn = document.getElementById("refreshBtn");
+        if (refreshBtn) refreshBtn.addEventListener("click", function () { busyBtn(refreshBtn); var w = document.getElementById("wait"); if (w) w.classList.add("show"); location.reload(); });
+        window.addEventListener("pageshow", function (e) {
+          if (e.persisted) Array.prototype.forEach.call(document.querySelectorAll(".btn.is-loading"), function (b) { b.classList.remove("is-loading"); b.removeAttribute("aria-busy"); });
+        });
+        <% if (state === "pending") { %>
+        var cd = document.getElementById("countdown");
+        if (cd) {
+          var end = performance.now() + Number(cd.getAttribute("data-ms") || 0);
+          var tick = function () {
+            var left = Math.max(0, end - performance.now());
+            var s = Math.ceil(left / 1000);
+            cd.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+            var cdRow = document.getElementById("cdRow"); if (cdRow) cdRow.classList.toggle("urgent", s <= 120);
+            if (left <= 0) { setTimeout(function () { go(); }, 1500); return; }
+            setTimeout(tick, 500);
+          };
+          tick();
+        }
+        var guard = function (e) { e.preventDefault(); e.returnValue = ""; return ""; };
+        <% if (confirming) { %>window.addEventListener("beforeunload", guard);<% } %>
+        var go = function () {
+          window.removeEventListener("beforeunload", guard);
+          var w = document.getElementById("wait"); if (w) w.classList.add("show");
+          location.replace(location.pathname);
+        };
+        var tries = 0;
+        var timer = setInterval(function () {
+          tries++;
+          if (tries > <%= confirming ? 180 : 225 %>) { clearInterval(timer); return; }
+          if (document.hidden) return;
+          fetch("/api/v1/views/pos-pago/" + encodeURIComponent(ref) + "/estado", { cache: "no-store" })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (d && d.state && d.state !== "pending") { clearInterval(timer); go(); }
+            })
+            .catch(function () {});
+        }, <%= confirming ? 2000 : 8000 %>);
+        <% } %>
+      })();
+    </script>
+  </body>
+</html>
