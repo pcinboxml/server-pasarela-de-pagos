@@ -1,5 +1,6 @@
 import "./config/loadEnv";
 import "./config/validateKeyJwt";
+import { filterAllowedOrigins } from "./utils/corsOrigins.util";
 import express from "express";
 import http from "http";
 import cors from "cors";
@@ -40,7 +41,7 @@ app.use(blockMaliciousProbePaths);
 app.use(globalRateLimiter.middleware);
 app.use(webhookPathRateLimiter);
 
-const allowedOrigins = [
+const allowedOrigins = filterAllowedOrigins([
   "http://localhost:3000",
   "http://localhost:3001",
   "https://pcinbox-client.netlify.app",
@@ -61,7 +62,7 @@ const allowedOrigins = [
   "https://admon.pcinbox.com.mx",
   "http://2.25.81.247:3004"
 
-];
+]);
 
 // ✅ SOLO UN app.use(cors()), antes de todo
 app.use(

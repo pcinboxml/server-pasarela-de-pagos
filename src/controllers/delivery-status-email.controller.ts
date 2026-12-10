@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { safeEqual } from "../utils/safeEqual.util";
 import { notifyDeliveryStatusEmail } from "../services/delivery-status-email.service";
 
 function isAuthorized(req: Request): boolean {
@@ -14,7 +15,7 @@ function isAuthorized(req: Request): boolean {
       req.headers["x-operational-alert-key"] ||
       "",
   );
-  return headerKey === configuredKey;
+  return safeEqual(headerKey, configuredKey);
 }
 
 export async function postDeliveryStatusEmail(

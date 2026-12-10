@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { safeEqual } from "../utils/safeEqual.util";
 import {
   notifyOperationalAlert,
   OperationalAlertParams,
@@ -11,7 +12,7 @@ function isAuthorized(req: Request): boolean {
   }
 
   const headerKey = String(req.headers["x-operational-alert-key"] || "");
-  return headerKey === configuredKey;
+  return safeEqual(headerKey, configuredKey);
 }
 
 export async function postOperationalAlert(
