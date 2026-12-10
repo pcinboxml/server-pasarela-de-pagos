@@ -51,7 +51,6 @@
     "body-parser": "^2.2.0",
     "bullmq": "^5.34.0",
     "bwip-js": "^4.7.0",
-    "chrome-aws-lambda": "^10.1.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "ejs": "^3.1.10",
@@ -64,10 +63,12 @@
     "nanoid": "^5.1.6",
     "nodemailer": "^10.6.6",
     "pdf-lib": "^1.17.1",
-    "puppeteer": "^24.34.0",
-    "puppeteer-core": "^10.4.0",
     "resend": "^6.20.0",
     "socket.io": "^4.8.1",
     "uuid": "^13.0.0"
+  },
+  "overrides": {
+    "effect": "3.22.6",
+    "deepmerge-ts": "^8.0.2"
   }
 }
