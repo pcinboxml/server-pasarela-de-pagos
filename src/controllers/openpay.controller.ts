@@ -17,6 +17,7 @@ import {
   PaymentWebhookInput,
 } from "../services/paymentWebhook.service";
 import { handleOpenPayLinkPagoWebhook } from "../services/openpayLinkPagoWebhook.service";
+import { verifyOpenPayWebhookEvent } from "../services/openpayWebhookVerify.service";
 import path from "path";
 import crypto from "crypto";
 import {
@@ -599,12 +600,24 @@ export const getDataOrderOpenPay = async (req: CustomRequestI, res: Response) =>
 export const WebhookOpenPay = async (req: Request, res: Response) => {
   try {
     const event = req.body;
-    console.log(event);
 
     const orderIdRaw = event?.transaction?.order_id;
     if (!event?.transaction || orderIdRaw == null || orderIdRaw === "") {
       return res.sendStatus(200);
     }
+
+    // OpenPay no firma los webhooks: se confirma el cargo directamente con su API
+    // y se procesan los datos reales (nunca el body recibido).
+    const verification = await verifyOpenPayWebhookEvent(event);
+    if (!verification.ok) {
+      console.warn("[webhook] OpenPay rechazado", {
+        reason: verification.reason,
+        type: event?.type,
+        orderId: orderIdRaw,
+      });
+      return res.sendStatus(verification.status);
+    }
+    event.transaction = verification.transaction;
 
     // Links de pago / POS: order_id = "ORD-…"
     if (
